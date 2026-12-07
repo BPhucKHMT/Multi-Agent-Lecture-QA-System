@@ -722,7 +722,7 @@ def test_status_only_stream_does_not_record_first_answer_token(monkeypatch):
     assert (REGISTRY.get_sample_value("puq_chat_ttft_seconds_count", labels) or 0) == before
 
 
-def test_metadata_only_trace_uses_stable_opaque_session_id(monkeypatch):
+def test_metadata_only_trace_uses_stable_opaque_session_id(monkeypatch, jwt_secret):
     from langfuse import Langfuse
     from langfuse.langchain import CallbackHandler
     from opentelemetry.sdk.trace import TracerProvider

@@ -38,8 +38,15 @@ pipeline-gpu -> GPU data pipeline, used when ingesting data with GPU support
 Copy-Item .env.example .env
 ```
 
-Then fill in `myAPIKey`, `DATABASE_URL`, `JWT_SECRET`, and `REDIS_URL`. For
-monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
+Then fill in `myAPIKey`, `DATABASE_URL`, and `REDIS_URL`. API startup also
+requires a signing secret in `JWT_SECRET`. Generate one with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"` and set it
+in your local `.env` or supply it through the deployment environment.
+A `JWT_SECRET` entry in the project-root `.env` overrides the process
+environment. Leave the example line commented if your deployment supplies the
+value. The API rejects missing, blank, and known placeholder values.
+
+For monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
 needed when using `-NoMonitoring`. The password stays local (`.env` is ignored
 by Git). On Windows, install native `windows_exporter` on port 9182 and set
 `PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` to collect host CPU/RAM
@@ -325,7 +332,7 @@ Copy `.env.example` to `.env`, then fill in real values.
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
-| `JWT_SECRET` | Secret used to sign access/refresh tokens |
+| `JWT_SECRET` | Required signing secret for access and refresh tokens |
 | `myAPIKey` | OpenAI API key for LLM/embedding |
 | `OPENAI_MODEL` | Main chat model |
 | `REDIS_URL` | Redis Stack URL, default `redis://localhost:6379/0` |

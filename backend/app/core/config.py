@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
@@ -50,7 +51,7 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 
     # --- JWT ---
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "changeme")
+    JWT_SECRET: str | None = Field(default=None, repr=False)
     JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
     REFRESH_TOKEN_EXPIRE_DAYS: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
@@ -59,6 +60,18 @@ class Settings(BaseSettings):
     # Development: cho phép tất cả origins
     # Production: nên liệt kê cụ thể domain
     ALLOWED_ORIGINS: list[str] = ["*"]
+
+    def require_jwt_secret(self) -> str:
+        secret = self.JWT_SECRET
+        if secret is None or secret.strip().casefold() in {
+            "",
+            "changeme",
+            "replace-with-a-unique-random-secret",
+        }:
+            raise RuntimeError(
+                "JWT_SECRET phải được cấu hình bằng một khóa ký riêng, được tạo ngẫu nhiên."
+            )
+        return secret
 
     class Config:
         env_file = ".env"

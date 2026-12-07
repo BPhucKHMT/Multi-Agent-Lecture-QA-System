@@ -111,6 +111,11 @@ Backend gửi SSE events về frontend:
 
 ## Chạy backend
 
+API cần `JWT_SECRET` để khởi động. Tạo khóa bằng
+`python -c "import secrets; print(secrets.token_urlsafe(32))"` rồi đặt trong
+`.env` ở thư mục gốc hoặc cấp qua môi trường tiến trình. Giá trị trong `.env`
+ở thư mục gốc được ưu tiên. API từ chối giá trị thiếu, rỗng hoặc giá trị mẫu đã biết.
+
 ```powershell
 # Backend import trực tiếp AI engine; cài đủ dependencies CPU từ thư mục gốc.
 pip install -r requirements.cpu.txt

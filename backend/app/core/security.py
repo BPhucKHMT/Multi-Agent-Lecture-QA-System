@@ -48,7 +48,9 @@ def create_access_token(
     }
     if sid:
         payload["sid"] = str(sid)
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(
+        payload, settings.require_jwt_secret(), algorithm=settings.JWT_ALGORITHM
+    )
 
 
 def create_refresh_token(
@@ -68,13 +70,17 @@ def create_refresh_token(
         "fid": str(family_id),
         "type": "refresh",
     }
-    token = jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    token = jwt.encode(
+        payload, settings.require_jwt_secret(), algorithm=settings.JWT_ALGORITHM
+    )
     return token, jti
 
 
 def decode_token(token: str) -> dict:
     """Giải mã token. Raise JWTError nếu không hợp lệ."""
-    return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+    return jwt.decode(
+        token, settings.require_jwt_secret(), algorithms=[settings.JWT_ALGORITHM]
+    )
 
 
 def hash_token(token: str) -> str:

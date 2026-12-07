@@ -36,8 +36,14 @@ pipeline-gpu -> Data pipeline GPU, chạy khi cần ingest dữ liệu bằng GP
 Copy-Item .env.example .env
 ```
 
-Sau đó điền `myAPIKey`, `DATABASE_URL`, `JWT_SECRET`, `REDIS_URL`. Nếu dùng
-monitoring, đặt thêm `GRAFANA_ADMIN_PASSWORD` đủ mạnh trong `.env`; chạy
+Sau đó điền `myAPIKey`, `DATABASE_URL`, `REDIS_URL`. API cần khóa ký
+`JWT_SECRET` để khởi động. Tạo khóa bằng
+`python -c "import secrets; print(secrets.token_urlsafe(32))"` rồi đặt trong
+`.env` cục bộ hoặc cấp qua môi trường triển khai. Giá trị trong `.env` tại thư
+mục gốc ưu tiên hơn biến môi trường tiến trình. Giữ dòng mẫu ở dạng comment
+nếu cấp khóa qua môi trường. API từ chối giá trị thiếu, rỗng hoặc giá trị mẫu đã biết.
+
+Nếu dùng monitoring, đặt thêm `GRAFANA_ADMIN_PASSWORD` đủ mạnh trong `.env`; chạy
 `-NoMonitoring` thì không cần. `.env` không được Git theo dõi. Trên Windows,
 cài `windows_exporter` native (cổng 9182) rồi đặt
 `PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` để theo dõi CPU/RAM host;
@@ -397,7 +403,7 @@ Copy `.env.example` thành `.env`, rồi điền các biến thực tế.
 | Biến | Mục đích |
 |---|---|
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
-| `JWT_SECRET` | Secret ký access/refresh token |
+| `JWT_SECRET` | Khóa bắt buộc để ký access token và refresh token |
 | `myAPIKey` | OpenAI API key cho LLM/embedding |
 | `OPENAI_MODEL` | Model chat chính |
 | `REDIS_URL` | Redis Stack URL, mặc định `redis://localhost:6379/0` |
