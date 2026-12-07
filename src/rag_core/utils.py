@@ -1,4 +1,20 @@
+import re
+
+from pydantic import AnyHttpUrl
+
 from src.rag_core.state import State
+
+
+def is_absolute_http_url(value: str) -> bool:
+    url = value.strip()
+    if not re.match(r"https?://[^/\\\s]", url, re.IGNORECASE | re.ASCII):
+        return False
+    try:
+        AnyHttpUrl(url)
+    except ValueError:
+        return False
+    return True
+
 
 def _extract_tool_args_from_state(state: State, tool_name: str) -> dict:
     """Trích xuất tham số của tool từ state hoặc messages."""

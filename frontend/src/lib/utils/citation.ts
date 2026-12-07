@@ -1,21 +1,32 @@
 import { timestampToSeconds } from "./timestamp";
 
-export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
-  const matches = [...text.matchAll(/\[(\d+)\]/g)];
-  
-  // Deduplicate by index
-  const uniqueIndices = new Set<number>();
-  const uniqueMatches: { index: number, marker: string }[] = [];
-  
-  for (const match of matches) {
-    const index = Number(match[1]);
-    if (!uniqueIndices.has(index)) {
-      uniqueIndices.add(index);
-      uniqueMatches.push({ index, marker: match[0] });
-    }
-  }
+const CITATION_TOKENS = new RegExp([
+  String.raw`^(?: {0,3}>[ \t]?)* {0,3}(?<fence>(?<mark>[\x60~])\k<mark>{2,})`
+    + String.raw`(?!\k<mark>)[^\r\n]*(?:\r?\n|$)[\s\S]*?`
+    + String.raw`(?:^(?: {0,3}>[ \t]?)* {0,3}\k<fence>\k<mark>*[ \t]*(?=\r?$)|(?![\s\S]))`,
+  String.raw`(?:(?<![\s\S])|^[ \t]*\r?\n)(?:^(?: {4}|\t)[^\r\n]*(?:\r?\n|$))+`,
+  String.raw`\\[\\\[\]\x60]`,
+  String.raw`(?<!\x60)(?<ticks>\x60+)(?!\x60)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!\x60)\k<ticks>(?!\x60)`,
+  String.raw`\[(?<citation>[0-9]+)\]`,
+].join("|"), "gm");
 
-  return uniqueMatches.map(({ index, marker }) => {
+export function findCitationMarkers(text: string) {
+  return Array.from(text.matchAll(CITATION_TOKENS))
+    .filter((match) => match.groups?.citation !== undefined)
+    .map((match) => ({ index: Number(match.groups!.citation), marker: match[0], offset: match.index }));
+}
+
+function uniqueCitationMarkers(text: string) {
+  const seen = new Set<number>();
+  return findCitationMarkers(text).filter(({ index }) => {
+    if (seen.has(index)) return false;
+    seen.add(index);
+    return true;
+  });
+}
+
+export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
+  return uniqueCitationMarkers(text).map(({ index, marker }) => {
     const doc = docs[index];
     if (!doc) {
       return {
@@ -106,22 +117,13 @@ function sanitizeCitationUrl(videoUrl: string): string {
   }
 }
 
+export function isAbsoluteHttpUrl(value: string): boolean {
+  const url = value.trim();
+  return /^https?:\/\/[^/\\\s]/i.test(url) && Boolean(sanitizeCitationUrl(url));
+}
+
 export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {
-  const matches = [...text.matchAll(/\[(\d+)\]/g)];
-
-  // Deduplicate by index
-  const uniqueIndices = new Set<number>();
-  const uniqueMatches: { index: number, marker: string }[] = [];
-  
-  for (const match of matches) {
-    const index = Number(match[1]);
-    if (!uniqueIndices.has(index)) {
-      uniqueIndices.add(index);
-      uniqueMatches.push({ index, marker: match[0] });
-    }
-  }
-
-  return uniqueMatches.map(({ index, marker }) => {
+  return uniqueCitationMarkers(text).map(({ index, marker }) => {
     const rawVideoUrl = metadata.video_url[index] ?? "";
     if (index >= metadata.video_url.length) {
       return {

@@ -348,6 +348,7 @@ export default function WorkspacePage() {
     clearError,
     sendPrompt,
     retryLastFailedPrompt,
+    retryConversationLoad,
     canRetryLastFailedPrompt,
     clearConversation,
     addMessage,
@@ -488,7 +489,7 @@ export default function WorkspacePage() {
                       {historyLoadFailed || canRetryLastFailedPrompt ? (
                         <button
                           type="button"
-                          onClick={historyLoadFailed ? () => switchSession(conversationId) : retryLastFailedPrompt}
+                          onClick={historyLoadFailed ? retryConversationLoad : retryLastFailedPrompt}
                           className="text-red-700 underline"
                         >
                           Thử lại

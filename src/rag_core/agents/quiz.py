@@ -8,7 +8,9 @@ metadata citation để frontend có thể render nguồn tham khảo.
 import json
 import logging
 import re
+import unicodedata
 from typing import List, Literal, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import ChatPromptTemplate
@@ -18,6 +20,7 @@ from src.generation.llm_model import get_llm
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
+from src.rag_core.utils import is_absolute_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +37,9 @@ class QuizQuestion(BaseModel):
     )
     correct_answer: str = Field(description="Đáp án tham khảo nội bộ")
     explanation: str = Field(description="Giải thích ngắn gọn bám sát transcript")
-    video_url: str = Field(description="URL video tương ứng")
-    video_title: str = Field(description="Tiêu đề bài giảng chứa kiến thức")
-    timestamp: str = Field(description="Thời điểm trong video (HH:MM:SS)")
+    video_url: str = Field(default="", description="URL video tương ứng")
+    video_title: str = Field(default="", description="Tiêu đề bài giảng chứa kiến thức")
+    timestamp: str = Field(default="", description="Thời điểm trong video (HH:MM:SS)")
 
 class QuizOutput(BaseModel):
     quizzes: List[QuizQuestion] = Field(description="Danh sách các câu trắc nghiệm")
@@ -79,18 +82,58 @@ def _quiz_error_response(message: str) -> dict:
 
 
 
+def _visible_option(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", value).split())
+
+
+def normalize_quiz_question(question: object) -> dict | None:
+    if not isinstance(question, dict):
+        return None
+    prompt = question.get("question")
+    kind = question.get("question_type", "multiple_choice")
+    options = question.get("options")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return None
+    if kind not in ("multiple_choice", "true_false", "short_answer"):
+        return None
+    if not isinstance(options, list) or not all(isinstance(option, str) for option in options):
+        return None
+    options = [_visible_option(option) for option in options]
+    if kind != "short_answer" and (not options or not all(options) or len(set(options)) != len(options)):
+        return None
+    normalized = {**question, "options": options}
+    if "correct_answer" in question:
+        answer = question["correct_answer"]
+        if not isinstance(answer, str):
+            return None
+        answer = _visible_option(answer)
+        if not answer or (kind != "short_answer" and answer not in options):
+            return None
+        normalized["correct_answer"] = answer
+    if any(key in question and not isinstance(question[key], str) for key in ("explanation", "video_title")):
+        return None
+    url, timestamp = question.get("video_url", ""), question.get("timestamp", "")
+    if not isinstance(url, str) or not isinstance(timestamp, str):
+        return None
+    url, timestamp = url.strip(), timestamp.strip()
+    if url and not is_absolute_http_url(url):
+        return None
+    if timestamp and not re.fullmatch(r"(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]", timestamp):
+        return None
+    return {**normalized, "video_url": url, "timestamp": timestamp}
+
+
 def _canonical_correct_answer(options: list[str], answer: object) -> Optional[str]:
     if not isinstance(answer, str):
         return None
+    answer = _visible_option(answer)
     if answer in options:
         return answer
 
-    normalized = answer.strip().casefold()
+    normalized = answer.casefold()
     matches = []
     for option in options:
-        if not isinstance(option, str):
-            continue
-        if option.strip().casefold() == normalized:
+        if option.casefold() == normalized:
             matches.append(option)
             continue
         labeled = re.match(r"^\s*([A-Za-z])[.)]\s*(.+?)\s*$", option)
@@ -367,6 +410,9 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                     else "Câu hỏi nhiều lựa chọn phải có options dạng danh sách"
                 )
             if question_type != "short_answer":
+                if not all(isinstance(option, str) for option in options):
+                    raise ValueError("Lựa chọn phải có nội dung văn bản")
+                options = [_visible_option(option) for option in options]
                 correct_answer = _canonical_correct_answer(
                     options, question.get("correct_answer")
                 )
@@ -376,17 +422,25 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
 
             question["question_type"] = question_type
             question["options"] = options
+            question = normalize_quiz_question(question)
+            if question is None:
+                raise ValueError("Câu hỏi, lựa chọn hoặc nguồn quiz không hợp lệ")
             text_parts.append(f"**Câu {index}:** {question['question']}\n")
             text_parts.extend(f"- {option}\n" for option in options)
 
             display_title = question.get("video_title") or "bài giảng"
             timestamp = question["timestamp"]
             video_url = question["video_url"]
-            video_timestamp = timestamp.replace(":", "m", 1).replace(":", "s") if ":" in timestamp else timestamp
-            text_parts.append(
-                f"\n> 📖 *Gợi ý: Xem lại [{display_title} tại {timestamp}]"
-                f"({video_url}&t={video_timestamp})*\n"
-            )
+            if video_url:
+                link = video_url
+                if timestamp:
+                    parts = urlsplit(video_url)
+                    seconds = sum(int(part) * 60 ** index for index, part in enumerate(reversed(timestamp.split(":"))))
+                    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "t"]
+                    query.append(("t", str(seconds)))
+                    link = urlunsplit(parts._replace(query=urlencode(query)))
+                    display_title += f" tại {timestamp}"
+                text_parts.append(f"\n> 📖 *Gợi ý: Xem lại [{display_title}]({link})*\n")
             if settings["include_answers"]:
                 text_parts.append(f"\n**Đáp án tham khảo:** {question['correct_answer']}\n")
             if settings["include_explanations"]:
@@ -400,7 +454,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                 public_question.pop("explanation", None)
             public_questions.append(public_question)
 
-            if video_url not in urls:
+            if video_url and video_url not in urls:
                 urls.append(video_url)
                 titles.append(question.get("video_title", f"Video bài giảng cho câu {index}"))
                 timestamps.append(timestamp)

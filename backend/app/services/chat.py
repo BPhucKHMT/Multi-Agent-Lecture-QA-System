@@ -25,11 +25,10 @@ import redis
 from langchain_core.messages import HumanMessage, AIMessage
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
-from pydantic import AnyHttpUrl
-
-from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS
+from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS, normalize_quiz_question
 from src.rag_core.agents.tutor import extract_cited_indices
 from src.rag_core.lang_graph_rag import workflow
+from src.rag_core.utils import is_absolute_http_url
 from src.shared.metrics import (
     CHAT_ACTIVE,
     CHAT_DURATION,
@@ -466,45 +465,11 @@ def _is_math_data(data: Any) -> bool:
     )
 
 
-def _is_quiz_question(question: Any) -> bool:
-    if not isinstance(question, dict) or not _is_nonblank(question.get("question")):
-        return False
-    kind = question.get("question_type", "multiple_choice")
-    options = question.get("options")
-    if kind not in ("multiple_choice", "true_false", "short_answer") or not _is_string_list(options):
-        return False
-    if kind != "short_answer" and (not options or not all(map(_is_nonblank, options))):
-        return False
-    if "correct_answer" in question:
-        answer = question["correct_answer"]
-        if not _is_nonblank(answer) or (kind != "short_answer" and answer not in options):
-            return False
-    return (
-        all(isinstance(question.get(key), str) for key in ("video_url", "timestamp"))
-        and all(key not in question or isinstance(question[key], str) for key in ("explanation", "video_title"))
-    )
-
-
 def _has_usable_tutor_citations(text: str, urls: list[str]) -> bool:
     try:
-        for index in extract_cited_indices(text):
-            if index >= len(urls):
-                return False
-            url = urls[index].strip()
-            if not url:
-                return False
-            has_scheme = re.match(r"[a-zA-Z]+://", url)
-            implicit_scheme = not has_scheme and not url.startswith("//")
-            if url.startswith("//"):
-                url = f"https:{url}"
-            elif implicit_scheme:
-                url = f"https://{url}"
-            parsed = AnyHttpUrl(url)
-            if implicit_scheme and "." not in (parsed.host or ""):
-                return False
+        return all(index < len(urls) and is_absolute_http_url(urls[index]) for index in extract_cited_indices(text))
     except ValueError:
         return False
-    return True
 
 
 def _has_answer(response: Any) -> bool:
@@ -529,7 +494,7 @@ def _has_answer(response: Any) -> bool:
         return _is_math_data(response.get("math_data"))
     if kind == "quiz":
         quizzes = response.get("quizzes")
-        return isinstance(quizzes, list) and bool(quizzes) and all(map(_is_quiz_question, quizzes))
+        return isinstance(quizzes, list) and bool(quizzes) and all(map(normalize_quiz_question, quizzes))
     if kind == "rag":
         return _has_usable_tutor_citations(text, urls)
     return True
@@ -770,6 +735,20 @@ async def generate_chat_stream(
                     raise
                 except Exception as error:
                     db.rollback()
+                    if turn_id is not None and telemetry.response is None:
+                        saved = None
+                        try:
+                            saved = _saved_turn_response(db, user_id, session_id, turn_id, user_message)
+                        except _ChatTurnError as conflict:
+                            error = conflict
+                        except Exception as lookup_error:
+                            logger.warning("Không thể đọc lượt chat đã lưu (%s)", type(lookup_error).__name__)
+                        finally:
+                            db.rollback()
+                        if _has_answer(saved):
+                            for frame in _success_frames(telemetry, client, session_id, saved):
+                                yield frame
+                            return
                     telemetry.outcome = "error"
                     logger.error("Chat stream error (%s)", type(error).__name__)
                     message = (

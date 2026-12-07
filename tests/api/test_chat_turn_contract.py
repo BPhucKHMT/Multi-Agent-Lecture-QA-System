@@ -234,11 +234,17 @@ def tutor_response(urls, text):
     ("quiz", quiz_response(options=["", "B"])),
     ("quiz", quiz_response(options=[])),
     ("quiz", quiz_response(correct_answer="C")),
+    ("quiz", quiz_response(options=["Đúng", " Đúng ", "Sai"], correct_answer="Đúng")),
+    ("quiz", quiz_response(video_url="example.test/video", timestamp="01:20")),
+    ("quiz", quiz_response(video_url="https://example.test/video", timestamp="01:70")),
     ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer=" ")),
     ("tutor", {"type": "rag", "video_url": ["https://example.test"]}),
     ("tutor", tutor_response([], "Đọc bài giảng [2].")),
     ("tutor", tutor_response([" "], "Đọc bài giảng [0].")),
     ("tutor", tutor_response(["javascript:alert(1)"], "Đọc bài giảng [0].")),
+    ("tutor", tutor_response(["example.test/video"], "Đọc bài giảng [0].")),
+    ("tutor", tutor_response(["//example.test/video"], "Đọc bài giảng [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "Dùng `a[42]` [100].")),
 ])
 def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
@@ -261,7 +267,8 @@ def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, r
     ("quiz", quiz_response()),
     ("quiz", quiz_response(correct_answer="B")),
     ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="Phép cộng")),
-    ("tutor", tutor_response(["", "example.test/video"], "Đọc bài giảng [1].")),
+    ("quiz", quiz_response(options=[" A ", "B"], correct_answer="A ", video_url="https://example.test/video")),
+    ("tutor", tutor_response(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n")),
 ])
 def test_api_commits_and_replays_usable_answers(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
@@ -369,3 +376,41 @@ def test_api_concurrent_attempts_share_one_committed_answer(chat_api, monkeypatc
     answer = first[-2]["response"]["text"]
     history = client.get("/chat/history", params={"session_id": "first"}).json()
     assert [row["content"] for row in history] == ["Câu hỏi", answer]
+
+
+@pytest.mark.parametrize("provider_raises", [False, True])
+def test_api_overlapping_failed_retry_replays_the_committed_winner(chat_api, monkeypatch, provider_raises):
+    client, _, _ = chat_api
+    both_generating = threading.Barrier(2)
+    winner_finished = threading.Event()
+
+    class OverlappingWorkflow:
+        async def astream_events(self, *_args, **_kwargs):
+            attempt = await asyncio.to_thread(both_generating.wait, 5)
+            response = {"text": "Đáp án đã lưu", "type": "direct"}
+            if attempt == 1:
+                assert await asyncio.to_thread(winner_finished.wait, 10)
+                if provider_raises:
+                    raise RuntimeError("fixture provider failure")
+                response = {"type": "direct", "text": ""}
+            yield {
+                "event": "on_chain_end",
+                "metadata": {"langgraph_node": "direct"},
+                "data": {"output": {"response": response}},
+            }
+
+    monkeypatch.setattr(service, "workflow", OverlappingWorkflow())
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+
+    def send():
+        with TestClient(client.app) as worker:
+            frames = events(worker.post("/chat/stream", json=payload))
+            winner_finished.set()
+            return frames
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(lambda _: send(), range(2))
+
+    assert first == second
+    assert first[-2]["response"]["text"] == "Đáp án đã lưu"
+    assert len(client.get("/chat/history").json()) == 2

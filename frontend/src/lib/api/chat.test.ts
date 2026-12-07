@@ -65,6 +65,13 @@ describe("normalizeRagResponse", () => {
       text: "Câu hỏi", quizzes: undefined,
     });
   });
+
+  it("normalizes visible choices and keeps unsafe legacy quizzes in Markdown", () => {
+    expect(normalizeRagResponse(quizResponse({ options: ["  Đúng ", "Sai"], correct_answer: "Đúng " })).quizzes)
+      .toMatchObject([{ options: ["Đúng", "Sai"], correct_answer: "Đúng" }]);
+    const invalid = quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" });
+    expect(normalizeRagResponse(invalid)).toMatchObject({ text: invalid.text, quizzes: undefined });
+  });
 });
 
 it.each([
@@ -80,11 +87,17 @@ it.each([
   quizResponse({ options: [" ", "B"] }),
   quizResponse({ options: [] }),
   quizResponse({ correct_answer: "C" }),
+  quizResponse({ options: ["Đúng", " Đúng ", "Sai"], correct_answer: "Đúng" }),
+  quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" }),
+  quizResponse({ video_url: "https://example.test/lecture", timestamp: "01:70" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: " " }),
   { type: "rag", text: "Trả lời [0]", video_url: ["https://example.test"], title: ["Bài giảng"] },
   tutorResponse([], "Đọc bài giảng [2]."),
   tutorResponse([""], "Đọc bài giảng [0]."),
   tutorResponse(["javascript:alert(1)"], "Đọc bài giảng [0]."),
+  tutorResponse(["example.test/video"], "Đọc bài giảng [0]."),
+  tutorResponse(["//example.test/video"], "Đọc bài giảng [0]."),
+  tutorResponse(["https://example.test/video"], "Dùng `a[42]` [100]."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };
@@ -106,7 +119,8 @@ it.each([
   quizResponse(),
   quizResponse({ correct_answer: "B" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "Phép cộng" }),
-  tutorResponse(["", "example.test/video"], "Đọc bài giảng [1]."),
+  quizResponse({ video_url: "https://example.test/lecture", timestamp: "1:20" }),
+  tutorResponse(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n"),
 ])("completes usable metadata when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };

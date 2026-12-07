@@ -194,7 +194,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/60 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm transition hover:bg-white hover:text-teal-600"
                             >
                               <ExternalLink className="h-3 w-3 text-teal-600" />
-                              {q.video_title ? `${q.video_title} tại ${q.timestamp}` : `Xem bài giảng tại ${q.timestamp}`}
+                              {q.video_title || "Xem bài giảng"}{q.timestamp && ` tại ${q.timestamp}`}
                             </a>
                           )}
                         </div>

@@ -73,9 +73,26 @@ def _extract_tutor_json_payload(raw):
     return None
 
 
+_CITATION_TOKENS = re.compile(
+    r"^(?: {0,3}>[ \t]?)* {0,3}(?P<fence>(?P<mark>[\x60~])(?P=mark){2,})"
+    r"(?!(?P=mark))[^\r\n]*(?:\r?\n|$)[\s\S]*?"
+    r"(?:^(?: {0,3}>[ \t]?)* {0,3}(?P=fence)(?P=mark)*[ \t]*(?=\r?$)|(?![\s\S]))"
+    r"|(?:(?<![\s\S])|^[ \t]*\r?\n)(?:^(?: {4}|\t)[^\r\n]*(?:\r?\n|$))+"
+    r"|\\[\\\[\]\x60]"
+    r"|(?<!\x60)(?P<ticks>\x60+)(?!\x60)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?"
+    r"(?<!\x60)(?P=ticks)(?!\x60)"
+    r"|\[(?P<citation>[0-9]+)\]",
+    re.MULTILINE,
+)
+
+
 def extract_cited_indices(text: str) -> list[int]:
     """Lấy danh sách chỉ số citation `[n]` đang xuất hiện trong câu trả lời."""
-    return sorted({int(match.lstrip("0") or "0") for match in re.findall(r"\[([0-9]+)\]", text)})
+    return sorted({
+        int(index.lstrip("0") or "0")
+        for match in _CITATION_TOKENS.finditer(text)
+        if (index := match["citation"]) is not None
+    })
 
 
 def _ensure_list_slot(data: dict, key: str, index: int, value: str) -> None:

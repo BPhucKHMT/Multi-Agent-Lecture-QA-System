@@ -1,5 +1,5 @@
 import { apiClient, authenticatedFetch } from "./client";
-import { buildCitationItems } from "../utils/citation";
+import { findCitationMarkers, isAbsoluteHttpUrl } from "../utils/citation";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
@@ -40,15 +40,30 @@ function isMathData(value: unknown): value is MathData {
     && typeof value.verification.details === "string";
 }
 
-function isQuizQuestion(value: unknown): value is QuizQuestion {
-  if (!isRecord(value) || !isNonblank(value.question) || !isStringArray(value.options)) return false;
-  const { question_type: kind, options, correct_answer: answer } = value;
-  if (kind !== undefined && !["multiple_choice", "true_false", "short_answer"].includes(kind as string)) return false;
-  if (kind !== "short_answer" && (!options.length || !options.every(isNonblank))) return false;
-  if (answer !== undefined && (!isNonblank(answer) || (kind !== "short_answer" && !options.includes(answer)))) return false;
-  return typeof value.video_url === "string"
-    && typeof value.timestamp === "string"
-    && ["explanation", "video_title"].every((key) => value[key] === undefined || typeof value[key] === "string");
+function visibleOption(value: string): string {
+  return value.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
+  if (!isRecord(value) || !isNonblank(value.question) || !isStringArray(value.options)) return;
+  const { question_type: kind, correct_answer: inputAnswer, video_url = "", timestamp = "" } = value;
+  if (kind !== undefined && !["multiple_choice", "true_false", "short_answer"].includes(kind as string)) return;
+  const options = value.options.map(visibleOption);
+  if (kind !== "short_answer" && (!options.length || !options.every(Boolean) || new Set(options).size !== options.length)) return;
+  if (typeof video_url !== "string" || typeof timestamp !== "string") return;
+  const url = video_url.trim();
+  const time = timestamp.trim();
+  if (url && !isAbsoluteHttpUrl(url)) return;
+  if (time && !/^(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]$/.test(time)) return;
+  if (["explanation", "video_title"].some((key) => value[key] !== undefined && typeof value[key] !== "string")) return;
+
+  const normalized = { ...value, question: value.question, options, video_url: url, timestamp: time };
+  if (inputAnswer === undefined) return normalized;
+  if (typeof inputAnswer !== "string") return;
+  const answer = visibleOption(inputAnswer);
+  if (answer && (kind === "short_answer" || options.includes(answer))) {
+    return { ...normalized, correct_answer: answer };
+  }
 }
 
 function normalizeType(value: unknown): RagResponseType {
@@ -61,7 +76,7 @@ export function normalizeRagResponse(value: unknown): RagResponse {
   const citationStrings = (values: unknown) =>
     urls.map((_, index) => normalizeString(Array.isArray(values) ? values[index] : undefined));
   const confidence: unknown[] = Array.isArray(response.confidence) ? response.confidence : [];
-  const quizzes = response.quizzes;
+  const quizzes = Array.isArray(response.quizzes) ? response.quizzes.map(normalizeQuizQuestion) : [];
   return {
     text: normalizeString(response.text),
     video_url: urls.map(normalizeString),
@@ -71,7 +86,7 @@ export function normalizeRagResponse(value: unknown): RagResponse {
     end_timestamp: citationStrings(response.end_timestamp),
     confidence: urls.map((_, index) => isConfidence(confidence[index]) ? confidence[index] : "low"),
     type: normalizeType(response.type),
-    quizzes: Array.isArray(quizzes) && quizzes.length > 0 && quizzes.every(isQuizQuestion) ? quizzes : undefined,
+    quizzes: quizzes.length > 0 && quizzes.every((question) => question !== undefined) ? quizzes : undefined,
     math_data: isMathData(response.math_data) ? response.math_data : undefined,
     coding_data: response.coding_data || undefined,
   };
@@ -91,11 +106,9 @@ function finalChatResponse(value: unknown): RagResponse | undefined {
       && (key !== "confidence" || field.every(isConfidence));
   });
   if (!hasAlignedCitations) return;
-  if (response.type === "rag" && buildCitationItems(response.text, response).some(({ index, video_url }) => {
-    if (!video_url) return true;
-    const originalUrl = response.video_url[index].trim();
-    return !/^(?:https?:)?\/\//i.test(originalUrl) && !new URL(video_url).hostname.includes(".");
-  })) return;
+  if (response.type === "rag" && findCitationMarkers(response.text).some(({ index }) =>
+    !isAbsoluteHttpUrl(response.video_url[index] ?? "")
+  )) return;
   return response;
 }
 

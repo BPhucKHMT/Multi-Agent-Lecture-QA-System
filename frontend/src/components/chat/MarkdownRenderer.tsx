@@ -6,7 +6,7 @@ import rehypeKatex from 'rehype-katex';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
-import { buildCitationItems, buildCitationItemsFromContext } from '../../lib/utils/citation';
+import { buildCitationItems, buildCitationItemsFromContext, findCitationMarkers } from '../../lib/utils/citation';
 import type { RagResponse } from '../../types/rag';
 
 type MarkdownRendererProps = {
@@ -123,7 +123,7 @@ export default function MarkdownRenderer({
     if (!content) return "";
     
     // Tìm tất cả các trích dẫn [n]
-    const matches = Array.from(content.matchAll(/\[(\d+)\]/g));
+    const matches = findCitationMarkers(content);
     if (matches.length === 0) return content;
 
     // Lấy danh sách citation items để có URL thật
@@ -134,17 +134,14 @@ export default function MarkdownRenderer({
     let result = content;
     // Duyệt ngược từ cuối lên để tránh làm lệch index khi replace
     for (let i = matches.length - 1; i >= 0; i--) {
-      const match = matches[i];
-      const fullMatch = match[0];
-      const index = parseInt(match[1], 10);
+      const { index, marker, offset } = matches[i];
       const citation = citationItems.find(c => c.index === index);
       
       if (citation && citation.video_url) {
-        const startIdx = match.index!;
         // Thay [n] bằng [ [n] ](url) để hiển thị đẹp và clickable
-        result = result.substring(0, startIdx) + 
+        result = result.substring(0, offset) +
                  `[\\[${index}\\]](${citation.video_url})` + 
-                 result.substring(startIdx + fullMatch.length);
+                 result.substring(offset + marker.length);
       }
     }
     return result;
