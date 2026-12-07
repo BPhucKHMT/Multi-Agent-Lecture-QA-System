@@ -35,7 +35,8 @@ from src.shared.observability import get_langfuse_client
 
 logger = logging.getLogger(__name__)
 
-# Một hash dùng chung cho exact và KNN, chỉ hiện diện với TTL.
+# Lệnh HSET thiếu đối số kiểm tra quyền và maxmemory trước EXPIRE mà không sửa hash.
+# EXPIRE chạy trước khi ghi dữ liệu để lỗi quyền không để lại hash thiếu TTL.
 _WRITE_CACHE_ITEM = """
 if redis.replicate_commands then
     redis.replicate_commands()

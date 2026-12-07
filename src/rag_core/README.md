@@ -74,7 +74,7 @@ Backend sẽ lấy response này để:
 
 1. stream metadata về frontend;
 2. lưu assistant message vào PostgreSQL;
-3. ghi Redis semantic cache nếu response cacheable.
+3. áp dụng [quy tắc ghi cache chat](../../backend/app/core/cache/README.md).
 
 ---
 

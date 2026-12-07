@@ -356,8 +356,10 @@ Agent generates response
 ↓
 Store assistant message in DB
 ↓
-Cache in Redis when cacheable
+Apply the cache write policy
 ```
+
+See the [chat cache policy](backend/app/core/cache/README.md) for reuse and write rules.
 
 ---
 
@@ -441,7 +443,7 @@ python -m compileall backend/app src
 ## Operational Notes
 
 - PostgreSQL is the **source of truth** for users, sessions, and chat history.
-- After Redis data loss, the chat cache repopulates as eligible requests arrive.
+- [Chat cache recovery and Redis permissions](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
 - `artifacts/` stores large runtime data and is usually not fully committed.
 - Backend startup prewarms RAG resources in the background.
 - Prompts, responses, and UI prioritize Vietnamese.

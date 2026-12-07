@@ -428,8 +428,10 @@ Agent tạo response
 ↓
 Lưu assistant vào DB
 ↓
-Nếu cacheable thì ghi Redis
+Áp dụng điều kiện ghi cache
 ```
+
+Xem [quy tắc cache chat](backend/app/core/cache/README.md) để biết điều kiện tra cứu và ghi.
 
 ---
 
@@ -513,7 +515,7 @@ python -m compileall backend/app src
 ## Lưu ý vận hành
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
-- Nếu mất dữ liệu Redis, cache chat sẽ được tạo lại qua các lượt chat đủ điều kiện.
+- [Khôi phục cache chat và quyền Redis](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
 - `artifacts/` là runtime data lớn, thường không commit toàn bộ.
 - Khi khởi động, backend nạp trước tài nguyên RAG ở chế độ nền.
 - Prompt/response/UI ưu tiên tiếng Việt.
