@@ -81,7 +81,7 @@ def test_generate_code_propagates_lecture_citations(monkeypatch):
     )
 
     result = asyncio.run(
-        coding_agent.generate_code({"query": "Viết code linear regression", "retry_count": 0})
+        coding_agent.generate_code({"query": "Viết code linear regression"})
     )
 
     assert result["code"] == "print('ok')"
@@ -103,7 +103,7 @@ def test_generate_code_returns_no_citations_without_lecture_context(monkeypatch)
     )
 
     result = asyncio.run(
-        coding_agent.generate_code({"query": "Viết hàm cộng hai số", "retry_count": 0})
+        coding_agent.generate_code({"query": "Viết hàm cộng hai số"})
     )
 
     assert result["code"] == "print('ok')"

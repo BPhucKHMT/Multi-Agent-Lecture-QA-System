@@ -8,25 +8,9 @@
 
 ```txt
 tools/
-└── sandbox.py  # Chạy code snippet trong môi trường giới hạn
+└── sandbox.py  # Từ chối thực thi mã Python do mô hình sinh
 ```
 
 ---
 
-## Sandbox dùng để làm gì?
-
-Coding Agent dùng sandbox để:
-
-1. chạy code nhẹ;
-2. bắt lỗi runtime/syntax;
-3. gửi lỗi lại cho LLM để tự sửa;
-4. chỉ giải thích nếu code quá nặng hoặc không an toàn.
-
----
-
-## Lưu ý an toàn
-
-- Không mở rộng quyền sandbox nếu không cần.
-- Không cho chạy tác vụ hệ thống nguy hiểm.
-- Giới hạn thời gian/tài nguyên khi execute code.
-- Nếu đổi output shape của sandbox, cập nhật `coding.py`.
+Coding và Math gọi chung `execute_python_code`. Hàm từ chối thực thi vì dịch vụ chưa có môi trường cách ly riêng. Coding trả mã Python và thông báo chưa kiểm chứng. Math trả lời giải cùng trạng thái kiểm chứng `warning`.

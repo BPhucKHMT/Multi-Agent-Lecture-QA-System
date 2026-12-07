@@ -212,7 +212,7 @@ def test_nested_coding_subgraph_receives_runnable_config(monkeypatch):
 
     assert result["response"]["type"] == "coding"
     assert nested.calls == [
-        ({"query": "viết hàm sort", "retry_count": 0}, {"config": config})
+        ({"query": "viết hàm sort"}, {"config": config})
     ]
 
 def test_node_supervisor_extracts_tool_call_from_agent_intermediate_steps(monkeypatch):

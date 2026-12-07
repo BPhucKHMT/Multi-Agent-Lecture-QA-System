@@ -9,9 +9,9 @@
 | File | Vai trò |
 |---|---|
 | `tutor.py` | Trả lời kiến thức bài giảng bằng RAG/context/citation |
-| `coding.py` | Hỗ trợ lập trình, có thể chạy code sandbox và tự sửa lỗi |
+| `coding.py` | Hỗ trợ lập trình, trả mã và trạng thái chưa kiểm chứng |
 | `coding_retrieval.py` | Retrieval hỗ trợ riêng cho coding nếu cần |
-| `math.py` | Giải toán bằng SymPy rồi diễn giải từng bước |
+| `math.py` | Trình bày lời giải toán từng bước và trạng thái chưa kiểm chứng |
 | `quiz.py` | Tạo quiz/trắc nghiệm từ nội dung bài học |
 | `direct.py` | Trả lời xã giao hoặc câu hỏi tổng quát |
 
@@ -36,5 +36,5 @@ Backend sẽ lưu `text` vào DB và có thể lưu toàn bộ dict vào `metada
 ## Lưu ý
 
 - Prompt đã được tối ưu, tránh rewrite lớn nếu chỉ sửa bug nhỏ.
-- Coding/math agent có tool execution, cần guard an toàn.
+- Coding và Math dùng chung cổng từ chối thực thi mã Python.
 - Nếu thêm field response mới, cập nhật frontend types/renderer nếu cần.
