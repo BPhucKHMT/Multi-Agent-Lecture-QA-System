@@ -1,9 +1,11 @@
 """Cấu hình ứng dụng backend — đọc từ file .env."""
 import os
 import re
+from base64 import b64decode
 from hashlib import sha256
 from pathlib import Path
 
+from cryptography.x509 import load_der_x509_certificate
 from dotenv import load_dotenv
 from jose import jwt
 from jose.constants import ALGORITHMS
@@ -23,6 +25,15 @@ _JWT_PUBLIC_KEY_FORMAT = re.compile(
     rb"|---- BEGIN SSH2 PUBLIC KEY ----"
     rb"|(?:^|\s)(?:ssh-|ecdsa-sha2-|sk-)[\w@.-]+\s+AAAA[A-Za-z0-9+/]+={0,2}(?=\s|$)"
 )
+
+
+def _is_base64_certificate(value: bytes) -> bool:
+    try:
+        der = b64decode(b"".join(value.split()), validate=True)
+        load_der_x509_certificate(der)
+    except ValueError:
+        return False
+    return True
 
 
 class Settings(BaseSettings):
@@ -104,7 +115,7 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     f"JWT_SECRET phải có ít nhất {minimum_bytes} byte với {algorithm}."
                 )
-            if _JWT_PUBLIC_KEY_FORMAT.search(secret_bytes):
+            if _JWT_PUBLIC_KEY_FORMAT.search(secret_bytes) or _is_base64_certificate(secret_bytes):
                 raise RuntimeError("JWT_SECRET cho HMAC phải là bí mật riêng.")
 
         try:

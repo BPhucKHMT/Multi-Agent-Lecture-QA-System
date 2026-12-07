@@ -1,14 +1,18 @@
+import asyncio
 import os
 import sys
-import asyncio
+from base64 import b64encode, encodebytes
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from pathlib import Path
+from secrets import token_bytes
 from types import SimpleNamespace
 
 import pytest
-from cryptography.hazmat.primitives import serialization
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from fastapi.testclient import TestClient
-from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
@@ -91,6 +95,35 @@ def test_api_startup_rejects_openssh_public_key(monkeypatch, algorithm, generate
         serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
     ).decode("utf-8")
     _assert_startup_rejects_jwt(monkeypatch, algorithm, f"{prefix}{public_key} fixture")
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "encode_certificate"),
+    [("HS256", b64encode), ("HS384", encodebytes), ("HS512", b64encode)],
+    ids=["hs256-x5c", "hs384-wrapped", "hs512-x5c"],
+)
+def test_api_startup_rejects_base64_der_certificate(monkeypatch, algorithm, encode_certificate):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "jwt-test.invalid")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    encoded = encode_certificate(certificate.public_bytes(serialization.Encoding.DER))
+    _assert_startup_rejects_jwt(monkeypatch, algorithm, encoded.decode("ascii"))
+
+
+def test_jwt_validation_accepts_random_base64_secret():
+    secret = b64encode(token_bytes(48)).decode("ascii")
+    configured = Settings(JWT_SECRET=secret, JWT_ALGORITHM="HS512", _env_file=None)
+    configured.validate_jwt_signing_key()
 
 
 def _assert_startup_rejects_jwt(monkeypatch, algorithm, value):
