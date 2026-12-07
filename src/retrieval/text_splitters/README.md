@@ -2,23 +2,7 @@
 
 ## Overview
 
-Production pipeline hỗ trợ nhiều chunking strategies. Strategy được chọn thông qua biến môi trường `CHUNK_STRATEGY`.
-
-## Setup
-
-1. Copy `.env.example` sang `.env` (nếu chưa có):
-   ```bash
-   cp .env.example .env
-   ```
-
-2. Edit `.env` và đặt `CHUNK_STRATEGY` thành một trong các giá trị sau:
-   ```
-   CHUNK_STRATEGY=recursive
-   CHUNK_STRATEGY=timestamp_150_50
-   CHUNK_STRATEGY=timestamp_90_30
-   CHUNK_STRATEGY=semantic
-   CHUNK_STRATEGY=parent_child_180s_45s
-   ```
+Chọn strategy qua `pipeline.chunk_strategy` trong `config.yaml`. Cấu hình mặc định của dự án dùng `timestamp_150_50`.
 
 ## Available Strategies
 
@@ -27,12 +11,13 @@ Production pipeline hỗ trợ nhiều chunking strategies. Strategy được ch
 | `recursive` | RecursiveCharacterTextSplitter (700 chars, 100 overlap) | Baseline, nhanh, không cần API |
 | `timestamp_150_50` | Sliding window 150 giây, overlap 50 giây | Lecture QA, ổn định theo thời gian |
 | `timestamp_90_30` | Sliding window 90 giây, overlap 30 giây | Các khóa học ngắn, query cục bộ |
-| `semantic` | *(Chưa implement)* Semantic boundary detection dựa trên embedding | Khi cần chunk theo ngữ nghĩa |
-| `parent_child_180s_45s` | *(Chưa implement)* Hierarchical: parent 180s + child 45s | Hybrid retrieval: broad + fine-grained |
+| `semantic` | Semantic boundary detection dựa trên embedding | Khi cần chunk theo ngữ nghĩa |
 
 ## Output
 
-Tất cả strategies đều ghi ra file `semantic_chunks.json` (tên file giữ nguyên để backward compatible). Metadata mỗi chunk chứa trường `chunk_strategy` để xác định strategy đã dùng.
+Mỗi strategy ghi `artifacts/chunks/<playlist>/chunks_<strategy>.json`. Có thể đổi thư mục gốc bằng `PUQ_CHUNKS_DIR`. Gộp OCR, index và backup dùng cùng file chunks đã chọn.
+
+Khi tái sử dụng chunks với `--skip-transcript`, pipeline ưu tiên file của strategy đã cấu hình và đọc `semantic_chunks.json` nếu file đó chưa có.
 
 ### Metadata fields
 
@@ -43,9 +28,6 @@ Tất cả strategies đều ghi ra file `semantic_chunks.json` (tên file giữ
 ## Running Pipeline
 
 ```bash
-# Set strategy
-export CHUNK_STRATEGY=timestamp_150_50
-
 # Run chunking
 python -m src.data_pipeline.data_loader.file_loader
 
@@ -64,6 +46,4 @@ Thêm strategy mới:
 
 ## Notes
 
-- Pipeline vẫn đọc `semantic_chunks.json` không cần thay đổi code khác.
 - Nếu strategy không tồn tại, hệ thống sẽ fallback về `recursive` và in warning.
-- Config `CHUNK_STRATEGY` đọc từ biến môi trường, có thể set trực tiếp hoặc qua `.env`.

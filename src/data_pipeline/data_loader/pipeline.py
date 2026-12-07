@@ -16,6 +16,7 @@ import argparse
 import sys
 import os
 import json
+import traceback
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -33,6 +34,7 @@ try:
     from src.data_pipeline.data_loader.pipeline_state import PipelineState
     from src.data_pipeline.data_loader.utils import load_config, get_playlist_paths, slugify
     from src.data_pipeline.data_loader.file_loader import Loader
+    from src.retrieval.text_splitters.chunker import chunk_output_path, load_chunk_config
     from src.storage.vectorstore import VectorDB
     from src.shared.config import get_path
 except ImportError as e:
@@ -80,18 +82,16 @@ class DataPipeline:
         preprocessor.process_playlist(data_dir, force_refetch=force)
         self.state.set_status(folder_name, "preprocess", "done")
 
-    def step3_chunk(self, folder_name: str):
-        """Tạo semantic chunks."""
-        print("\n✂️ BƯỚC 3: SEMANTIC CHUNKING")
+    def step3_chunk(self, folder_name: str) -> Path | None:
+        """Tạo chunks hoặc tìm file hiện có nếu transcript đã được index."""
+        print("\n✂️ BƯỚC 3: CHUNKING")
         paths = get_playlist_paths(folder_name)
-        if not self.no_backup:
-            self.state.backup("step3_chunk", folder_name, [paths["chunks_file"]])
-            
-        loader = Loader(open_api_key=self.gpt_key, vector_db=self.vector_db)
-        
-        # Gọi trực tiếp các hàm xử lý lõi để tránh lỗi đường dẫn của load_dir
         transcript_path = Path(paths["data_dir"]) / "processed_transcripts"
         txt_files = list(transcript_path.glob("*.txt"))
+        if not txt_files:
+            raise FileNotFoundError(f"Không tìm thấy transcript đã xử lý tại: {transcript_path}")
+
+        loader = Loader(open_api_key=self.gpt_key, vector_db=self.vector_db)
         
         # Lấy danh sách các file đã được index trong DB để bỏ qua
         try:
@@ -109,21 +109,36 @@ class DataPipeline:
         
         if not txt_files_to_process:
             print(f"✅ Tất cả {len(txt_files)} file của playlist '{folder_name}' đã được index. Bỏ qua bước Chunking.")
-            return
+            chunks_file = self._existing_chunks_file(paths["chunks_dir"])
+            return chunks_file if chunks_file.is_file() else None
 
         print(f"[{folder_name}] Cần xử lý mới: {len(txt_files_to_process)}/{len(txt_files)} file")
 
         # Load và Chunk các file mới
+        chunks_file = loader.chunker.output_path(paths["chunks_dir"])
+        if not self.no_backup:
+            self.state.backup("step3_chunk", folder_name, [str(chunks_file)])
         docs = loader.load([str(f) for f in txt_files_to_process], paths["metadata_file"], workers=2)
         print(f"[{folder_name}] Đang chunk {len(docs)} documents...")
         loader.chunker(docs, paths["chunks_dir"])
         
         self.state.set_status(folder_name, "chunk", "done")
+        return chunks_file
+
+    @staticmethod
+    def _existing_chunks_file(chunks_dir: str) -> Path:
+        """Ưu tiên file của strategy đã cấu hình khi tái sử dụng chunks."""
+        strategy, _ = load_chunk_config()
+        chunks_file = chunk_output_path(chunks_dir, strategy)
+        legacy_file = chunks_file.with_name("semantic_chunks.json")
+        if not chunks_file.exists() and legacy_file.is_file():
+            return legacy_file
+        return chunks_file
 
     def step4_download(self, playlist_url: str, folder_name: str):
         """Download video."""
         print("\n🎥 BƯỚC 4: DOWNLOAD VIDEOS")
-        downloader = VideoDownloader()
+        downloader = VideoDownloader(output_root=get_path("videos_dir"))
         downloader.download_playlist(playlist_url, folder_name)
         downloader.get_technical_data(folder_name)
         self.state.set_status(folder_name, "download", "done")
@@ -133,11 +148,12 @@ class DataPipeline:
         print("\n🖼️ BƯỚC 5: SCENE & KEYFRAME EXTRACTION")
         paths = get_playlist_paths(folder_name)
         
-        detector = SceneDetector()
+        scene_root = str(Path(paths["scene_dir"]).parent)
+        detector = SceneDetector(output_root=scene_root)
         detector.process_playlist(paths["videos_dir"], folder_name)
         
-        extractor = KeyframeExtractor()
-        extractor.process_playlist(paths["videos_dir"], paths["scene_dir"].replace(folder_name, ""), folder_name)
+        extractor = KeyframeExtractor(output_root=str(Path(paths["keyframes_dir"]).parent))
+        extractor.process_playlist(paths["videos_dir"], scene_root, folder_name)
         self.state.set_status(folder_name, "visual_extract", "done")
 
     def step6_ocr(self, folder_name: str):
@@ -152,27 +168,25 @@ class DataPipeline:
             with open(info_path, "r") as f:
                 video_info = json.load(f)
                 
-        processor = OCRProcessor()
+        processor = OCRProcessor(output_root=str(Path(paths["ocr_dir"]).parent))
         processor.process_playlist(Path(paths["keyframes_dir"]).parent, folder_name, video_info)
         self.state.set_status(folder_name, "ocr", "done")
 
-    def step7_combine(self, folder_name: str):
+    def step7_combine(self, folder_name: str, chunks_file: Path):
         """Gộp OCR vào Chunk."""
         print("\n🔗 BƯỚC 7: COMBINE CONTENT")
         paths = get_playlist_paths(folder_name)
         if not self.no_backup:
-            self.state.backup("step7_combine", folder_name, [paths["chunks_file"]])
+            self.state.backup("step7_combine", folder_name, [str(chunks_file)])
             
         combiner = ContentCombiner()
-        combiner.combine_for_playlist(folder_name, paths["ocr_dir"], paths["chunks_file"])
+        combiner.combine_for_playlist(folder_name, paths["ocr_dir"], chunks_file)
         self.state.set_status(folder_name, "combine", "done")
 
-    def step8_index(self, folder_name: str):
+    def step8_index(self, folder_name: str, chunks_file: Path):
         """Index vào Vector DB."""
         print("\n🗄️ BƯỚC 8: INDEX TO VECTOR DB")
-        paths = get_playlist_paths(folder_name)
-        
-        with open(paths["chunks_file"], "r", encoding="utf-8") as f:
+        with chunks_file.open("r", encoding="utf-8") as f:
             chunks_data = json.load(f)
             
         # Reconstruct Document objects for LangChain
@@ -197,36 +211,46 @@ class DataPipeline:
         # Step 1 luôn chạy để lấy folder_name
         folder_name = self.step1_crawl(url)
         
-        if not skip_transcript:
+        if skip_transcript:
+            chunks_file = self._existing_chunks_file(get_playlist_paths(folder_name)["chunks_dir"])
+        else:
             self.step2_preprocess(folder_name, force=force_preprocess)
-            self.step3_chunk(folder_name)
+            chunks_file = self.step3_chunk(folder_name)
             
         if not skip_visual:
             self.step4_download(url, folder_name)
             self.step5_visual_extract(folder_name)
             self.step6_ocr(folder_name)
             
-        self.step7_combine(folder_name)
-        self.step8_index(folder_name)
+        if chunks_file is None:
+            print("✅ Bỏ qua gộp và index vì transcript đã được index và không có file chunks.")
+            return
+        self.step7_combine(folder_name, chunks_file)
+        self.step8_index(folder_name, chunks_file)
 
-    def run_from_config(self, skip_transcript=False, skip_visual=False, force_preprocess=False):
-        """Chạy pipeline cho tất cả playlist trong config.yaml."""
+    def run_from_config(self, skip_transcript=False, skip_visual=False, force_preprocess=False) -> int:
+        """Chạy các playlist đã bật và trả về mã thoát cho CLI."""
         config = load_config()
         playlists = config.get("playlists", [])
         enabled = [p for p in playlists if p.get("enabled", True)]
         
         if not enabled:
             print("⚠️ Không có playlist nào được enable trong config.yaml")
-            return
+            return 0
 
         print(f"🚀 Bắt đầu xử lý {len(enabled)} playlists...")
+        exit_code = 0
         for p in enabled:
+            url = p.get("url")
             try:
-                self.run_playlist(p["url"], skip_transcript, skip_visual, force_preprocess)
+                if not url:
+                    raise ValueError("Playlist thiếu URL trong config.yaml")
+                self.run_playlist(url, skip_transcript, skip_visual, force_preprocess)
             except Exception as e:
-                print(f"❌ Lỗi khi xử lý {p['url']}: {e}")
-                import traceback
+                print(f"❌ Lỗi khi xử lý {url}: {e}", file=sys.stderr)
                 traceback.print_exc()
+                exit_code = 1
+        return exit_code
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="End-to-End RAG Data Pipeline")
@@ -247,5 +271,8 @@ if __name__ == "__main__":
         pipeline.run_playlist(args.playlist, skip_transcript=args.skip_transcript, 
                              skip_visual=args.skip_visual, force_preprocess=args.force_refetch)
     else:
-        pipeline.run_from_config(skip_transcript=args.skip_transcript, 
-                                skip_visual=args.skip_visual, force_preprocess=args.force_refetch)
+        sys.exit(pipeline.run_from_config(
+            skip_transcript=args.skip_transcript,
+            skip_visual=args.skip_visual,
+            force_preprocess=args.force_refetch,
+        ))
