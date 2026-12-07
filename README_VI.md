@@ -37,11 +37,9 @@ Copy-Item .env.example .env
 ```
 
 Sau đó điền `myAPIKey`, `DATABASE_URL`, `REDIS_URL`. API cần khóa ký
-`JWT_SECRET` để khởi động. Tạo khóa bằng
+`JWT_SECRET` để khởi động. Với `HS256` mặc định, tạo khóa bằng
 `python -c "import secrets; print(secrets.token_urlsafe(32))"` rồi đặt trong
-`.env` cục bộ hoặc cấp qua môi trường triển khai. Giá trị trong `.env` tại thư
-mục gốc ưu tiên hơn biến môi trường tiến trình. Giữ dòng mẫu ở dạng comment
-nếu cấp khóa qua môi trường. API từ chối giá trị thiếu, rỗng hoặc giá trị mẫu đã biết.
+`.env` ở thư mục gốc để Docker Compose nạp vào container API.
 
 Nếu dùng monitoring, đặt thêm `GRAFANA_ADMIN_PASSWORD` đủ mạnh trong `.env`; chạy
 `-NoMonitoring` thì không cần. `.env` không được Git theo dõi. Trên Windows,
@@ -200,6 +198,7 @@ Mở file `.env` và cập nhật các thông số cần thiết:
 - `DATABASE_URL`: Connection string đến PostgreSQL database của bạn (ví dụ: `postgresql://postgres:password@localhost:5432/rag_qabot`)
 - `myAPIKey`: OpenAI API key của bạn
 - `REDIS_URL`: URL kết nối tới Redis của bạn (ví dụ: `redis://localhost:6379/0`)
+- `JWT_SECRET`: Tạo khóa ký riêng bằng lệnh ở trên rồi điền vào `.env` ở thư mục gốc. Khi chạy API trực tiếp, có thể cấp khóa qua môi trường của tiến trình API nếu `.env` ở thư mục gốc chưa khai báo `JWT_SECRET`.
 
 ### Bước 3: Chạy Database Migration
 

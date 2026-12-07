@@ -39,12 +39,9 @@ Copy-Item .env.example .env
 ```
 
 Then fill in `myAPIKey`, `DATABASE_URL`, and `REDIS_URL`. API startup also
-requires a signing secret in `JWT_SECRET`. Generate one with
+requires a signing secret in `JWT_SECRET`. For the default `HS256`, generate one with
 `python -c "import secrets; print(secrets.token_urlsafe(32))"` and set it
-in your local `.env` or supply it through the deployment environment.
-A `JWT_SECRET` entry in the project-root `.env` overrides the process
-environment. Leave the example line commented if your deployment supplies the
-value. The API rejects missing, blank, and known placeholder values.
+in the project-root `.env` that Docker Compose loads for the API container.
 
 For monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
 needed when using `-NoMonitoring`. The password stays local (`.env` is ignored
@@ -205,6 +202,7 @@ Open `.env` and fill in the necessary values:
 - `DATABASE_URL`: Your PostgreSQL connection string (e.g. `postgresql://postgres:password@localhost:5432/rag_qabot`)
 - `myAPIKey`: Your OpenAI API key
 - `REDIS_URL`: Your Redis connection URL (e.g. `redis://localhost:6379/0`)
+- `JWT_SECRET`: Generate a private signing secret using the command above and add it to the project-root `.env`. For native runs, you can supply it in the API process environment if the root `.env` has no `JWT_SECRET` entry.
 
 ### Step 3: Run Database Migrations
 

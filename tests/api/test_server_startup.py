@@ -1,7 +1,11 @@
 import os
 import sys
 import asyncio
+from hashlib import sha256
+
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from pathlib import Path
 
@@ -9,6 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
 from backend.app import main
+from backend.app.core import config
 from backend.app.core.config import Settings
 
 
@@ -19,16 +24,48 @@ def _disable_optional_observability(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "value",
-    [None, "", " \t", " CHANGEME ", "replace-with-a-unique-random-secret"],
-    ids=["missing", "empty", "whitespace", "legacy-default", "example-placeholder"],
+    ("algorithm", "value"),
+    [
+        pytest.param("HS256", None, id="missing"),
+        pytest.param("HS256", "", id="empty"),
+        pytest.param("HS256", " \t", id="whitespace"),
+        pytest.param("HS256", " CHANGEME ", id="legacy-default"),
+        pytest.param("HS256", "replace-with-a-unique-random-secret", id="example-placeholder"),
+        pytest.param("HS256", "a" * 31, id="short-hs256"),
+        pytest.param("HS384", "a" * 47, id="short-hs384"),
+        pytest.param("HS512", "a" * 63, id="short-hs512"),
+        pytest.param("none", "a" * 64, id="unsupported-algorithm"),
+        pytest.param("HS256", '"' + "a" * 64 + '"', id="verification-key-mismatch"),
+    ],
 )
-def test_api_startup_rejects_invalid_jwt_secret(monkeypatch, value):
+def test_api_startup_rejects_invalid_jwt_secret(monkeypatch, algorithm, value):
+    _assert_startup_rejects_jwt(monkeypatch, algorithm, value)
+
+
+def test_api_startup_rejects_public_sample_fingerprint(monkeypatch, jwt_secret):
+    fingerprint = sha256(jwt_secret.casefold().encode("utf-8")).hexdigest()
+    monkeypatch.setattr(config, "_JWT_PUBLIC_SAMPLE_SHA256", {fingerprint})
+    _assert_startup_rejects_jwt(monkeypatch, "HS256", f" {jwt_secret.swapcase()} ")
+
+
+@pytest.mark.parametrize("algorithm", ["HS256", "RS256"])
+def test_api_startup_rejects_public_pem(monkeypatch, algorithm):
+    public_key = rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key()
+    pem = public_key.public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+    _assert_startup_rejects_jwt(monkeypatch, algorithm, pem)
+
+
+def _assert_startup_rejects_jwt(monkeypatch, algorithm, value):
     if value is None:
         monkeypatch.delenv("JWT_SECRET", raising=False)
     else:
         monkeypatch.setenv("JWT_SECRET", value)
-    monkeypatch.setattr(main.settings, "JWT_SECRET", Settings(_env_file=None).JWT_SECRET)
+    monkeypatch.setenv("JWT_ALGORITHM", algorithm)
+    configured = Settings(_env_file=None)
+    monkeypatch.setattr(main.settings, "JWT_SECRET", configured.JWT_SECRET)
+    monkeypatch.setattr(main.settings, "JWT_ALGORITHM", configured.JWT_ALGORITHM)
 
     def unexpected_startup():
         pytest.fail("JWT validation must run before startup side effects")

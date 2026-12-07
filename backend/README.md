@@ -111,10 +111,12 @@ Backend gửi SSE events về frontend:
 
 ## Chạy backend
 
-API cần `JWT_SECRET` để khởi động. Tạo khóa bằng
+API cần `JWT_SECRET` để khởi động. Với `HS256` mặc định, tạo khóa bằng
 `python -c "import secrets; print(secrets.token_urlsafe(32))"` rồi đặt trong
-`.env` ở thư mục gốc hoặc cấp qua môi trường tiến trình. Giá trị trong `.env`
-ở thư mục gốc được ưu tiên. API từ chối giá trị thiếu, rỗng hoặc giá trị mẫu đã biết.
+`.env` ở thư mục gốc. Khi chạy API trực tiếp, có thể cấp khóa qua môi trường
+của tiến trình API nếu file này chưa khai báo `JWT_SECRET`. Khóa `HS256`, `HS384`
+và `HS512` cần tối thiểu lần lượt 32, 48 và 64 byte. API kiểm tra khóa ký với
+`JWT_ALGORITHM` khi khởi động và từ chối các khóa mẫu đã công khai.
 
 ```powershell
 # Backend import trực tiếp AI engine; cài đủ dependencies CPU từ thư mục gốc.

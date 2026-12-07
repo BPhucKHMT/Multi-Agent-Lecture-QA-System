@@ -1,14 +1,23 @@
 """Cấu hình ứng dụng backend — đọc từ file .env."""
+from hashlib import sha256
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+from jose import jwt
+from jose.constants import ALGORITHMS
 from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
 env_path = Path(__file__).parent.parent.parent.parent / ".env"
 load_dotenv(dotenv_path=env_path, override=True)
+
+_JWT_PUBLIC_SAMPLE_SHA256 = {
+    "5756b8ddadae1b86b934e5c1bc6c483ff0c723ddf746ee94afc155a9b99ea855",
+    "570dad43de1af4c925f92c16a68a50936da42b7dd6fdeb24850507a1199aac89",
+    "92b4c386af694a9ec658198d2b681cee0f0f7715e0060df26d0a3cb1993ac2d8",
+}
 
 
 class Settings(BaseSettings):
@@ -72,6 +81,33 @@ class Settings(BaseSettings):
                 "JWT_SECRET phải được cấu hình bằng một khóa ký riêng, được tạo ngẫu nhiên."
             )
         return secret
+
+    def validate_jwt_signing_key(self) -> None:
+        secret = self.require_jwt_secret()
+        algorithm = self.JWT_ALGORITHM
+        try:
+            secret_size = len(secret.encode("utf-8"))
+            fingerprint = sha256(secret.strip().casefold().encode("utf-8")).hexdigest()
+        except UnicodeError:
+            raise RuntimeError("JWT_SECRET phải là chuỗi UTF-8 hợp lệ.") from None
+
+        if fingerprint in _JWT_PUBLIC_SAMPLE_SHA256:
+            raise RuntimeError("JWT_SECRET phải khác các khóa mẫu đã công khai.")
+
+        if algorithm in ALGORITHMS.HMAC:
+            minimum_bytes = ALGORITHMS.HASHES[algorithm]().digest_size
+            if secret_size < minimum_bytes:
+                raise RuntimeError(
+                    f"JWT_SECRET phải có ít nhất {minimum_bytes} byte với {algorithm}."
+                )
+
+        try:
+            token = jwt.encode({}, secret, algorithm=algorithm)
+            jwt.decode(token, secret, algorithms=[algorithm])
+        except Exception:
+            raise RuntimeError(
+                "JWT_SECRET phải ký và xác minh được JWT với JWT_ALGORITHM đã cấu hình."
+            ) from None
 
     class Config:
         env_file = ".env"

@@ -1,9 +1,13 @@
+import secrets
 import subprocess
 import sys
 import uuid
 from datetime import timezone
 from pathlib import Path
 
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from jose import jwt
 from sqlalchemy import DateTime, Integer, Uuid, create_engine
@@ -71,7 +75,18 @@ class _MemoryRedis:
         return int(key in self.revoked)
 
 
-def test_login_access_refresh_and_logout_with_configured_secret(monkeypatch, jwt_secret):
+@pytest.mark.parametrize("algorithm", ["HS256", "HS384", "HS512", "RS256"])
+def test_login_access_refresh_and_logout_with_configured_secret(monkeypatch, algorithm):
+    if algorithm.startswith("HS"):
+        jwt_secret = secrets.token_hex(int(algorithm[2:]) // 16)
+    else:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwt_secret = key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode("utf-8")
+
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
@@ -85,7 +100,8 @@ def test_login_access_refresh_and_logout_with_configured_secret(monkeypatch, jwt
     monkeypatch.setattr(UserSession.__table__.c.expires_at, "type", _SQLiteSessionExpiry())
     monkeypatch.setattr(AuditLog.__table__.c.id, "type", Integer())
     monkeypatch.setattr(main, "engine", engine)
-    monkeypatch.setattr(main.settings, "JWT_ALGORITHM", "HS256")
+    monkeypatch.setattr(main.settings, "JWT_SECRET", jwt_secret)
+    monkeypatch.setattr(main.settings, "JWT_ALGORITHM", algorithm)
     monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", False)
     monkeypatch.delenv("PUQ_METRICS_ENABLED", raising=False)
     monkeypatch.setattr(main, "initialize_langfuse", lambda: None)
@@ -104,8 +120,8 @@ def test_login_access_refresh_and_logout_with_configured_secret(monkeypatch, jwt
             assert response.status_code == 200
             tokens = response.json()
             headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-            access = jwt.decode(tokens["access_token"], jwt_secret, algorithms=["HS256"])
-            refresh = jwt.decode(tokens["refresh_token"], jwt_secret, algorithms=["HS256"])
+            access = jwt.decode(tokens["access_token"], jwt_secret, algorithms=[algorithm])
+            refresh = jwt.decode(tokens["refresh_token"], jwt_secret, algorithms=[algorithm])
             assert access["type"] == "access"
             assert refresh["type"] == "refresh"
             assert access["sid"] == refresh["sid"]
