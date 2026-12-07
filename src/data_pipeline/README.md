@@ -62,6 +62,21 @@ python -m src.data_pipeline.data_loader.pipeline --skip-visual
 python -m src.data_pipeline.data_loader.pipeline --status
 ```
 
+### 3. Làm mới transcript đã index
+
+Sau khi sửa file trong `processed_transcripts/`, chạy lại pipeline cho playlist tương ứng. Có thể dùng
+`--skip-visual` để giữ dữ liệu OCR hiện có. Nếu sửa transcript gốc trong `transcripts/`, dùng
+`--force-refetch` để preprocess lại trước khi chia chunk.
+
+- Pipeline so sánh SHA-256 của transcript đã preprocess với hash được lưu trong Chroma theo cặp playlist
+  và filename. Transcript có hash khớp được bỏ qua ở bước chunking. Chunk cũ có đủ metadata nguồn
+  sẽ được làm mới một lần để lưu hash. Các bản ghi thiếu thông tin xác định nguồn được giữ lại.
+- Pipeline tạo artifact tạm, ghi vectors mới và thay artifact trước khi xóa các ID cũ của nguồn đã làm
+  mới. Transcript rỗng hoặc lỗi ghi giữ lại kết quả trước đó. Khi `--skip-transcript` tái sử dụng
+  artifact, hash của bản trong Chroma được dùng để bỏ qua các chunks đã lỗi thời.
+- Dừng các tiến trình phục vụ RAG khi cập nhật Chroma cục bộ và chạy một pipeline tại một thời điểm.
+  Nếu tiến trình bị ngắt, chạy lại thành công trước khi mở phục vụ.
+
 ## 🛡️ Cơ chế an toàn (Safety)
 
 - **Backup**: Trước khi thay đổi các file quan trọng (như Index hay Chunks), hệ thống sẽ tạo một bản sao tại `artifacts/backups/`.
@@ -88,6 +103,11 @@ src/retrieval
   ↓
 Tutor agent trong src/rag_core
 ```
+
+Sau khi pipeline chạy thành công, khởi động lại tất cả tiến trình API trỏ tới cùng `PUQ_VECTOR_DB_DIR`.
+Tiến trình mới mở chỉ mục dense đã cập nhật và dựng lại BM25 từ Chroma khi prewarm hoặc khi truy xuất lần
+đầu. Để kiểm tra kết quả truy xuất mới qua chat, chạy API với `SEMANTIC_CACHE_ENABLED=false` vì các câu
+trả lời đã cache có thể chứa nội dung cũ.
 
 Nếu thay đổi schema metadata của chunk/video, cần kiểm tra:
 

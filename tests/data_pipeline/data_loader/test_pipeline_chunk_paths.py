@@ -2,6 +2,7 @@ import json
 import runpy
 import sys
 from importlib import import_module
+from hashlib import sha256
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -34,6 +35,8 @@ def write_chunks(path, text):
 
 @pytest.fixture
 def local_pipeline(monkeypatch, tmp_path):
+    from src.storage import vectorstore
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("myAPIKey", "fixture-key")
@@ -43,7 +46,7 @@ def local_pipeline(monkeypatch, tmp_path):
         monkeypatch.delenv(f"PUQ_{key}", raising=False)
 
     indexed = []
-    existing_metadata = []
+    existing_metadata = {}
     crawled = []
 
     class Coordinator:
@@ -87,16 +90,27 @@ def local_pipeline(monkeypatch, tmp_path):
         ("ocr_processor", "OCRProcessor"),
     ):
         fake_module(f"{loader_package}.{name}", **{class_name: unexpected_visual_stage})
+    def get_indexed(where, include):
+        matching = [(id_, metadata) for id_, metadata in existing_metadata.items()
+                    if metadata.get("playlist") == where["playlist"]]
+        return {"ids": [id_ for id_, _ in matching], "metadatas": [metadata for _, metadata in matching]}
+
     db = SimpleNamespace(
-        _collection=SimpleNamespace(get=lambda **kwargs: {"metadatas": existing_metadata}),
+        get=get_indexed,
         add_documents=lambda docs, ids: indexed.extend(zip(ids, docs)),
     )
-    fake_module("src.storage.vectorstore", VectorDB=lambda: SimpleNamespace(db=db))
+    vector_db_class = vectorstore.VectorDB
+    monkeypatch.setattr(vectorstore, "VectorDB", lambda: SimpleNamespace(db=db))
     # Loader giữ tham chiếu VectorDB từ lúc import.
     loader_namespace = vars(import_module(loader_package))
     monkeypatch.delitem(loader_namespace, "file_loader", raising=False)
     monkeypatch.delitem(sys.modules, f"{loader_package}.file_loader", raising=False)
-    yield SimpleNamespace(indexed=indexed, existing_metadata=existing_metadata, crawled=crawled)
+    yield SimpleNamespace(
+        indexed=indexed,
+        existing_metadata=existing_metadata,
+        crawled=crawled,
+        vector_db_class=vector_db_class,
+    )
     sys.modules.pop(f"{loader_package}.file_loader", None)
     loader_namespace.pop("file_loader", None)
 
@@ -112,15 +126,23 @@ def write_config(root, *, strategy=None, playlists=(FOLDER,)):
     (root / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
 
 
-def write_transcript(data_root):
+def write_transcript(data_root, text=FRESH_TEXT, *, tail=None, filename="video"):
     playlist_dir = data_root / FOLDER
     write_json(playlist_dir / "metadata.json", {
         "playlist_id": FOLDER,
-        "videos": [{"video_id": "video", "title": "Bài học", "url": "https://example.test/video"}],
+        "videos": [
+            {"video_id": "video", "title": "Bài học", "url": "https://example.test/video"},
+            {"video_id": "neighbor", "title": "Bài khác", "url": "https://example.test/neighbor"},
+        ],
     })
     transcripts = playlist_dir / "processed_transcripts"
-    transcripts.mkdir()
-    (transcripts / "video.txt").write_text(f"0:00:00 - 0:00:05, {FRESH_TEXT}\n", encoding="utf-8")
+    transcripts.mkdir(exist_ok=True)
+    body = f"0:00:00 - 0:00:05, {text}\n"
+    if tail:
+        body += f"0:03:00 - 0:03:05, {tail}\n"
+    transcript = transcripts / f"{filename}.txt"
+    transcript.write_text(body, encoding="utf-8")
+    return transcript
 
 
 def run_cli(monkeypatch, *args):
@@ -184,8 +206,9 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
 
     assert run_cli(monkeypatch, "--playlist", FOLDER) == 0
 
-    [(chunk_id, doc)] = local_pipeline.indexed
-    assert chunk_id == "video_0"
+    [(_, doc)] = local_pipeline.indexed
+    assert doc.metadata["filename"] == "video"
+    assert doc.metadata["chunk_id"] == 0
     assert doc.metadata["chunk_strategy"] == output_strategy
     assert doc.page_content == FRESH_TEXT
     assert doc.metadata.get("ocr_content") == (OCR_TEXT if legacy else None)
@@ -237,8 +260,12 @@ def test_cli_rejects_missing_transcripts_when_fresh_chunks_are_requested(monkeyp
 
 def test_cli_succeeds_when_all_transcripts_are_already_indexed(monkeypatch, tmp_path, local_pipeline, capsys):
     write_config(tmp_path)
-    write_transcript(tmp_path / "artifacts/data")
-    local_pipeline.existing_metadata.append({"filename": "video"})
+    transcript = write_transcript(tmp_path / "artifacts/data")
+    local_pipeline.existing_metadata["video_0"] = {
+        "filename": "video",
+        "playlist": FOLDER,
+        "transcript_sha256": sha256(transcript.read_bytes()).hexdigest(),
+    }
 
     assert run_cli(monkeypatch) == 0
     assert local_pipeline.indexed == []
@@ -252,3 +279,128 @@ def test_cli_succeeds_without_enabled_playlists(monkeypatch, tmp_path, local_pip
 
     assert run_cli(monkeypatch) == 0
     assert local_pipeline.crawled == []
+
+
+@pytest.fixture
+def refresh_corpus(monkeypatch, tmp_path, local_pipeline):
+    from langchain_core.documents import Document
+    from langchain_core.embeddings import Embeddings
+
+    class FixtureEmbeddings(Embeddings):
+        fail = False
+        calls = 0
+
+        def embed_query(self, text):
+            return [float(term in text) for term in ("goc", "botailieu", "capnhat", "khac", "cungdanhsach")]
+
+        def embed_documents(self, texts):
+            self.calls += 1
+            if self.fail:
+                raise RuntimeError("Lỗi embedding fixture")
+            return [self.embed_query(text) for text in texts]
+
+    embeddings = FixtureEmbeddings()
+    monkeypatch.setenv("PUQ_VECTOR_DB_DIR", str(tmp_path / "synthetic-chroma"))
+
+    def open_vector_db():
+        return local_pipeline.vector_db_class(embedding=embeddings)
+
+    monkeypatch.setattr(sys.modules["src.storage.vectorstore"], "VectorDB", open_vector_db)
+    db = open_vector_db().db
+    write_config(tmp_path)
+    data_root = tmp_path / "artifacts/data"
+    write_transcript(data_root, "goc", tail="botailieu")
+    write_transcript(data_root, "cungdanhsach", filename="neighbor")
+    assert run_cli(monkeypatch) == 0
+    db.add_documents(
+        [Document(page_content="khac", metadata={"playlist": "khac", "filename": "video", "chunk_id": 1})],
+        ids=["unrelated"],
+    )
+    artifact = tmp_path / "artifacts/chunks" / FOLDER / "chunks_timestamp_150_50.json"
+    return SimpleNamespace(db=db, data_root=data_root, embeddings=embeddings, artifact=artifact, open_db=open_vector_db)
+
+
+def test_cli_refreshes_shortened_transcript_and_rebuilds_bm25(monkeypatch, refresh_corpus):
+    from src.rag_core import resource_manager
+
+    db = refresh_corpus.db
+    embeddings = refresh_corpus.embeddings
+    monkeypatch.setattr(resource_manager, "_vector_db", refresh_corpus.open_db())
+    monkeypatch.setattr(resource_manager, "_documents", None)
+    monkeypatch.setattr(resource_manager, "_bm25_retriever", None)
+    original_bm25 = resource_manager.get_bm25_retriever()
+    assert original_bm25.invoke("botailieu")[0].page_content == "botailieu"
+    assert db.similarity_search("botailieu", k=1)[0].page_content == "botailieu"
+    original_calls = embeddings.calls
+    write_transcript(refresh_corpus.data_root, "capnhat")
+
+    assert run_cli(monkeypatch) == 0
+
+    fresh_db = refresh_corpus.open_db()
+    assert fresh_db.db.similarity_search("capnhat", k=1)[0].page_content == "capnhat"
+    assert set(db.get(include=["documents"])["documents"]) == {"capnhat", "khac", "cungdanhsach"}
+    assert db.get(ids=["unrelated"], include=["documents"])["documents"] == ["khac"]
+    assert {
+        row["page_content"] for row in json.loads(refresh_corpus.artifact.read_text(encoding="utf-8"))
+    } == {"capnhat", "cungdanhsach"}
+    assert resource_manager.get_bm25_retriever() is original_bm25
+    assert original_bm25.invoke("botailieu")[0].page_content == "botailieu"
+    monkeypatch.setattr(resource_manager, "_vector_db", fresh_db)
+    monkeypatch.setattr(resource_manager, "_documents", None)
+    monkeypatch.setattr(resource_manager, "_bm25_retriever", None)
+    rebuilt_bm25 = resource_manager.get_bm25_retriever()
+    assert rebuilt_bm25.invoke("capnhat")[0].page_content == "capnhat"
+    assert all("botailieu" not in doc.page_content for doc in rebuilt_bm25.docs)
+    assert embeddings.calls == original_calls + 1
+
+    assert run_cli(monkeypatch) == 0
+    assert embeddings.calls == original_calls + 1
+
+
+@pytest.mark.parametrize("failure", ["embedding", "delete", "empty"])
+def test_cli_keeps_previous_index_and_artifact_if_refresh_fails(monkeypatch, refresh_corpus, failure):
+    db = refresh_corpus.db
+    embeddings = refresh_corpus.embeddings
+    previous = refresh_corpus.artifact.read_bytes()
+    old_rows = db.get(include=["documents", "metadatas"])
+    transcript = write_transcript(refresh_corpus.data_root, "capnhat")
+
+    with monkeypatch.context() as faults:
+        if failure == "embedding":
+            faults.setattr(embeddings, "fail", True)
+        elif failure == "delete":
+            delete = db.delete
+            db_class = type(db)
+            old_ids = set(old_rows["ids"])
+
+            def fail_stale_delete(self, ids):
+                if old_ids.intersection(ids):
+                    raise RuntimeError("Lỗi xóa fixture")
+                return delete(ids=ids)
+
+            # Mọi instance của pipeline mở cùng bộ dữ liệu fixture.
+            faults.setattr(db_class, "delete", fail_stale_delete)
+        else:
+            transcript.write_text("", encoding="utf-8")
+        assert run_cli(monkeypatch) == 1
+
+    assert refresh_corpus.artifact.read_bytes() == previous
+    assert db.similarity_search("botailieu", k=1)[0].page_content == "botailieu"
+    assert db.get(include=["documents", "metadatas"]) == old_rows
+
+    write_transcript(refresh_corpus.data_root, "capnhat")
+    assert run_cli(monkeypatch) == 0
+    assert set(db.get(include=["documents"])["documents"]) == {"capnhat", "khac", "cungdanhsach"}
+
+
+def test_cli_does_not_replay_older_chunks_after_refresh(monkeypatch, refresh_corpus):
+    artifact = refresh_corpus.artifact
+    legacy = artifact.with_name("semantic_chunks.json")
+    legacy.write_bytes(artifact.read_bytes())
+    write_transcript(refresh_corpus.data_root, "capnhat")
+    assert run_cli(monkeypatch) == 0
+    artifact.unlink()
+
+    assert run_cli(monkeypatch, "--skip-transcript") == 0
+
+    assert set(refresh_corpus.db.get(include=["documents"])["documents"]) == {"capnhat", "khac", "cungdanhsach"}

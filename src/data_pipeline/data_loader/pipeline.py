@@ -16,8 +16,12 @@ import argparse
 import sys
 import os
 import json
+import shutil
 import traceback
+from collections import defaultdict
+from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -82,8 +86,16 @@ class DataPipeline:
         preprocessor.process_playlist(data_dir, force_refetch=force)
         self.state.set_status(folder_name, "preprocess", "done")
 
-    def step3_chunk(self, folder_name: str) -> Path | None:
-        """Tạo chunks hoặc tìm file hiện có nếu transcript đã được index."""
+    def _indexed_chunks(self, playlist_id: str) -> dict:
+        """Nhóm chunk đang index của playlist theo filename."""
+        result = self.vector_db.get(where={"playlist": playlist_id}, include=["metadatas"])
+        by_filename = defaultdict(dict)
+        for chunk_id, metadata in zip(result["ids"], result["metadatas"], strict=True):
+            by_filename[metadata.get("filename")][chunk_id] = metadata
+        return by_filename
+
+    def step3_chunk(self, folder_name: str, playlist_id: str, staging_dir: Path) -> Path | None:
+        """Tạo chunks tạm cho transcript mới hoặc đã thay đổi."""
         print("\n✂️ BƯỚC 3: CHUNKING")
         paths = get_playlist_paths(folder_name)
         transcript_path = Path(paths["data_dir"]) / "processed_transcripts"
@@ -91,37 +103,45 @@ class DataPipeline:
         if not txt_files:
             raise FileNotFoundError(f"Không tìm thấy transcript đã xử lý tại: {transcript_path}")
 
+        indexed = self._indexed_chunks(playlist_id)
+        changed = {}
+        for path in txt_files:
+            digest = sha256(path.read_bytes()).hexdigest()
+            indexed_digests = {
+                row.get("transcript_sha256") for row in indexed[path.stem].values()
+            }
+            if indexed_digests != {digest}:
+                changed[path] = digest
+
+        if not changed:
+            print(f"✅ Transcript của playlist '{folder_name}' không thay đổi. Bỏ qua bước Chunking.")
+            return None
+
+        print(f"[{folder_name}] Cần xử lý: {len(changed)}/{len(txt_files)} file")
         loader = Loader(open_api_key=self.gpt_key, vector_db=self.vector_db)
-        
-        # Lấy danh sách các file đã được index trong DB để bỏ qua
-        try:
-            filename_already_chunked = loader.get_filename_already_chunks(chroma_db=self.vector_db)
-            print(f"[{folder_name}] Đã tìm thấy {len(filename_already_chunked)} file trong DB.")
-        except Exception as e:
-            print(f"⚠️ Không thể kiểm tra DB, sẽ xử lý lại tất cả: {e}")
-            filename_already_chunked = set()
-
-        # Lọc ra các file chưa có trong DB
-        txt_files_to_process = [
-            f for f in txt_files 
-            if f.stem not in filename_already_chunked
-        ]
-        
-        if not txt_files_to_process:
-            print(f"✅ Tất cả {len(txt_files)} file của playlist '{folder_name}' đã được index. Bỏ qua bước Chunking.")
-            chunks_file = self._existing_chunks_file(paths["chunks_dir"])
-            return chunks_file if chunks_file.is_file() else None
-
-        print(f"[{folder_name}] Cần xử lý mới: {len(txt_files_to_process)}/{len(txt_files)} file")
-
-        # Load và Chunk các file mới
-        chunks_file = loader.chunker.output_path(paths["chunks_dir"])
+        chunks_file = loader.chunker.output_path(staging_dir)
         if not self.no_backup:
-            self.state.backup("step3_chunk", folder_name, [str(chunks_file)])
-        docs = loader.load([str(f) for f in txt_files_to_process], paths["metadata_file"], workers=2)
-        print(f"[{folder_name}] Đang chunk {len(docs)} documents...")
-        loader.chunker(docs, paths["chunks_dir"])
-        
+            current_file = Path(paths["chunks_dir"]) / chunks_file.name
+            self.state.backup("step3_chunk", folder_name, [str(current_file)])
+        docs = loader.load([str(path) for path in changed], paths["metadata_file"], workers=2)
+        for path, digest in changed.items():
+            if sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError(f"Transcript thay đổi trong lúc đọc: {path}")
+
+        chunks = loader.chunker(docs, staging_dir)
+        digests = {path.stem: digest for path, digest in changed.items()}
+        for chunk in chunks:
+            filename = chunk.metadata["filename"]
+            if filename not in digests or chunk.metadata["playlist"] != playlist_id or not chunk.page_content.strip():
+                raise ValueError(f"Chunk không hợp lệ cho transcript: {filename}")
+            chunk.metadata["transcript_sha256"] = digests[filename]
+        missing = digests.keys() - {chunk.metadata["filename"] for chunk in chunks}
+        if missing:
+            raise ValueError(f"Transcript không tạo được chunks hợp lệ: {sorted(missing)}")
+        chunks_file.write_text(json.dumps([
+            {"page_content": chunk.page_content, "metadata": chunk.metadata} for chunk in chunks
+        ], ensure_ascii=False, indent=4), encoding="utf-8")
+
         self.state.set_status(folder_name, "chunk", "done")
         return chunks_file
 
@@ -183,27 +203,82 @@ class DataPipeline:
         combiner.combine_for_playlist(folder_name, paths["ocr_dir"], chunks_file)
         self.state.set_status(folder_name, "combine", "done")
 
-    def step8_index(self, folder_name: str, chunks_file: Path):
-        """Index vào Vector DB."""
+    def step8_index(self, folder_name: str, playlist_id: str, chunks_file: Path, target: Path, *, refresh: bool):
+        """Đăng chunks mới, sau đó xóa chunk cũ của đúng nguồn."""
         print("\n🗄️ BƯỚC 8: INDEX TO VECTOR DB")
-        with chunks_file.open("r", encoding="utf-8") as f:
-            chunks_data = json.load(f)
-            
-        # Reconstruct Document objects for LangChain
         from langchain_core.documents import Document
-        docs = []
-        ids = []
-        for c in chunks_data:
-            meta = c["metadata"]
-            docs.append(Document(page_content=c["page_content"], metadata=meta))
-            # Tạo ID duy nhất từ filename và chunk_id để tránh trùng lặp khi re-index
-            chunk_id = meta.get("chunk_id", "0")
-            v_id = meta.get("filename", "unknown")
-            ids.append(f"{v_id}_{chunk_id}")
-            
-        if docs:
-            self.vector_db.add_documents(docs, ids=ids)
-            print(f"✅ Đã index {len(docs)} chunks (với unique IDs)")
+
+        chunks_data = json.loads(chunks_file.read_text(encoding="utf-8"))
+        sources = defaultdict(list)
+        for chunk in chunks_data:
+            metadata = chunk["metadata"]
+            metadata["playlist"] = metadata.get("playlist") or playlist_id
+            if metadata["playlist"] == playlist_id:
+                sources[metadata["filename"]].append(chunk)
+
+        indexed = self._indexed_chunks(playlist_id)
+        new_docs = {}
+        stale_ids = set()
+        for filename, chunks in sources.items():
+            old = indexed[filename]
+            old_digests = {row.get("transcript_sha256") for row in old.values()}
+            digests = {chunk["metadata"].get("transcript_sha256") for chunk in chunks}
+            if not refresh and old_digests - {None} and old_digests != digests:
+                print(f"⚠️ Bỏ qua chunks cũ của {playlist_id}/{filename}.")
+                continue
+
+            # ID phụ thuộc nội dung để giữ nguyên vectors cũ cho đến khi thay thế thành công.
+            replacement_ids = set()
+            for chunk in chunks:
+                payload = json.dumps(chunk, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                chunk_id = f"puq:{sha256(payload).hexdigest()}"
+                replacement_ids.add(chunk_id)
+                if chunk_id not in old:
+                    new_docs[chunk_id] = Document(**chunk)
+
+            if refresh or None not in digests:
+                stale_ids.update(old.keys() - replacement_ids)
+            else:
+                # Artifact cũ có thể chỉ chứa một phần transcript.
+                ordinals = {chunk["metadata"].get("chunk_id", 0) for chunk in chunks}
+                stale_ids.update(
+                    chunk_id for chunk_id in old.keys() - replacement_ids
+                    if old[chunk_id].get("chunk_id", 0) in ordinals
+                )
+
+        previous = chunks_file.with_suffix(".previous")
+        if target.is_file():
+            shutil.copyfile(target, previous)
+            if refresh:
+                unchanged = [
+                    chunk for chunk in json.loads(previous.read_text(encoding="utf-8"))
+                    if (chunk["metadata"].get("playlist") or playlist_id) != playlist_id
+                    or chunk["metadata"]["filename"] not in sources
+                ]
+                chunks_data = unchanged + chunks_data
+        chunks_file.write_text(json.dumps(chunks_data, ensure_ascii=False, indent=4), encoding="utf-8")
+
+        published = False
+        try:
+            if new_docs:
+                self.vector_db.add_documents(list(new_docs.values()), ids=list(new_docs))
+            chunks_file.replace(target)
+            published = True
+            if stale_ids:
+                self.vector_db.delete(ids=sorted(stale_ids))
+        except Exception:
+            try:
+                if published:
+                    if previous.is_file():
+                        previous.replace(target)
+                    else:
+                        target.unlink()
+            finally:
+                if new_docs:
+                    self.vector_db.delete(ids=list(new_docs))
+            raise
+
+        print(f"✅ Đã thêm {len(new_docs)} chunks và xóa {len(stale_ids)} chunks cũ.")
         self.state.set_status(folder_name, "index", "done")
 
     def run_playlist(self, url: str, skip_transcript=False, skip_visual=False, force_preprocess=False):
@@ -211,22 +286,40 @@ class DataPipeline:
         # Step 1 luôn chạy để lấy folder_name
         folder_name = self.step1_crawl(url)
         
-        if skip_transcript:
-            chunks_file = self._existing_chunks_file(get_playlist_paths(folder_name)["chunks_dir"])
-        else:
+        if not skip_transcript:
             self.step2_preprocess(folder_name, force=force_preprocess)
-            chunks_file = self.step3_chunk(folder_name)
-            
-        if not skip_visual:
-            self.step4_download(url, folder_name)
-            self.step5_visual_extract(folder_name)
-            self.step6_ocr(folder_name)
-            
-        if chunks_file is None:
-            print("✅ Bỏ qua gộp và index vì transcript đã được index và không có file chunks.")
-            return
-        self.step7_combine(folder_name, chunks_file)
-        self.step8_index(folder_name, chunks_file)
+
+        paths = get_playlist_paths(folder_name)
+        metadata_file = Path(paths["metadata_file"])
+        playlist_id = folder_name
+        if metadata_file.is_file():
+            playlist_id = json.loads(metadata_file.read_text(encoding="utf-8"))["playlist_id"]
+
+        chunks_dir = Path(paths["chunks_dir"])
+        chunks_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=chunks_dir) as temp_dir:
+            staging_dir = Path(temp_dir)
+            chunks_file = None if skip_transcript else self.step3_chunk(folder_name, playlist_id, staging_dir)
+
+            if not skip_visual:
+                self.step4_download(url, folder_name)
+                self.step5_visual_extract(folder_name)
+                self.step6_ocr(folder_name)
+
+            refresh = chunks_file is not None
+            if refresh:
+                target = chunks_dir / chunks_file.name
+            else:
+                target = self._existing_chunks_file(chunks_dir)
+                if not target.is_file():
+                    if skip_transcript:
+                        raise FileNotFoundError(f"Không tìm thấy file chunks: {target}")
+                    return
+                chunks_file = staging_dir / target.name
+                shutil.copyfile(target, chunks_file)
+
+            self.step7_combine(folder_name, chunks_file)
+            self.step8_index(folder_name, playlist_id, chunks_file, target, refresh=refresh)
 
     def run_from_config(self, skip_transcript=False, skip_visual=False, force_preprocess=False) -> int:
         """Chạy các playlist đã bật và trả về mã thoát cho CLI."""
