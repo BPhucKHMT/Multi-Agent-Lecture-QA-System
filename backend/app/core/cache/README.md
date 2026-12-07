@@ -87,4 +87,8 @@ PostgreSQL vẫn lưu đầy đủ:
 user question + assistant response + session_id + metadata
 ```
 
-Redis chỉ là cache. Nếu Redis mất dữ liệu, backend có thể prewarm lại từ DB.
+## Prewarm
+
+Khi `SEMANTIC_CACHE_ENABLED` và `SEMANTIC_CACHE_PREWARM_ENABLED` cùng bật, backend có thể nạp lại các cặp hỏi đáp gần đây đủ điều kiện từ PostgreSQL vào Redis khi khởi động. Tác vụ chạy nền và dùng `SEMANTIC_CACHE_EMBEDDING_MODEL`, nên có thể phát sinh chi phí nếu cấu hình embedding OpenAI.
+
+Khi shutdown, tác vụ hoàn tất thao tác đang chạy rồi kiểm tra tín hiệu dừng trước bước chuẩn bị hoặc cặp hỏi đáp tiếp theo.

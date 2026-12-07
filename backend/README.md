@@ -119,13 +119,19 @@ pip install -r requirements.cpu.txt
 python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
+### Prewarm
+
+Backend nhận request trong khi RAG prewarm chạy nền. Prewarm tạo embedding cục bộ cho một truy vấn Chroma rồi chấm một cặp truy vấn và tài liệu bằng reranker cục bộ. Nếu prewarm lỗi, backend ghi log và tiếp tục nhận request. Khi shutdown, worker kiểm tra tín hiệu dừng giữa các bước prewarm RAG.
+
+Xem [cách lấy tài nguyên RAG trong request](../src/rag_core/README.md#tài-nguyên-rag-dùng-chung) và [điều kiện prewarm Redis](app/core/cache/README.md#prewarm).
+
 ---
 
 ## Database
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
 - Alembic quản lý migrations trong `backend/alembic/`.
-- Redis chỉ là cache; mất Redis thì rebuild từ DB bằng prewarm.
+- [Khôi phục Redis semantic cache từ lịch sử chat](app/core/cache/README.md#prewarm).
 
 ---
 
