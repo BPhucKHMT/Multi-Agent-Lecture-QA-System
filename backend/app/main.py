@@ -62,6 +62,8 @@ async def lifespan(app: FastAPI):
     loop chính của FastAPI. Nếu RAG prewarm lỗi, backend vẫn tiếp tục chạy
     và log nguyên nhân để người vận hành kiểm tra sau.
     """
+    settings.validate_jwt_signing_key()
+
     metrics_server = metrics_thread = None
     close_jev_http_client = None
 

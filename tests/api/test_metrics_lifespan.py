@@ -15,6 +15,9 @@ from backend.app import main
 from src.shared.metrics import CHAT_ACTIVE, CHAT_REQUESTS
 
 
+pytestmark = pytest.mark.usefixtures("jwt_secret")
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))

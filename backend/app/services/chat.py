@@ -611,7 +611,7 @@ async def generate_chat_stream(
                 root.update(input={"text": user_message})
             if client is not None:
                 trace_session_id = hmac.new(
-                    settings.JWT_SECRET.encode("utf-8"),
+                    settings.require_jwt_secret().encode("utf-8"),
                     f"{user_id}:{session_id}".encode("utf-8"),
                     hashlib.sha256,
                 ).hexdigest()

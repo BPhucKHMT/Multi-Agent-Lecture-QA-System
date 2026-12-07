@@ -36,8 +36,19 @@ pipeline-gpu -> Data pipeline GPU, chạy khi cần ingest dữ liệu bằng GP
 Copy-Item .env.example .env
 ```
 
-Sau đó điền `myAPIKey`, `DATABASE_URL`, `JWT_SECRET`, `REDIS_URL`. Nếu dùng
-monitoring, đặt thêm `GRAFANA_ADMIN_PASSWORD` đủ mạnh trong `.env`; chạy
+Sau đó điền `myAPIKey`, `DATABASE_URL` và `REDIS_URL`. Dùng Docker để tạo
+khóa `JWT_SECRET` bắt buộc cho `HS256` mặc định.
+
+```powershell
+docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Bỏ dấu `#` ở dòng `JWT_SECRET` trong `.env` ở thư mục gốc rồi điền khóa vừa tạo.
+Nếu đã có stack, chạy lại `.\dev.ps1 up` với cùng tùy chọn hoặc chạy lại lệnh
+Compose `up -d` với cùng các tệp cấu hình và profile để tạo lại container API
+với biến môi trường mới. [Docker Compose `up`](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+Nếu dùng monitoring, đặt thêm `GRAFANA_ADMIN_PASSWORD` đủ mạnh trong `.env`; chạy
 `-NoMonitoring` thì không cần. `.env` không được Git theo dõi. Trên Windows,
 cài `windows_exporter` native (cổng 9182) rồi đặt
 `PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` để theo dõi CPU/RAM host;
@@ -194,6 +205,7 @@ Mở file `.env` và cập nhật các thông số cần thiết:
 - `DATABASE_URL`: Connection string đến PostgreSQL database của bạn (ví dụ: `postgresql://postgres:password@localhost:5432/rag_qabot`)
 - `myAPIKey`: OpenAI API key của bạn
 - `REDIS_URL`: URL kết nối tới Redis của bạn (ví dụ: `redis://localhost:6379/0`)
+- `JWT_SECRET`: [Tạo và cấu hình khóa khi chạy API trực tiếp](README.md#step-2-configure-environment-variables).
 
 ### Bước 3: Chạy Database Migration
 
@@ -397,7 +409,7 @@ Copy `.env.example` thành `.env`, rồi điền các biến thực tế.
 | Biến | Mục đích |
 |---|---|
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
-| `JWT_SECRET` | Secret ký access/refresh token |
+| `JWT_SECRET` | [Yêu cầu đối với khóa ký JWT](backend/README.md#chạy-backend) |
 | `myAPIKey` | OpenAI API key cho LLM/embedding |
 | `OPENAI_MODEL` | Model chat chính |
 | `REDIS_URL` | Redis Stack URL, mặc định `redis://localhost:6379/0` |

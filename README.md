@@ -38,8 +38,19 @@ pipeline-gpu -> GPU data pipeline, used when ingesting data with GPU support
 Copy-Item .env.example .env
 ```
 
-Then fill in `myAPIKey`, `DATABASE_URL`, `JWT_SECRET`, and `REDIS_URL`. For
-monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
+Then fill in `myAPIKey`, `DATABASE_URL`, and `REDIS_URL`. Generate the required
+`JWT_SECRET` for the default `HS256` using Docker.
+
+```powershell
+docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Uncomment `JWT_SECRET` in the project-root `.env` and paste the generated value.
+For an existing stack, rerun `.\dev.ps1 up` with the same options or rerun your
+Compose `up -d` command with the same files and profiles. This recreates the API
+container with the new environment. [Docker Compose `up`](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+For monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
 needed when using `-NoMonitoring`. The password stays local (`.env` is ignored
 by Git). The default monitoring config scrapes the API and works without a
 host exporter. On Windows, use native `windows_exporter` on port 9182 and set
@@ -205,6 +216,7 @@ Open `.env` and fill in the necessary values:
 - `DATABASE_URL`: Your PostgreSQL connection string (e.g. `postgresql://postgres:password@localhost:5432/rag_qabot`)
 - `myAPIKey`: Your OpenAI API key
 - `REDIS_URL`: Your Redis connection URL (e.g. `redis://localhost:6379/0`)
+- `JWT_SECRET`: For the default `HS256`, run `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Set the generated value in the project-root `.env`, or leave that entry unset and set `JWT_SECRET` in the API process environment.
 
 ### Step 3: Run Database Migrations
 
@@ -332,7 +344,7 @@ Copy `.env.example` to `.env`, then fill in real values.
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
-| `JWT_SECRET` | Secret used to sign access/refresh tokens |
+| `JWT_SECRET` | [JWT signing key requirements](backend/README.md#chạy-backend) |
 | `myAPIKey` | OpenAI API key for LLM/embedding |
 | `OPENAI_MODEL` | Main chat model |
 | `REDIS_URL` | Redis Stack URL, default `redis://localhost:6379/0` |
