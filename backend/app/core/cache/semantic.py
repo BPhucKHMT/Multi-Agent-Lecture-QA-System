@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
-from functools import lru_cache
+from threading import Lock
 from typing import Any, Optional
 
 import numpy as np
@@ -61,19 +61,35 @@ def conversation_cache_scope(
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
-@lru_cache(maxsize=4)
-def _get_openai_embeddings(model_name: str, api_key: str):
-    return OpenAIEmbeddings(model=model_name, openai_api_key=api_key)
+_embeddings_lock = Lock()
+_shared_embeddings: dict[tuple[str, str | None, str | None], Any] = {}
 
 
-@lru_cache(maxsize=4)
-def _get_local_embeddings(model_name: str, device: str):
-    from langchain_community.embeddings import HuggingFaceEmbeddings
+def _get_embeddings(
+    model_name: str, *, api_key: str | None = None, device: str | None = None
+) -> Any:
+    key = (model_name, api_key, device)
+    embeddings = _shared_embeddings.get(key)
+    if embeddings is not None:
+        return embeddings
 
-    return HuggingFaceEmbeddings(
-        model_name=model_name,
-        model_kwargs={"device": device},
-    )
+    with _embeddings_lock:
+        embeddings = _shared_embeddings.get(key)
+        if embeddings is None:
+            if device is None:
+                embeddings = OpenAIEmbeddings(model=model_name, openai_api_key=api_key)
+            else:
+                from langchain_community.embeddings import HuggingFaceEmbeddings
+
+                logger.info(
+                    "🧠 Khởi tạo local Semantic Cache Embeddings (%s) trên %s...", model_name, device
+                )
+                embeddings = HuggingFaceEmbeddings(
+                    model_name=model_name, model_kwargs={"device": device}
+                )
+            _shared_embeddings[key] = embeddings
+        return embeddings
+
 
 CONTEXT_DEPENDENT_PATTERNS = (
     "câu trên",
@@ -164,20 +180,15 @@ class SemanticCache:
         )
 
         if self._uses_openai_embeddings:
-            self.embeddings = _get_openai_embeddings(
+            self.embeddings = _get_embeddings(
                 self.model_name,
-                settings.OPENAI_API_KEY,
+                api_key=settings.OPENAI_API_KEY,
             )
         else:
             import torch
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
-            logger.info(
-                "🧠 Khởi tạo local Semantic Cache Embeddings (%s) trên %s...",
-                self.model_name,
-                device,
-            )
-            self.embeddings = _get_local_embeddings(self.model_name, device)
+            self.embeddings = _get_embeddings(self.model_name, device=device)
 
     def ensure_index(self) -> None:
         """Tạo Redis Stack index nếu chưa tồn tại."""
@@ -205,16 +216,17 @@ class SemanticCache:
         definition = IndexDefinition(prefix=[self.item_prefix], index_type=IndexType.HASH)
         self.redis.ft(self.index_name).create_index(schema, definition=definition)
 
-    def _get_sync(self, prompt: str, scope: str) -> Optional[dict[str, Any]]:
+    def _get_sync(self, prompt: str, scope: str) -> tuple[dict[str, Any] | None, np.ndarray | None]:
         """Tìm response cache đồng bộ để chạy ngoài event loop."""
+        query_vector = None
         try:
             lookup_decision = is_cache_lookup_allowed(prompt)
             if not scope or not lookup_decision.allowed:
-                return None
+                return None, None
 
             exact_hit = self._get_exact(normalize_query(prompt), scope)
             if exact_hit:
-                return exact_hit
+                return exact_hit, None
 
             query_vector = self._embed(prompt)
             candidates = self._search_candidates(query_vector, scope)
@@ -233,13 +245,12 @@ class SemanticCache:
                             "cache_item_key": candidate["item_key"],
                         }
                     )
-                    return response
-            return None
+                    return response, query_vector
         except Exception as exc:
             logger.warning("Semantic cache lookup failed: %s", exc)
-            return None
+        return None, query_vector
 
-    async def get(self, prompt: str, *, scope: str) -> Optional[dict[str, Any]]:
+    async def get(self, prompt: str, *, scope: str) -> tuple[dict[str, Any] | None, np.ndarray | None]:
         return await asyncio.to_thread(self._get_sync, prompt, scope)
 
     async def set(
@@ -248,10 +259,13 @@ class SemanticCache:
         response: dict[str, Any],
         *,
         scope: str,
+        query_vector: np.ndarray,
         expire: Optional[int] = None,
     ) -> None:
         """Lưu Q/A cache nếu vượt quality/cacheability filter."""
-        await asyncio.to_thread(self.set_sync, prompt, response, scope=scope, expire=expire)
+        await asyncio.to_thread(
+            self.set_sync, prompt, response, scope=scope, query_vector=query_vector, expire=expire
+        )
 
     def set_sync(
         self,
@@ -259,6 +273,7 @@ class SemanticCache:
         response: dict[str, Any],
         *,
         scope: str,
+        query_vector: np.ndarray,
         expire: Optional[int] = None,
     ) -> None:
         """Lưu Q/A cache bằng Redis sync client."""
@@ -270,7 +285,6 @@ class SemanticCache:
             self.ensure_index()
             item_key = self._exact_key(normalize_query(prompt), scope)
             response_json = json.dumps(response, ensure_ascii=False)
-            vector = self._embed(prompt).tobytes()
 
             mapping = {
                 "prompt": prompt,
@@ -280,7 +294,7 @@ class SemanticCache:
                 "cache_scope": scope,
                 "cacheable": "true",
                 "quality_status": "ok",
-                "embedding": vector,
+                "embedding": query_vector.tobytes(),
             }
             fields = [element for pair in mapping.items() for element in pair]
             self.redis.eval(_WRITE_CACHE_ITEM, 1, item_key, ttl, *fields)

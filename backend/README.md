@@ -43,7 +43,6 @@ backend/
 │   │   └── cache/
 │   │       ├── __init__.py
 │   │       ├── README.md
-│   │       ├── prewarm.py    # Cache prewarming on startup
 │   │       └── semantic.py   # Semantic cache logic (Redis)
 │   ├── db/
 │   │   ├── __init__.py
@@ -125,7 +124,7 @@ python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
 - Alembic quản lý migrations trong `backend/alembic/`.
-- Redis chỉ là cache; mất Redis thì rebuild từ DB bằng prewarm.
+- Nếu mất dữ liệu Redis, cache chat sẽ được tạo lại qua các lượt chat đủ điều kiện.
 
 ---
 

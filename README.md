@@ -441,9 +441,9 @@ python -m compileall backend/app src
 ## Operational Notes
 
 - PostgreSQL is the **source of truth** for users, sessions, and chat history.
-- Redis is only a cache; if Redis data is lost, it can be rebuilt from the database via prewarm.
+- After Redis data loss, the chat cache repopulates as eligible requests arrive.
 - `artifacts/` stores large runtime data and is usually not fully committed.
-- Backend startup prewarms RAG resources and Redis cache in the background.
+- Backend startup prewarms RAG resources in the background.
 - Prompts, responses, and UI prioritize Vietnamese.
 
 ---

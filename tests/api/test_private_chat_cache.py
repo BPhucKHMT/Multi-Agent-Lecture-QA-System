@@ -1,6 +1,9 @@
+import asyncio
 import hashlib
 import json
+import os
 import re
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -8,18 +11,23 @@ import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from lupa.lua51 import LuaRuntime
+from redis import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError, ResponseError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from backend.app.api.v1.endpoints import chat as chat_endpoint
 from backend.app.core.cache.semantic import SemanticCache
+from backend.app.core.config import settings
 from backend.app.models.user import Base, ChatHistory
 from backend.app.services import chat as chat_service
 
 
 PROMPT = "RAG là gì?"
 PARAPHRASE = "Định nghĩa RAG là gì?"
+VECTOR = np.array([1, 0], dtype=np.float32)
 
 
 class CacheRedis:
@@ -27,7 +35,8 @@ class CacheRedis:
         self.hashes = {}
         self.pointers = {}
         self.indexes = {}
-        self.ttls = {}
+        self.expires_at = {}
+        self.now = 0
         self.fail_read = False
         self.fail_write = False
 
@@ -37,14 +46,49 @@ class CacheRedis:
     def hgetall(self, key):
         if self.fail_read:
             raise ConnectionError("Redis không khả dụng")
+        if key in self.expires_at and self.expires_at[key] <= self.now:
+            del self.expires_at[key]
+            del self.hashes[key]
         return self.hashes.get(key, {})
 
-    def eval(self, _script, key_count, key, ttl, *fields):
+    def eval(self, script, key_count, key, *args):
         if self.fail_write:
             raise ConnectionError("Redis không khả dụng")
         assert key_count == 1
-        self.hashes[key] = dict(zip(fields[::2], fields[1::2], strict=True))
-        self.ttls[key] = ttl
+        lua = LuaRuntime(encoding=None, unpack_returned_tuples=True)
+        lua.globals()[b"KEYS"] = lua.table_from([key.encode()])
+        lua.globals()[b"ARGV"] = lua.table_from([
+            arg if isinstance(arg, bytes) else str(arg).encode() for arg in args
+        ])
+        lua.globals()[b"redis"] = lua.table_from({
+            b"acl_check_cmd": lambda *_: True,
+            b"call": self._command,
+            b"pcall": self._command,
+            b"error_reply": ResponseError,
+        })
+        result = lua.execute(script)
+        if isinstance(result, ResponseError):
+            raise result
+        return result
+
+    def _command(self, command, key, *args):
+        key = key.decode()
+        if command == b"HSET":
+            fields = {
+                field.decode(): value if field == b"embedding" else value.decode()
+                for field, value in zip(args[::2], args[1::2], strict=True)
+            }
+            self.hashes.setdefault(key, {}).update(fields)
+            return len(fields)
+        if command == b"EXPIRE":
+            if key not in self.hashes:
+                return 0
+            self.expires_at[key] = self.now + int(args[0])
+            return 1
+        if command == b"DEL":
+            self.expires_at.pop(key, None)
+            return int(self.hashes.pop(key, None) is not None)
+        raise AssertionError(command)
 
     def ft(self, index_name):
         return CacheIndex(self, index_name)
@@ -63,14 +107,16 @@ class CacheIndex:
         self.redis.indexes[self.name] = args[args.index("PREFIX") + 2]
 
     def search(self, query, *, query_params):
-        assert query_params["vector"] == b"\x00" * 8
+        assert query_params["vector"] == VECTOR.tobytes()
         scope = re.search(r"@cache_scope:\{([^}]+)\}", query.get_args()[0])[1]
         scope = query_params[scope[1:]] if scope.startswith("$") else scope
         prefix = self.redis.indexes[self.name]
         return SimpleNamespace(docs=[
             SimpleNamespace(id=key, distance="0", **item)
-            for key, item in self.redis.hashes.items()
-            if key.startswith(prefix) and item["cache_scope"] == scope
+            for key in list(self.redis.hashes)
+            if key.startswith(prefix)
+            if (item := self.redis.hgetall(key))
+            if item["cache_scope"] == scope
         ])
 
 
@@ -104,7 +150,7 @@ def cache_chat(monkeypatch):
     monkeypatch.setattr(chat_service, "workflow", Workflow())
     monkeypatch.setattr(chat_service, "SEMANTIC_CACHE_ENABLED", True)
     monkeypatch.setattr(SemanticCache, "__init__", lambda cache, client: setattr(cache, "redis", client))
-    monkeypatch.setattr(SemanticCache, "_embed", lambda *_: np.zeros(2, dtype=np.float32))
+    monkeypatch.setattr(SemanticCache, "_embed", lambda *_: VECTOR)
     app = FastAPI()
     app.include_router(chat_endpoint.router, prefix="/api/v1")
     app.dependency_overrides = {
@@ -151,8 +197,6 @@ def test_cache_hit_in_same_context_persists_both_messages(cache_chat, prompt, hi
     request, db, redis, user, _, generated = cache_chat
     first = request()
     assert len(redis.hashes) == 1
-    assert redis.ttls.keys() == redis.hashes.keys()
-    assert next(iter(redis.ttls.values())) > 0
     assert not redis.pointers
     # Khôi phục snapshot trước lượt đầu để chạy lại với cùng ngữ cảnh.
     db.query(ChatHistory).delete()
@@ -162,14 +206,87 @@ def test_cache_hit_in_same_context_persists_both_messages(cache_chat, prompt, hi
     assert second["text"] == first["text"]
     assert second["metadata"]["cache_hit_type"] == hit_type
     assert len(generated) == 1
-    rows = db.scalars(select(ChatHistory).order_by(ChatHistory.created_at)).all()
-    assert [(row.role, row.content) for row in rows] == [
-        ("user", prompt),
-        ("assistant", first["text"]),
-    ]
+    rows = db.scalars(select(ChatHistory)).all()
+    assert len(rows) == 2
+    assert {row.role: row.content for row in rows} == {"user": prompt, "assistant": first["text"]}
     assert [(row.user_id, row.session_id) for row in rows] == [(user.id, "fixture")] * 2
-    assert rows[1].agent_type == "cache"
-    assert rows[1].metadata_json == second
+    assistant = next(row for row in rows if row.role == "assistant")
+    assert assistant.agent_type == "cache"
+    assert assistant.metadata_json == second
+
+
+def test_repeated_prompt_embeds_once_per_turn(cache_chat, monkeypatch):
+    request, _, redis, _, _, generated = cache_chat
+    embedded = []
+
+    def embed(_cache, prompt):
+        embedded.append(prompt)
+        return VECTOR
+
+    monkeypatch.setattr(SemanticCache, "_embed", embed)
+
+    assert request()["text"] != request()["text"]
+    assert len(generated) == 2
+    assert embedded == [PROMPT, PROMPT]
+    assert len(redis.hashes) == 2
+    assert all(item["embedding"] == VECTOR.tobytes() for item in redis.hashes.values())
+
+
+@pytest.fixture(params=["fake", "redis-stack"])
+def expiring_cache(request, monkeypatch):
+    monkeypatch.setattr(SemanticCache, "_embed", lambda *_: VECTOR)
+    monkeypatch.setattr(settings, "SEMANTIC_CACHE_VECTOR_DIM", VECTOR.size)
+    cache = SemanticCache.__new__(SemanticCache)
+    if request.param == "fake":
+        cache.redis = CacheRedis()
+
+        def wait_for_expiry(ttl):
+            cache.redis.now += ttl
+
+        yield cache, wait_for_expiry
+        return
+
+    name = f"puq-ttl-test:{uuid.uuid4().hex}"
+    cache.index_name = name
+    cache.item_prefix = f"{name}:item:"
+    url = os.getenv("TEST_REDIS_URL", "redis://127.0.0.1:6379/0")
+    with Redis.from_url(url, socket_connect_timeout=0.5, socket_timeout=2) as client:
+        try:
+            client.execute_command("FT._LIST")
+        except (RedisConnectionError, ResponseError) as exc:
+            if isinstance(exc, RedisConnectionError) or "unknown command" in str(exc).lower():
+                if "TEST_REDIS_URL" not in os.environ:
+                    pytest.skip("Redis Stack không khả dụng trên cổng local 6379")
+            raise
+
+        cache.redis = client
+
+        def wait_for_expiry(ttl):
+            time.sleep(ttl + 0.1)
+
+        try:
+            yield cache, wait_for_expiry
+        finally:
+            if name.encode() in client.execute_command("FT._LIST"):
+                client.ft(name).dropindex(delete_documents=True)
+
+
+@pytest.mark.parametrize("prompt,hit_type", [(PROMPT, "exact"), (PARAPHRASE, "semantic_hybrid")])
+def test_exact_and_semantic_hits_share_expiry(expiring_cache, prompt, hit_type):
+    cache, wait_for_expiry = expiring_cache
+    response = {"text": "Câu trả lời tổng hợp từ dữ liệu kiểm thử thời gian hết hạn.", "type": "rag"}
+    scope = uuid.uuid4().hex
+    ttl = 2
+    cache.set_sync(PROMPT, response, scope=scope, query_vector=VECTOR, expire=ttl)
+
+    hit, _ = asyncio.run(cache.get(prompt, scope=scope))
+    assert hit["metadata"]["cache_hit_type"] == hit_type
+    assert hit["text"] == response["text"]
+
+    wait_for_expiry(ttl)
+
+    miss, _ = asyncio.run(cache.get(prompt, scope=scope))
+    assert miss is None
 
 
 @pytest.mark.parametrize("prompt", [PROMPT, PARAPHRASE], ids=["exact", "vector"])
@@ -192,17 +309,19 @@ def test_legacy_global_entries_are_ignored(cache_chat, prompt):
     assert len(generated) == 1
 
 
-def test_cache_failure_keeps_stream_and_persistence(cache_chat):
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_cache_failure_keeps_stream_and_persistence(cache_chat, operation):
     request, db, redis, _, _, generated = cache_chat
-    redis.fail_read = redis.fail_write = True
+    setattr(redis, f"fail_{operation}", True)
 
     response = request()
     assert len(generated) == 1
-    rows = db.scalars(select(ChatHistory).order_by(ChatHistory.created_at)).all()
-    assert [row.content for row in rows] == [PROMPT, response["text"]]
+    rows = db.scalars(select(ChatHistory)).all()
+    assert len(rows) == 2
+    assert {row.role: row.content for row in rows} == {"user": PROMPT, "assistant": response["text"]}
     assert not redis.hashes
     assert not redis.pointers
-    assert not redis.ttls
+    assert not redis.expires_at
 
 
 def test_cache_initialization_failure_keeps_stream_and_persistence(cache_chat, monkeypatch):
@@ -215,5 +334,6 @@ def test_cache_initialization_failure_keeps_stream_and_persistence(cache_chat, m
 
     response = request()
     assert len(generated) == 1
-    rows = db.scalars(select(ChatHistory).order_by(ChatHistory.created_at)).all()
-    assert [row.content for row in rows] == [PROMPT, response["text"]]
+    rows = db.scalars(select(ChatHistory)).all()
+    assert len(rows) == 2
+    assert {row.role: row.content for row in rows} == {"user": PROMPT, "assistant": response["text"]}

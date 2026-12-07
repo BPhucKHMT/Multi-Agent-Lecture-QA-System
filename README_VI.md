@@ -262,7 +262,7 @@ final_project/
 │   │   │       ├── router.py       # API v1 router
 │   │   │       └── endpoints/      # auth, chat, videos, schemas
 │   │   ├── core/       # Config, security, Redis semantic cache
-│   │   │   └── cache/   # prewarm, semantic cache logic
+│   │   │   └── cache/   # Semantic cache cho chat
 │   │   ├── db/         # PostgreSQL session, Redis client
 │   │   ├── models/     # SQLAlchemy User model
 │   │   ├── schemas/    # Pydantic schemas
@@ -513,9 +513,9 @@ python -m compileall backend/app src
 ## Lưu ý vận hành
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
-- Redis chỉ là cache; mất Redis thì có thể rebuild từ DB bằng prewarm.
+- Nếu mất dữ liệu Redis, cache chat sẽ được tạo lại qua các lượt chat đủ điều kiện.
 - `artifacts/` là runtime data lớn, thường không commit toàn bộ.
-- Backend startup sẽ prewarm RAG resources và Redis cache ở background.
+- Khi khởi động, backend nạp trước tài nguyên RAG ở chế độ nền.
 - Prompt/response/UI ưu tiên tiếng Việt.
 
 ---

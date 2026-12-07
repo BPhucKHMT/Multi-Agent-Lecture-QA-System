@@ -419,6 +419,7 @@ async def _generate_chat_stream(
     cache_scope = None
     cache_provider = None
     cached_resp = None
+    query_vector = None
     with _request_stage(trace_client, "semantic_cache_get"):
         if SEMANTIC_CACHE_ENABLED and redis_client:
             cache_scope = conversation_cache_scope(user_id, session_id, langchain_messages[:-1])
@@ -426,7 +427,7 @@ async def _generate_chat_stream(
                 telemetry.cache = "miss"
                 try:
                     cache_provider = await asyncio.to_thread(SemanticCache, redis_client)
-                    cached_resp = await cache_provider.get(user_message, scope=cache_scope)
+                    cached_resp, query_vector = await cache_provider.get(user_message, scope=cache_scope)
                 except Exception as error:
                     logger.warning("Không thể dùng semantic cache (%s)", type(error).__name__)
                     cache_provider = None
@@ -568,9 +569,11 @@ async def _generate_chat_stream(
                     db.add(assistant_chat)
                     db.commit()
 
-            if cache_provider and cache_scope and final_response.get("text"):
+            if cache_provider and cache_scope and query_vector is not None and final_response.get("text"):
                 with _request_stage(trace_client, "semantic_cache_set"):
-                    await cache_provider.set(user_message, final_response, scope=cache_scope)
+                    await cache_provider.set(
+                        user_message, final_response, scope=cache_scope, query_vector=query_vector
+                    )
         telemetry.complete(final_response)
 
         with _request_stage(trace_client, "sse_finalize"):

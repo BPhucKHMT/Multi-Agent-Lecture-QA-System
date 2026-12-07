@@ -4,6 +4,7 @@ import os
 import sys
 import uuid
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import numpy as np
 from pathlib import Path
@@ -157,7 +158,7 @@ def test_semantic_cache_get_keeps_event_loop_responsive():
     def blocking_get(_prompt, _scope):
         started.set()
         release.wait(timeout=1)
-        return {"text": "cached"}
+        return {"text": "cached"}, None
 
     cache._get_sync = blocking_get
 
@@ -169,7 +170,46 @@ def test_semantic_cache_get_keeps_event_loop_responsive():
         release.set()
         return await asyncio.wait_for(lookup, timeout=1)
 
-    assert asyncio.run(exercise()) == {"text": "cached"}
+    assert asyncio.run(exercise()) == ({"text": "cached"}, None)
+
+
+@pytest.mark.parametrize("device", [None, "cpu", "cuda"])
+def test_concurrent_semantic_cache_initialization_shares_embeddings(monkeypatch, device):
+    ready = threading.Barrier(2)
+    duplicate = threading.Event()
+    instances = []
+
+    def create_embeddings(**kwargs):
+        if device is not None:
+            assert kwargs["model_kwargs"] == {"device": device}
+        instance = object()
+        instances.append(instance)
+        if len(instances) > 1:
+            duplicate.set()
+        duplicate.wait(0.2)
+        return instance
+
+    monkeypatch.setattr(semantic_cache_module, "_shared_embeddings", {}, raising=False)
+    model_name = "text-embedding-fixture" if device is None else "local-fixture-model"
+    monkeypatch.setattr(semantic_cache_module.settings, "SEMANTIC_CACHE_EMBEDDING_MODEL", model_name)
+    if device is None:
+        monkeypatch.setattr(semantic_cache_module, "OpenAIEmbeddings", create_embeddings)
+    else:
+        import torch
+        from langchain_community import embeddings
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: device == "cuda")
+        monkeypatch.setattr(embeddings, "HuggingFaceEmbeddings", create_embeddings)
+
+    def construct_cache(_):
+        ready.wait(timeout=2)
+        return SemanticCache(object())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(construct_cache, range(2))
+
+    assert instances == [first.embeddings]
+    assert second.embeddings is first.embeddings
 
 
 class _BrokenWorkflow:
@@ -455,9 +495,7 @@ def test_chat_stream_cache_hit_saves_user_and_assistant_to_db(monkeypatch):
         def __init__(self, client):
             self.client = client
         async def get(self, prompt, *, scope):
-            return cached_response
-        async def set(self, prompt, response, *, scope):
-            pass
+            return cached_response, None
 
     monkeypatch.setattr(chat_service, "SemanticCache", FakeSemanticCache)
 
@@ -593,8 +631,8 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
         def __init__(self, client):
             self.client = client
         async def get(self, prompt, *, scope):
-            return None
-        async def set(self, prompt, response, *, scope):
+            return None, np.ones(2, dtype=np.float32)
+        async def set(self, prompt, response, *, scope, query_vector):
             nonlocal set_called
             set_called = True
 
@@ -643,18 +681,18 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
                     pass
             return FakeFt()
 
-    cache = SemanticCache(FakeRedisClient())
+    cache = SemanticCache.__new__(SemanticCache)
+    cache.redis = FakeRedisClient()
+    vector = np.ones(2, dtype=np.float32)
     # Lưu câu ngắn -> Không ghi
-    cache.set_sync("RAG là gì?", {"text": "Ngắn.", "type": "rag"}, scope="fixture-scope")
+    cache.set_sync("RAG là gì?", {"text": "Ngắn.", "type": "rag"}, scope="fixture-scope", query_vector=vector)
     assert redis_write_called is False
 
     # Lưu câu tốt -> Ghi thành công
-    # Mock embed để trả về numpy array thích hợp
-    monkeypatch.setattr(cache, "_embed", lambda p: np.zeros(1536, dtype=np.float32))
     cache.set_sync("Giải thích RAG chi tiết?", {
         "text": "RAG là viết tắt của Retrieval-Augmented Generation, một giải pháp kết hợp tìm kiếm ngữ cảnh ngoài để trả lời.",
         "type": "rag"
-    }, scope="fixture-scope")
+    }, scope="fixture-scope", query_vector=vector)
     assert redis_write_called is True
 
 
