@@ -38,10 +38,12 @@ status -> token -> context -> metadata -> [DONE]
 
 Frontend phải xử lý event stream thay vì chờ JSON response một lần.
 
-Tài khoản đã xác thực được gửi tối đa 10 yêu cầu chat trong cửa sổ trượt 10 phút.
-Các phiên đăng nhập và địa chỉ IP của cùng một tài khoản dùng chung hạn mức.
-Khóa hạn mức Redis dùng mã định danh tài khoản dẫn xuất bằng HMAC để tránh lưu ID gốc.
-Redis kiểm tra và ghi nhận lượt được chấp nhận trong cùng một thao tác nguyên tử.
-Khi vượt hạn mức, API trả HTTP 429 và yêu cầu bị từ chối không chiếm lượt.
-Yêu cầu thiếu xác thực hoặc có token không hợp lệ bị từ chối trước khi tính hạn mức.
-Nếu Redis không xác định được hạn mức sau khi xác thực, API vẫn mở stream và chỉ ghi log loại lỗi chung.
+### Hạn mức chat
+
+Mỗi tài khoản có hạn mức riêng là 10 yêu cầu được chấp nhận trong cửa sổ trượt 10 phút, kể cả khi nhiều tài khoản dùng chung địa chỉ IP. Đổi phiên đăng nhập hoặc địa chỉ IP vẫn dùng hạn mức của cùng tài khoản.
+
+API kiểm tra hạn mức sau khi xác thực. Khi hết lượt, API trả HTTP 429 với thông báo thử lại sau trong trường `detail`. Chỉ yêu cầu được chấp nhận mới chiếm lượt.
+
+Backend dùng `EVAL` để kiểm tra và ghi nhận lượt trong cùng một thao tác nguyên tử. Nếu Redis thực thi lại lệnh với cùng mã yêu cầu, lượt đã ghi nhận trong cửa sổ vẫn được chấp nhận và chỉ tính một lần. Nếu Redis báo lỗi khi kiểm tra hạn mức sau xác thực, backend cho phép yêu cầu đi tiếp và ghi log lỗi chung.
+
+Khóa Redis dùng mã tài khoản dẫn xuất bằng HMAC với `JWT_SECRET`. Redis lưu mã yêu cầu do backend tạo và thời điểm chấp nhận. Khóa hết hạn 10 phút sau lần ghi nhận lượt mới gần nhất. Khi mất khóa hoặc đổi `JWT_SECRET`, lượt tiếp theo bắt đầu một cửa sổ mới.

@@ -125,7 +125,7 @@ python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
 - Alembic quản lý migrations trong `backend/alembic/`.
-- Redis chỉ là cache; mất Redis thì rebuild từ DB bằng prewarm.
+- Xem [các chức năng dùng Redis](app/db/README.md#redis).
 
 ---
 

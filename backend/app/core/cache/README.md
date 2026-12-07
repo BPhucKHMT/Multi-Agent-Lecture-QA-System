@@ -87,4 +87,4 @@ PostgreSQL vẫn lưu đầy đủ:
 user question + assistant response + session_id + metadata
 ```
 
-Redis chỉ là cache. Nếu Redis mất dữ liệu, backend có thể prewarm lại từ DB.
+Nếu Redis mất dữ liệu semantic cache, backend có thể tạo lại cache từ lịch sử chat trong PostgreSQL bằng prewarm.

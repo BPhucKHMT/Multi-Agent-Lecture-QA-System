@@ -513,7 +513,7 @@ python -m compileall backend/app src
 ## Lưu ý vận hành
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
-- Redis chỉ là cache; mất Redis thì có thể rebuild từ DB bằng prewarm.
+- Xem [các chức năng dùng Redis](backend/app/db/README.md#redis).
 - `artifacts/` là runtime data lớn, thường không commit toàn bộ.
 - Backend startup sẽ prewarm RAG resources và Redis cache ở background.
 - Prompt/response/UI ưu tiên tiếng Việt.

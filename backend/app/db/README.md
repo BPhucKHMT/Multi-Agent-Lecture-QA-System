@@ -9,7 +9,7 @@
 ```txt
 db/
 ├── session.py  # SQLAlchemy engine, SessionLocal, get_db dependency
-└── redis.py    # Redis singleton clients + helper blacklist/rate-limit
+└── redis.py    # Redis singleton clients + helper blacklist
 ```
 
 ---
@@ -47,4 +47,4 @@ Semantic cache không dùng client text vì embedding được lưu dạng bytes
 
 - Không tạo Redis/DB connection mới ở từng function nếu có dependency/singleton sẵn.
 - Đóng DB session sau request bằng `get_db` hoặc `SessionLocal` trong `finally`.
-- Redis chỉ là cache, không phải source of truth cho chat history.
+- PostgreSQL lưu lịch sử chat. Redis phục vụ thu hồi token, [hạn mức chat](../api/README.md#hạn-mức-chat) và [semantic cache](../core/cache/README.md#source-of-truth).
