@@ -69,6 +69,7 @@ export default function ChatInput({
         </AnimatePresence>
         
         <input
+          aria-label="Câu hỏi"
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder={contextPill ? "Đặt câu hỏi về context này..." : "Hỏi bất cứ điều gì về tài liệu học tập của bạn..."}
@@ -78,6 +79,7 @@ export default function ChatInput({
         
         <motion.button
           type="submit"
+          aria-label="Gửi câu hỏi"
           disabled={blocked || !value.trim()}
           whileHover={blocked || !value.trim() ? {} : { scale: 1.05 }}
           whileTap={blocked || !value.trim() ? {} : { scale: 0.95 }}
