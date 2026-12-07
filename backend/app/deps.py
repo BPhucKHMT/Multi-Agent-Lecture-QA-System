@@ -2,7 +2,6 @@
 
 from datetime import datetime, timezone
 import logging
-from math import ceil
 import time
 from typing import Optional
 import uuid
@@ -19,6 +18,18 @@ from backend.app.models.user import User, UserSession
 
 logger = logging.getLogger(__name__)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+
+_ADMIT_CHAT_REQUEST = """
+local key = KEYS[1]
+local cutoff, limit, now, member, window_seconds = unpack(ARGV)
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+if redis.call('ZCARD', key) >= tonumber(limit) then
+    return 0
+end
+redis.call('ZADD', key, now, member)
+redis.call('EXPIRE', key, window_seconds)
+return 1
+"""
 
 
 def get_redis_dep() -> redis_lib.Redis:
@@ -107,32 +118,20 @@ def limit_chat_rate(
 
     now = time.time()
     cutoff = now - window_seconds
-    member = f"{now}:{uuid.uuid4()}"
+    member = str(uuid.uuid4())
 
     try:
-        with redis_client.pipeline() as pipe:
-            pipe.zremrangebyscore(key, 0, cutoff)
-            pipe.zadd(key, {member: now})
-            pipe.zcard(key)
-            pipe.expire(key, window_seconds)
-            pipe.zrange(key, 0, 0, withscores=True)
-            _, _, current_count, _, oldest = pipe.execute()
-    except redis_lib.RedisError as e:
-        # Duy trì chat cho tài khoản đã xác thực khi Redis không kiểm tra được hạn mức.
-        logger.error("Lỗi Redis khi kiểm tra hạn mức chat: %s", e)
+        admitted = redis_client.eval(
+            _ADMIT_CHAT_REQUEST, 1, key, cutoff, limit, now, member, window_seconds
+        )
+    except redis_lib.RedisError:
+        logger.error("Lỗi Redis khi kiểm tra hạn mức chat")
         return
 
-    if current_count <= limit:
+    if admitted:
         return
 
-    try:
-        redis_client.zrem(key, member)
-    except redis_lib.RedisError as e:
-        logger.error("Lỗi Redis khi dọn yêu cầu chat vượt hạn mức: %s", e)
-
-    retry_after = max(1, ceil(oldest[0][1] - cutoff))
     raise HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         detail="Bạn đã vượt quá giới hạn gửi 10 tin nhắn trong 10 phút. Vui lòng thử lại sau.",
-        headers={"Retry-After": str(retry_after)},
     )

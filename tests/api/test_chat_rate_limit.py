@@ -1,14 +1,15 @@
 import asyncio
-from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+import logging
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
 import pytest
+from fakeredis import FakeRedis
 from fastapi import FastAPI
-from redis import ConnectionError
+from redis import ConnectionError, ResponseError, TimeoutError
 
 from backend.app import deps
 from backend.app.api.v1.endpoints import chat
@@ -16,61 +17,11 @@ from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
 
 
-class QuotaRedis:
-    def __init__(self):
-        self.entries = defaultdict(dict)
-        self.pipeline_error = False
-        self.cleanup_error = False
-
-    def exists(self, key):
-        return 0
-
-    def pipeline(self):
-        commands = []
-        pipe = MagicMock()
-        pipe.__enter__.return_value = pipe
-        for command in (self.zremrangebyscore, self.zadd, self.zcard, self.expire, self.zrange):
-            getattr(pipe, command.__name__).side_effect = (
-                lambda *args, command=command, **kwargs: commands.append((command, args, kwargs))
-            )
-
-        def execute():
-            if self.pipeline_error:
-                raise ConnectionError("quota store unavailable")
-            return [command(*args, **kwargs) for command, args, kwargs in commands]
-
-        pipe.execute.side_effect = execute
-        return pipe
-
-    def zremrangebyscore(self, key, lower, upper):
-        for member, score in list(self.entries[key].items()):
-            if lower <= score <= upper:
-                del self.entries[key][member]
-
-    def zadd(self, key, scores):
-        self.entries[key].update(scores)
-
-    def zcard(self, key):
-        return len(self.entries[key])
-
-    def expire(self, key, seconds):
-        pass
-
-    def zrange(self, key, start, stop, *, withscores):
-        assert withscores
-        return sorted(self.entries[key].items(), key=lambda item: item[1])[start : stop + 1]
-
-    def zrem(self, key, member):
-        if self.cleanup_error:
-            raise ConnectionError("quota cleanup unavailable")
-        del self.entries[key][member]
-
-
 @pytest.fixture
 def chat_quota(monkeypatch):
     app = FastAPI()
     app.include_router(chat.router, prefix="/api/v1")
-    redis = QuotaRedis()
+    redis = FakeRedis(decode_responses=True)
     clock = SimpleNamespace(now=1_000.0)
     monkeypatch.setattr(deps, "time", SimpleNamespace(time=lambda: clock.now))
     monkeypatch.setattr(settings, "JWT_SECRET", "synthetic-chat-quota-fixture")
@@ -122,6 +73,7 @@ def chat_quota(monkeypatch):
     return SimpleNamespace(
         send=send,
         alice=login(alice),
+        alice_id=alice.id,
         alice_other_session=login(alice),
         bob=login(bob),
         redis=redis,
@@ -144,8 +96,10 @@ def test_chat_quota_is_per_account_across_addresses_and_sessions(chat_quota):
         **{"X-Forwarded-For": "203.0.113.8", "X-Real-IP": "203.0.113.9"},
     )
     assert response.status_code == 429
-    assert response.headers["Retry-After"] == "588"
-    assert "Bạn đã vượt quá giới hạn gửi 10 tin nhắn trong 10 phút" in response.json()["detail"]
+    assert "Retry-After" not in response.headers
+    assert response.json() == {
+        "detail": "Bạn đã vượt quá giới hạn gửi 10 tin nhắn trong 10 phút. Vui lòng thử lại sau.",
+    }
 
     quota.clock.now += 587.5
     for _ in range(10):
@@ -157,26 +111,36 @@ def test_chat_requires_authentication_before_consuming_quota(chat_quota, token):
     response = chat_quota.send(token)
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
-    assert not chat_quota.redis.entries
+    assert chat_quota.redis.dbsize() == 0
 
 
-def test_chat_continues_when_redis_cannot_check_quota(chat_quota, caplog):
+@pytest.mark.parametrize("error_type", [ConnectionError, TimeoutError, ResponseError])
+def test_chat_continues_when_redis_cannot_check_quota(chat_quota, monkeypatch, caplog, error_type):
     quota = chat_quota
-    quota.redis.pipeline_error = True
+    failure = error_type(f"EVAL rate_limit:chat:user:{quota.alice_id} synthetic-payload")
+    monkeypatch.setattr(quota.redis, "eval", Mock(side_effect=failure))
     response = quota.send(quota.alice)
     assert response.status_code == 200
     assert response.headers["Content-Type"].startswith("text/event-stream")
     assert response.text == "data: [DONE]\n\n"
-    assert "quota store unavailable" in caplog.text
+    [record] = [record for record in caplog.records if record.name == deps.__name__]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage() == "Lỗi Redis khi kiểm tra hạn mức chat"
+    assert record.exc_info is None
 
 
-def test_chat_preserves_quota_rejection_when_redis_cleanup_fails(chat_quota, caplog):
+def test_rejected_chat_leaves_room_when_oldest_admission_expires(chat_quota, monkeypatch):
     quota = chat_quota
-    for _ in range(10):
+    assert quota.send(quota.alice).status_code == 200
+    quota.clock.now += 1
+    for _ in range(9):
         assert quota.send(quota.alice).status_code == 200
-    quota.redis.cleanup_error = True
 
-    response = quota.send(quota.alice)
-    assert response.status_code == 429
-    assert response.headers["Retry-After"] == "600"
-    assert "quota cleanup unavailable" in caplog.text
+    quota.clock.now = 1599.5
+    with monkeypatch.context() as rejected_request:
+        rejected_request.setattr(quota.redis, "zrem", Mock(side_effect=ConnectionError("Redis unavailable")))
+        assert quota.send(quota.alice).status_code == 429
+
+    quota.clock.now = 1600.0
+    assert quota.send(quota.alice_other_session, address="198.51.100.20").status_code == 200
+    assert quota.send(quota.alice).status_code == 429

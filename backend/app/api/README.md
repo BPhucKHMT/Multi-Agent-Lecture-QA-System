@@ -39,7 +39,8 @@ status -> token -> context -> metadata -> [DONE]
 Frontend phải xử lý event stream thay vì chờ JSON response một lần.
 
 Tài khoản đã xác thực được gửi tối đa 10 yêu cầu chat trong cửa sổ trượt 10 phút.
-Khi vượt hạn mức, API trả HTTP 429 kèm `Retry-After` tính bằng giây.
+Các phiên đăng nhập và địa chỉ IP của cùng một tài khoản dùng chung hạn mức.
+Redis kiểm tra và ghi nhận lượt được chấp nhận trong cùng một thao tác nguyên tử.
+Khi vượt hạn mức, API trả HTTP 429 và yêu cầu bị từ chối không chiếm lượt.
 Yêu cầu thiếu xác thực hoặc có token không hợp lệ bị từ chối trước khi tính hạn mức.
-Nếu Redis không kiểm tra được hạn mức, API vẫn mở stream cho tài khoản đã xác thực và ghi log lỗi.
-Nếu Redis báo lỗi khi dọn bản ghi sau khi xác định đã vượt hạn mức, API vẫn trả HTTP 429.
+Nếu Redis không xác định được hạn mức sau khi xác thực, API vẫn mở stream và chỉ ghi log loại lỗi chung.
