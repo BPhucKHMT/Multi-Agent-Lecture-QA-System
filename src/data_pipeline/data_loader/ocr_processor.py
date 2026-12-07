@@ -83,8 +83,6 @@ class OCRProcessor:
         
         for video_id in sorted(video_ids):
             v_folder = keyframe_dir / video_id
-            if not v_folder.is_dir():
-                continue
             out_json = output_dir / f"{video_id}.json"
 
             fps = video_info.get(f"{video_id}.mp4", {}).get("fps")
@@ -100,6 +98,8 @@ class OCRProcessor:
             for ext in ("*.webp", "*.jpg", "*.png", "*.jpeg"):
                 img_files.extend(list(v_folder.glob(ext)))
             img_files = sorted(img_files)
+            if not img_files:
+                raise ValueError(f"Không tìm thấy keyframe cho video {video_id}. Hãy tạo lại dữ liệu OCR.")
             
             for img in img_files:
                 if not img.stem.isascii() or not img.stem.isdecimal():

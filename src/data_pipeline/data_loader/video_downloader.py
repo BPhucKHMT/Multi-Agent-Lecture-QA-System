@@ -1,5 +1,7 @@
 import subprocess
 import json
+import math
+from collections.abc import Collection
 from pathlib import Path
 from typing import Dict, Any
 import cv2
@@ -43,7 +45,7 @@ class VideoDownloader:
             print(f"❌ Lỗi tải video: {e.stderr}")
             return {"status": "failed", "error": str(e)}
 
-    def get_technical_data(self, folder_name: str) -> Dict[str, Any]:
+    def get_technical_data(self, folder_name: str, video_ids: Collection[str]) -> Dict[str, Any]:
         """
         Lấy FPS và thời lượng của tất cả video đã tải.
         Lưu vào video_info.json trong folder_name.
@@ -52,30 +54,25 @@ class VideoDownloader:
         info_file = video_dir / "video_info.json"
         
         data = {}
-        if info_file.exists():
-            with open(info_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        
-        video_files = list(video_dir.glob("*.mp4"))
-        updated = False
-        
-        for v_path in video_files:
-            v_name = v_path.name
-            if v_name not in data:
-                cap = cv2.VideoCapture(str(v_path))
+        for video_id in sorted(video_ids):
+            v_path = video_dir / f"{video_id}.mp4"
+            if not v_path.is_file():
+                continue
+            cap = cv2.VideoCapture(str(v_path))
+            try:
                 if cap.isOpened():
                     fps = cap.get(cv2.CAP_PROP_FPS)
                     frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-                    duration = frame_count / fps if fps > 0 else 0
-                    data[v_name] = {
-                        "fps": fps,
-                        "frame_count": int(frame_count),
-                        "duration": duration
-                    }
-                    updated = True
+                    if math.isfinite(fps) and fps > 0 and math.isfinite(frame_count) and frame_count >= 1:
+                        data[v_path.name] = {
+                            "fps": fps,
+                            "frame_count": int(frame_count),
+                            "duration": frame_count / fps,
+                        }
+            finally:
                 cap.release()
         
-        if updated:
+        if data:
             with open(info_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
         

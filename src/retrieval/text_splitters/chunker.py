@@ -178,7 +178,7 @@ class TimestampChunker(BaseChunker):
             for seg in position_map:
                 start_sec = timestamp_to_seconds(seg["start"])
                 end_sec = timestamp_to_seconds(seg["end"])
-                if end_sec > start_sec:  # Valid segment
+                if end_sec >= start_sec:
                     segments.append({
                         "start_sec": start_sec,
                         "end_sec": end_sec,
@@ -195,7 +195,7 @@ class TimestampChunker(BaseChunker):
 
             # Get video time bounds
             video_start = min(seg["start_sec"] for seg in segments)
-            video_end = max(seg["end_sec"] for seg in segments)
+            video_stop = max(seg["end_sec"] + (seg["start_sec"] == seg["end_sec"]) for seg in segments)
 
             # Sliding window
             stride = self.window - self.overlap
@@ -203,18 +203,21 @@ class TimestampChunker(BaseChunker):
             chunk_id = 0
             start = video_start
 
-            while start < video_end:
-                end = min(start + self.window, video_end)
+            while start < video_stop:
+                end = min(start + self.window, video_stop)
 
                 # Find segments that overlap with this window
                 window_segments = [
                     seg for seg in segments
-                    if seg["start_sec"] < end and seg["end_sec"] > start
+                    if seg["start_sec"] < end and (
+                        seg["end_sec"] > start or seg["start_sec"] == seg["end_sec"] == start
+                    )
                 ]
 
                 if window_segments:
                     # Concatenate text
                     chunk_text = " ".join(seg["text"] for seg in window_segments)
+                    last = max(window_segments, key=lambda seg: seg["end_sec"])
 
                     metadata = {
                         "playlist": playlist,
@@ -224,9 +227,9 @@ class TimestampChunker(BaseChunker):
                         "chunk_id": chunk_id,
                         "chunk_strategy": self.strategy,
                         "start_timestamp": window_segments[0]["start"],
-                        "end_timestamp": window_segments[-1]["end"],
+                        "end_timestamp": last["end"],
                         "start_seconds": window_segments[0]["start_sec"],
-                        "end_seconds": window_segments[-1]["end_sec"],
+                        "end_seconds": last["end_sec"],
                         "window_seconds": self.window,
                         "overlap_seconds": self.overlap
                     }

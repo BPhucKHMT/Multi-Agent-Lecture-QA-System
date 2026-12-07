@@ -66,9 +66,10 @@ python -m src.data_pipeline.data_loader.pipeline --status
 
 Lưu bản transcript đã chỉnh sửa trong `processed_transcripts/` trước khi chạy lại pipeline cho playlist
 tương ứng. Viết mỗi đoạn trên một dòng theo định dạng `H:MM:SS - H:MM:SS, nội dung`. Có thể dùng
-`--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế. File OCR phải mang tên
-`<video_id>.json` và dùng mốc thời gian tính từ FPS của chính video đó. Khi thay chunk đã có OCR,
-chạy pipeline với các khoảng thời gian bao phủ đầy đủ đoạn OCR cũ.
+`--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế. Giữ tệp
+`<video_id>.mp4` và OCR `<video_id>.json` với chỉ số frame. Pipeline đối chiếu mốc OCR với FPS đo từ
+tệp video. Khi thay chunk đã có OCR, các chunk mới phải cùng bao phủ đoạn cũ và giữ thứ tự các lần
+xuất hiện của nội dung OCR.
 
 Nếu thiếu dữ liệu OCR đã xác minh, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR trước
 khi thay chỉ mục. Với dữ liệu cũ chỉ có tên bài học, giữ các tệp cũ và chọn thư mục trống cho
@@ -81,10 +82,12 @@ video theo ID, đọc FPS từ đúng tệp video và tạo lại keyframe cùng
 - Pipeline dừng nếu không xác minh được playlist sở hữu dữ liệu đã xuất bản hoặc nếu video dùng chung
   còn phiên bản khác trong một playlist khác. Khôi phục các transcript đã xử lý còn thiếu và đối chiếu
   bản transcript của video dùng chung ở các playlist liên quan. Nếu cần xây dựng lại, trước tiên giữ
-  corpus cũ và ghi danh sách cặp ID playlist và ID video đã phục vụ. Đối chiếu với metadata nguồn nếu
+  corpus cũ và ghi danh sách cặp ID playlist, ID video, cùng các khoảng thời gian và nội dung OCR đã
+  phục vụ. Đối chiếu với metadata nguồn nếu
   bản ghi cũ thiếu ID. Chọn thư mục trống qua `PUQ_VECTOR_DB_DIR` và `PUQ_CHUNKS_DIR`, rồi chạy đầy đủ
   các playlist từ transcript đã xác minh cùng dữ liệu OCR tương ứng. So sánh danh sách nguồn trong
-  Chroma mới với danh sách đã ghi và khôi phục nguồn còn thiếu trước khi chuyển API.
+  Chroma mới với danh sách đã ghi. Đối chiếu cả độ bao phủ của các khoảng OCR và thứ tự nội dung trong
+  từng khoảng, rồi khôi phục dữ liệu còn thiếu trước khi chuyển API.
 - Pipeline tạo artifact tạm, ghi vectors mới và thay artifact trước khi xóa các ID cũ của nguồn đã làm
   mới. Transcript rỗng hoặc lỗi ghi giữ lại kết quả trước đó.
 - `--skip-transcript` chỉ tái sử dụng artifact của đúng playlist khi URL video và hash khớp với
@@ -159,13 +162,20 @@ Tutor agent trong src/rag_core
        for row in rows["metadatas"]
    }):
        print(*source)
+   for interval in sorted({
+       (row.get("playlist") or "", row.get("filename") or "", row.get("start_timestamp") or "",
+        row.get("end_timestamp") or "", row["ocr_content"])
+       for row in rows["metadatas"] if row.get("ocr_content")
+   }):
+       print(repr(interval))
    PY
    ```
 
 4. Với API chạy trực tiếp trên máy chủ, chạy đoạn Python bằng `python -` trong cùng thư mục làm việc
    và môi trường với API, dùng đường dẫn tuyệt đối của chỉ mục trên máy chủ. Đối chiếu các cặp
-   playlist và video với phạm vi dự kiến, đồng thời kiểm tra hash của các transcript đã chỉnh sửa
-   trong chỉ mục. Xác nhận truy xuất và trích dẫn từ chỉ mục dense và BM25 mới trước khi mở lại chat.
+   playlist và video với phạm vi dự kiến, kiểm tra hash của transcript đã chỉnh sửa và so sánh các
+   khoảng OCR với bản ghi từ corpus cũ. Xác nhận truy xuất và trích dẫn từ chỉ mục dense và BM25 mới
+   trước khi mở lại chat.
    Giữ semantic cache tắt cho đến khi triển khai namespace cache theo phiên bản corpus.
 
 Nếu thay đổi schema metadata của chunk/video, cần kiểm tra:

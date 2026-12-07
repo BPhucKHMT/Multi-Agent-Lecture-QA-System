@@ -59,94 +59,89 @@ def is_subset_or_similar(text1: str, text2: str) -> bool:
     ratio = SequenceMatcher(None, text1, text2).ratio()
     return ratio >= SIMILARITY_THRESHOLD
 
-def dedup_ocr_frames(frames: List[Dict[str, Any]]) -> List[str]:
+def dedup_ocr_frames(frames: List[Dict[str, Any]]) -> list[tuple[str, set[int]]]:
     """
     Dedup các OCR frames đã sort theo timestamp.
     Chiến thuật: Ưu điểm cho frame sau nếu nó bao hàm frame trước (animation slide).
     """
-    if not frames:
-        return []
-
-    processed_frames = []
-    for f in frames:
-        t = f.get("text", "")
-        t = clean_ocr_text(t)
-        if len(t) >= MIN_OCR_LENGTH:
-            processed_frames.append(t)
-            
-    if not processed_frames:
-        return []
-
-    unique_texts = []
-    last_kept = ""
-
-    for current in processed_frames:
-        if not last_kept:
-            unique_texts.append(current)
-            last_kept = current
+    slides = []
+    for frame in frames:
+        current = clean_ocr_text(frame["text"])
+        if len(current) < MIN_OCR_LENGTH:
             continue
-
-        if is_subset_or_similar(last_kept, current):
-            unique_texts[-1] = current
-            last_kept = current
-        elif is_subset_or_similar(current, last_kept):
+        if not slides:
+            slides.append((current, {frame["frame_idx"]}))
             continue
-        else:
-            unique_texts.append(current)
-            last_kept = current
+        last, indices = slides[-1]
+        if current == last:
+            indices.add(frame["frame_idx"])
+        elif is_subset_or_similar(last, current):
+            slides[-1] = (current, {frame["frame_idx"]})
+        elif not is_subset_or_similar(current, last):
+            slides.append((current, {frame["frame_idx"]}))
+    return slides
 
-    return unique_texts
+
+def contains_slide_sequence(required: list[str], texts: list[str]) -> bool:
+    remaining = iter(texts)
+    return all(text in remaining for text in required)
+
+
+def covers_interval(start: float, end: float, spans: list[tuple[float, float]]) -> bool:
+    for first, last in sorted(spans):
+        if last < start:
+            continue
+        if first > start:
+            return False
+        start = last
+        if start >= end:
+            return True
+    return False
 
 class ContentCombiner:
     """Lớp điều phối việc gộp OCR vào transcript chunks."""
 
-    def build_ocr_index(self, ocr_dir: str) -> Dict[str, List[Dict[str, Any]]]:
-        """
-        Đọc tất cả file OCR JSON trong thư mục và nhóm theo video_id.
-        """
+    def build_ocr_index(self, ocr_dir: str, video_ids: set[str], video_info: dict, require_ocr: bool) -> dict:
+        """Đối chiếu mốc OCR với frame và FPS của đúng video."""
         ocr_index = {}
-        ocr_path = Path(ocr_dir)
-        
-        if not ocr_path.exists():
-            return {}
-
-        for json_file in ocr_path.glob("*.json"):
+        for video_id in sorted(video_ids):
+            json_file = Path(ocr_dir) / f"{video_id}.json"
+            if not json_file.is_file():
+                if require_ocr:
+                    raise ValueError(f"Thiếu tệp OCR cho video {video_id}. Hãy tạo lại dữ liệu OCR.")
+                continue
             try:
-                with open(json_file, 'r', encoding='utf-8') as f:
-                    frames = json.load(f)
-                    
-                # video_id chính là tên file JSON
-                v_id = json_file.stem
-                
-                # Biến đổi frames về format chuẩn (text, timestamp_s)
-                normalized_frames = []
-                for fr in frames:
-                    txt = fr.get("text") or fr.get("ocr_text", "")
-                    ts = fr.get("timestamp_s")
-                    if ts is None:
-                        ts = fr.get("timestamp_seconds")
-                    timestamp = float(ts)
-                    if not math.isfinite(timestamp) or timestamp < 0:
-                        raise ValueError(f"Timestamp OCR không hợp lệ: {ts}")
-                    
-                    normalized_frames.append({
-                        "timestamp_s": timestamp,
-                        "text": txt
-                    })
-                
-                ocr_index[v_id] = normalized_frames
-                    
-            except Exception as e:
-                print(f"ERROR: Lỗi đọc file OCR {json_file}: {e}")
-
-        # Sort mỗi video_id list theo timestamp_s
-        for v_id in ocr_index:
-            ocr_index[v_id].sort(key=lambda x: x.get("timestamp_s", 0))
-            
+                info = video_info[f"{video_id}.mp4"]
+                fps = info["fps"]
+                frame_count = info["frame_count"]
+                if not math.isfinite(fps) or fps <= 0:
+                    raise ValueError("FPS không hợp lệ")
+                frames = json.loads(json_file.read_text(encoding="utf-8"))
+                if not isinstance(frames, list):
+                    raise ValueError("Tệp OCR phải chứa danh sách frame")
+                by_frame = {}
+                for frame in frames:
+                    index = frame["frame_idx"]
+                    if type(index) is not int or not 0 <= index < frame_count or index in by_frame:
+                        raise ValueError(f"Chỉ số frame không hợp lệ: {index}")
+                    timestamp = index / fps
+                    supplied = [frame[key] for key in ("timestamp_s", "timestamp_seconds") if frame.get(key) is not None]
+                    if not supplied or not all(math.isclose(float(ts), timestamp, rel_tol=0, abs_tol=1e-6) for ts in supplied):
+                        raise ValueError(f"Timestamp không khớp FPS của frame {index}")
+                    by_frame[index] = {
+                        "frame_idx": index, "timestamp_s": timestamp,
+                        "text": frame.get("text") or frame.get("ocr_text", ""),
+                    }
+                ocr_index[video_id] = [by_frame[index] for index in sorted(by_frame)]
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                raise ValueError(
+                    f"Không xác minh được FPS hoặc frame OCR trong {json_file}. Hãy tạo lại dữ liệu OCR."
+                ) from exc
         return ocr_index
 
     def combine_for_playlist(
-        self, folder_name: str, ocr_dir: str, chunks_file: str | Path, *, protected_ocr: list[dict] | None = None
+        self, folder_name: str, ocr_dir: str, chunks_file: str | Path, *,
+        protected_ocr: list[dict], video_info: dict, require_ocr: bool,
     ) -> int:
         """Gộp OCR vào transcript chunks cho 1 playlist."""
         chunks_path = Path(chunks_file)
@@ -155,13 +150,12 @@ class ContentCombiner:
 
         print(f"📦 Đang gộp nội dung OCR cho: {folder_name}")
         
-        ocr_index = self.build_ocr_index(ocr_dir)
+        chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+        video_ids = {chunk["metadata"]["filename"] for chunk in chunks}
+        ocr_index = self.build_ocr_index(ocr_dir, video_ids, video_info, require_ocr)
         if not ocr_index and not protected_ocr:
             print(f"⚠️ Không tìm thấy dữ liệu OCR tại: {ocr_dir}")
             return 0
-
-        with open(chunks_path, 'r', encoding='utf-8') as f:
-            chunks = json.load(f)
 
         enriched_count = 0
 
@@ -175,34 +169,40 @@ class ContentCombiner:
             if start <= end:
                 return filename, start, end
 
-        def texts_in_span(video_id, start, end):
+        def slides_in_span(video_id, start, end):
             return dedup_ocr_frames([
                 frame for frame in ocr_index.get(video_id, ()) if start <= frame["timestamp_s"] <= end
             ])
 
-        output_texts = defaultdict(set)
+        output_sequences = defaultdict(list)
+        output_frames = defaultdict(set)
+        output_spans = defaultdict(set)
         for chunk in chunks:
             metadata = chunk.get("metadata", {})
             key = span(metadata)
             if key is None:
                 continue
-            unique_texts = texts_in_span(*key)
-            if unique_texts:
-                metadata["ocr_content"] = "\n---\n".join(unique_texts)
+            video_id, start, end = key
+            slides = slides_in_span(*key)
+            if slides:
+                metadata["ocr_content"] = "\n---\n".join(text for text, _ in slides)
                 enriched_count += 1
-            output_texts[key].update(filter(None, (metadata.get("ocr_content") or "").split("\n---\n")))
+                output_frames[video_id].update((text, index) for text, indices in slides for index in indices)
+            output_sequences[key].append((metadata.get("ocr_content") or "").split("\n---\n"))
+            output_spans[video_id].add((start, end))
 
-        for row in protected_ocr or ():
+        for row in protected_ocr:
             key = span(row)
-            previous_texts = set(row["ocr_content"].split("\n---\n"))
+            previous_texts = row["ocr_content"].split("\n---\n")
             if key is not None:
-                if previous_texts <= output_texts.get(key, set()):
+                if any(contains_slide_sequence(previous_texts, texts) for texts in output_sequences[key]):
                     continue
                 video_id, start, end = key
-                if previous_texts <= set(texts_in_span(*key)) and any(
-                    name == video_id and first <= start and end <= last and previous_texts <= texts
-                    for (name, first, last), texts in output_texts.items()
-                ):
+                retained_texts = [
+                    text for text, indices in slides_in_span(*key)
+                    if any((text, index) in output_frames[video_id] for index in indices)
+                ]
+                if covers_interval(start, end, output_spans[video_id]) and contains_slide_sequence(previous_texts, retained_texts):
                     continue
             raise ValueError(
                 f"Không xác minh được đầy đủ OCR cho video {row['filename']} "

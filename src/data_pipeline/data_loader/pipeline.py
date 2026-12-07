@@ -185,8 +185,9 @@ class DataPipeline:
         """Download video."""
         print("\n🎥 BƯỚC 4: DOWNLOAD VIDEOS")
         downloader = VideoDownloader(output_root=get_path("videos_dir"))
-        downloader.download_playlist(playlist_url, folder_name)
-        downloader.get_technical_data(folder_name)
+        result = downloader.download_playlist(playlist_url, folder_name)
+        if result["status"] != "success":
+            raise RuntimeError(f"Không tải được video: {result.get('error', folder_name)}")
         self.state.set_status(folder_name, "download", "done")
 
     def step5_visual_extract(self, folder_name: str):
@@ -202,23 +203,18 @@ class DataPipeline:
         extractor.process_playlist(paths["videos_dir"], scene_root, folder_name)
         self.state.set_status(folder_name, "visual_extract", "done")
 
-    def step6_ocr(self, folder_name: str, video_ids: Collection[str]):
+    def step6_ocr(self, folder_name: str, video_ids: Collection[str], video_info: dict):
         """OCR keyframes."""
         print("\n🔍 BƯỚC 6: OCR KEYFRAMES")
         paths = get_playlist_paths(folder_name)
         
-        # Load video info for FPS
-        info_path = Path(paths["videos_dir"]) / "video_info.json"
-        video_info = {}
-        if info_path.exists():
-            with open(info_path, "r") as f:
-                video_info = json.load(f)
-                
         processor = OCRProcessor(output_root=str(Path(paths["ocr_dir"]).parent))
         processor.process_playlist(Path(paths["keyframes_dir"]).parent, folder_name, video_info, video_ids)
         self.state.set_status(folder_name, "ocr", "done")
 
-    def step7_combine(self, folder_name: str, chunks_file: Path, protected_ocr: list[dict]):
+    def step7_combine(
+        self, folder_name: str, chunks_file: Path, protected_ocr: list[dict], video_info: dict, require_ocr: bool,
+    ):
         """Gộp OCR vào Chunk."""
         print("\n🔗 BƯỚC 7: COMBINE CONTENT")
         paths = get_playlist_paths(folder_name)
@@ -226,7 +222,10 @@ class DataPipeline:
             self.state.backup("step7_combine", folder_name, [str(chunks_file)])
             
         combiner = ContentCombiner()
-        combiner.combine_for_playlist(folder_name, paths["ocr_dir"], chunks_file, protected_ocr=protected_ocr)
+        combiner.combine_for_playlist(
+            folder_name, paths["ocr_dir"], chunks_file,
+            protected_ocr=protected_ocr, video_info=video_info, require_ocr=require_ocr,
+        )
         self.state.set_status(folder_name, "combine", "done")
 
     def step8_index(
@@ -374,8 +373,16 @@ class DataPipeline:
             if not skip_visual:
                 self.step4_download(f"https://www.youtube.com/playlist?list={playlist_id}", folder_name)
                 self.step5_visual_extract(folder_name)
-                self.step6_ocr(folder_name, digests.keys())
-            self.step7_combine(folder_name, chunks_file, protected_ocr)
+                ocr_ids = set(digests)
+            else:
+                ocr_ids = {name for name in digests if (Path(paths["ocr_dir"]) / f"{name}.json").is_file()}
+            video_info = {}
+            if ocr_ids:
+                downloader = VideoDownloader(output_root=get_path("videos_dir"))
+                video_info = downloader.get_technical_data(folder_name, ocr_ids)
+            if not skip_visual:
+                self.step6_ocr(folder_name, ocr_ids, video_info)
+            self.step7_combine(folder_name, chunks_file, protected_ocr, video_info, require_ocr=not skip_visual)
             self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests)
 
     def run_from_config(self, skip_transcript=False, skip_visual=False, force_preprocess=False) -> int:
