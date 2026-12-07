@@ -146,7 +146,7 @@ export default function GatewayPage() {
   }, []);
 
   return (
-    <div className="relative z-10 flex h-screen flex-col overflow-hidden">
+    <div className="relative z-10 flex min-h-screen flex-col">
       <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200/80 bg-white/80 px-6 shadow-[0_1px_2px_rgba(0,0,0,0.05)] backdrop-blur-sm">
         <div className="flex items-center gap-8">
           <h1 className="font-['Plus_Jakarta_Sans',sans-serif] text-[1.35rem] font-bold text-[#0f172a]">Chọn không gian làm việc</h1>
@@ -170,7 +170,7 @@ export default function GatewayPage() {
         </div>
       </header>
 
-      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-6 py-5">
+      <main className="relative flex flex-1 flex-col overflow-clip px-6 py-5">
         <div className="puq-float-orb pointer-events-none absolute -left-20 -top-20 h-60 w-60 rounded-full bg-cyan-300/25 blur-3xl" />
         <div className="puq-float-orb pointer-events-none absolute -bottom-16 -right-20 h-60 w-60 rounded-full bg-emerald-300/25 blur-3xl" style={{ animationDelay: "600ms" }} />
 
