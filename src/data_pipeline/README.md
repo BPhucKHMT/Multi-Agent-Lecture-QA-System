@@ -52,8 +52,8 @@ Mọi lệnh đều được thực hiện thông qua module `pipeline`:
 # Chạy toàn bộ 8 bước cho tất cả playlist đã enable
 python -m src.data_pipeline.data_loader.pipeline
 
-# Chỉ chạy cho 1 playlist cụ thể (folder name)
-python -m src.data_pipeline.data_loader.pipeline --playlist "cs114-may-hoc"
+# Chỉ chạy cho 1 playlist theo ID hoặc URL YouTube
+python -m src.data_pipeline.data_loader.pipeline --playlist "PLb62OySGqC9wDaL2dnF_5J8f49e_YNi2f"
 
 # Bỏ qua phần tải và xử lý video (chỉ lấy transcript)
 python -m src.data_pipeline.data_loader.pipeline --skip-visual
@@ -64,25 +64,28 @@ python -m src.data_pipeline.data_loader.pipeline --status
 
 ### 3. Làm mới transcript đã index
 
-Sau khi sửa file trong `processed_transcripts/`, chạy lại pipeline cho playlist tương ứng. Có thể dùng
-`--skip-visual` để giữ dữ liệu OCR hiện có. Nếu sửa transcript gốc trong `transcripts/`, dùng
-`--force-refetch` để preprocess lại trước khi chia chunk.
+Lưu bản transcript đã chỉnh sửa trong `processed_transcripts/` trước khi chạy lại pipeline cho playlist
+tương ứng. Có thể dùng `--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế.
+Nếu pipeline báo thiếu OCR, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR cho video
+trước khi chạy lại.
 
 - Pipeline lấy ID playlist từ `metadata.json` do crawler ghi. Pipeline chỉ bỏ qua chia chunk khi
   SHA-256 của transcript khớp và artifact của strategy đang dùng chứa cùng tập ID chunk với Chroma.
   Chunk mới và chunk hiện hành đều được gộp OCR trước khi cập nhật Chroma.
-- Với bản ghi Chroma thiếu ID playlist, pipeline đối chiếu ID chunk kiểu cũ, filename và URL video
-  với metadata của crawler. Nếu có dấu hiệu bản ghi thuộc nguồn đang làm mới mà thiếu thông tin
-  xác minh, hãy sửa metadata từ nguồn đã kiểm chứng hoặc xây dựng lại chỉ mục từ transcript hiện tại
-  trước khi mở phục vụ.
+- Pipeline dừng nếu không xác minh được playlist sở hữu dữ liệu đã xuất bản hoặc nếu video dùng chung
+  còn phiên bản khác trong một playlist khác. Khôi phục các transcript đã xử lý còn thiếu và đối chiếu
+  bản transcript của video dùng chung ở các playlist liên quan. Nếu cần xây dựng lại, giữ bản corpus cũ
+  và chọn thư mục trống qua `PUQ_VECTOR_DB_DIR` và `PUQ_CHUNKS_DIR`. Chạy đầy đủ các playlist cần phục vụ
+  từ transcript đã xác minh, cùng dữ liệu OCR tương ứng, trước khi trỏ API sang chỉ mục mới.
 - Pipeline tạo artifact tạm, ghi vectors mới và thay artifact trước khi xóa các ID cũ của nguồn đã làm
   mới. Transcript rỗng hoặc lỗi ghi giữ lại kết quả trước đó.
-- `--skip-transcript` chỉ tái sử dụng artifact khi đầy đủ nguồn và hash khớp với các file
-  `processed_transcripts/` hiện tại, kể cả khi Chroma trống hoặc pipeline chọn `semantic_chunks.json`.
-  Nếu thiếu hash, thiếu nguồn hoặc Chroma còn chunk từ lần cập nhật trước, chạy lại pipeline đầy đủ
-  (bỏ `--skip-transcript`) để tạo lại artifact và thay các chunk cũ.
+- `--skip-transcript` chỉ tái sử dụng artifact có ID playlist và URL video chuẩn khi hash khớp với
+  `processed_transcripts/` hiện tại và Chroma xác nhận đủ ID chunk. Quy tắc này áp dụng cho cả
+  `semantic_chunks.json`. Khi Chroma trống hoặc dữ liệu thiếu hay lệch phiên bản, chạy lại pipeline
+  từ transcript đã xử lý bằng cách bỏ `--skip-transcript`.
 - Dừng các tiến trình phục vụ RAG khi cập nhật Chroma cục bộ và chạy một pipeline tại một thời điểm.
-  Nếu tiến trình bị ngắt, chạy lại thành công trước khi mở phục vụ.
+  Giữ nguyên các transcript trong khi pipeline đang chạy. Nếu tiến trình bị ngắt, chạy lại thành công
+  trước khi mở phục vụ.
 
 ## 🛡️ Cơ chế an toàn (Safety)
 
@@ -115,12 +118,20 @@ Tutor agent trong src/rag_core
 
 1. Giữ API ngừng phục vụ đến khi pipeline cập nhật Chroma thành công. Nếu lần chạy trước bị ngắt,
    chạy lại pipeline đầy đủ để xử lý các phiên bản chunk còn sót.
-2. Đặt `SEMANTIC_CACHE_ENABLED=false` trước khi khởi động lại tất cả tiến trình API trỏ tới cùng
-   `PUQ_VECTOR_DB_DIR`. Cấu hình này tắt tra cứu câu trả lời đã cache và việc nạp lại cache từ lịch sử
-   khi khởi động.
-3. Kiểm tra nội dung và trích dẫn mới sau khi tiến trình đã mở chỉ mục dense mới và dựng lại BM25 từ
-   Chroma. Giữ semantic cache tắt sau khi mở lại chat, cho đến khi triển khai namespace cache theo
-   phiên bản corpus.
+2. Đặt `SEMANTIC_CACHE_ENABLED=false` trong cấu hình dùng để khởi chạy API và trỏ tất cả tiến trình
+   API tới cùng `PUQ_VECTOR_DB_DIR`. Khi dùng Docker Compose, lưu cấu hình vào `.env` và kiểm tra
+   biến môi trường của shell dùng để chạy Compose. Tạo lại container API để nạp cấu hình mới. Ví dụ
+   với CPU, chạy các lệnh sau khi Redis đã sẵn sàng. Với GPU, dùng profile `gpu` và service `api-gpu`.
+
+   ```bash
+   docker compose --profile cpu up -d --force-recreate --no-deps api-cpu
+   docker compose --profile cpu exec -T api-cpu python -c "from backend.app.core.config import settings; assert settings.SEMANTIC_CACHE_ENABLED is False"
+   ```
+
+3. Trước khi mở lại chat, xác nhận `settings.SEMANTIC_CACHE_ENABLED` là `False` trong môi trường chạy
+   của từng API. Lệnh kiểm tra Python ở trên cũng dùng được trực tiếp với API chạy trên máy chủ.
+   Kiểm tra nội dung và trích dẫn sau khi API đã mở chỉ mục dense mới và dựng lại BM25 từ Chroma.
+   Giữ semantic cache tắt cho đến khi triển khai namespace cache theo phiên bản corpus.
 
 Nếu thay đổi schema metadata của chunk/video, cần kiểm tra:
 

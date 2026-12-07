@@ -142,7 +142,9 @@ class ContentCombiner:
             
         return ocr_index
 
-    def combine_for_playlist(self, folder_name: str, ocr_dir: str, chunks_file: str | Path) -> int:
+    def combine_for_playlist(
+        self, folder_name: str, ocr_dir: str, chunks_file: str | Path, *, previous_ocr: list[dict] | None = None
+    ) -> int:
         """Gộp OCR vào transcript chunks cho 1 playlist."""
         chunks_path = Path(chunks_file)
         if not chunks_path.is_file():
@@ -151,7 +153,7 @@ class ContentCombiner:
         print(f"📦 Đang gộp nội dung OCR cho: {folder_name}")
         
         ocr_index = self.build_ocr_index(ocr_dir)
-        if not ocr_index:
+        if not ocr_index and not previous_ocr:
             print(f"⚠️ Không tìm thấy dữ liệu OCR tại: {ocr_dir}")
             return 0
 
@@ -179,45 +181,42 @@ class ContentCombiner:
             s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode('utf-8')
             return re.sub(r'[^\w]', '', s).lower()
 
+        def span(metadata):
+            filename = metadata.get("filename")
+            return (
+                Path(filename).stem if filename else None,
+                timestamp_to_seconds(metadata.get("start_timestamp")),
+                timestamp_to_seconds(metadata.get("end_timestamp")),
+            )
+
+        def texts_in_span(video_id, start, end):
+            frames = ocr_index.get(video_id)
+            if frames is None and video_mapping.get(video_id):
+                title = norm_title(video_mapping[video_id])
+                for key, candidate in ocr_index.items():
+                    ocr_title = norm_title(key)
+                    if title == ocr_title or title in ocr_title or ocr_title in title:
+                        frames = candidate
+                        break
+            return dedup_ocr_frames([frame for frame in frames or () if start <= frame["timestamp_s"] <= end])
+
+        enriched_spans = set()
         for chunk in chunks:
             metadata = chunk.get("metadata", {})
-            v_id = metadata.get("filename") # video_id
-            
-            # Patch video_id nếu nó chứa path hoặc extension
-            if v_id: v_id = Path(v_id).stem
-            
-            # Tìm ocr_frames tương ứng
-            ocr_frames = None
-            if v_id in ocr_index:
-                ocr_frames = ocr_index[v_id]
-            else:
-                # Tìm theo title từ mapping
-                v_title = video_mapping.get(v_id)
-                if v_title:
-                    v_title_norm = norm_title(v_title)
-                    # Tìm key trong ocr_index có chứa title hoặc tương tự
-                    for ocr_key in ocr_index:
-                        ocr_key_norm = norm_title(ocr_key)
-                        if v_title_norm == ocr_key_norm or v_title_norm in ocr_key_norm or ocr_key_norm in v_title_norm:
-                            ocr_frames = ocr_index[ocr_key]
-                            break
-            
-            if not ocr_frames:
-                continue
-                
-            start_sec = timestamp_to_seconds(metadata.get("start_timestamp"))
-            end_sec = timestamp_to_seconds(metadata.get("end_timestamp"))
-            
-            relevant_frames = [
-                f for f in ocr_frames
-                if start_sec <= f.get("timestamp_s", 0) <= end_sec
-            ]
-            
-            if relevant_frames:
-                unique_texts = dedup_ocr_frames(relevant_frames)
-                if unique_texts:
-                    chunk["metadata"]["ocr_content"] = "\n---\n".join(unique_texts)
-                    enriched_count += 1
+            key = span(metadata)
+            unique_texts = texts_in_span(*key)
+            if unique_texts:
+                metadata["ocr_content"] = "\n---\n".join(unique_texts)
+                enriched_count += 1
+            if metadata.get("ocr_content"):
+                enriched_spans.add(key)
+
+        for key in {span(row) for row in previous_ocr or ()} - enriched_spans:
+            if not texts_in_span(*key):
+                raise ValueError(
+                    f"Thiếu dữ liệu OCR cho video {key[0]} ({key[1]}–{key[2]} giây). "
+                    "Khôi phục dữ liệu OCR hoặc chạy lại bước trích xuất trước khi thay chunks."
+                )
 
         if enriched_count > 0:
             with open(chunks_path, 'w', encoding='utf-8') as f:

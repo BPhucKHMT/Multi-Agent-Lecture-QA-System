@@ -1,8 +1,8 @@
 import json
 import runpy
 import sys
-from importlib import import_module
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -12,7 +12,10 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PIPELINE_MODULE = "src.data_pipeline.data_loader.pipeline"
 FOLDER = "bai-hoc"
-PLAYLIST_ID = "PL-fixture"
+PLAYLIST_ID = "PLb62OySGqC9wDaL2dnF_5J8f49e_YNi2f"
+OTHER_PLAYLIST_ID = "PLb62OySGqC9xHEhxcX1BIX2H8oyvwOzCP"
+VIDEO_URL = "https://www.youtube.com/watch?v=video"
+NEIGHBOR_URL = "https://www.youtube.com/watch?v=neighbor"
 FRESH_TEXT = "Nội dung transcript mới."
 OCR_TEXT = "Nội dung trên slide."
 
@@ -22,15 +25,16 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
 
 
-def write_chunks(path, text, transcript=None):
+def write_chunks(path, text):
     write_json(path, [{
         "page_content": text,
         "metadata": {
             "filename": "video",
+            "playlist": PLAYLIST_ID,
+            "video_url": VIDEO_URL,
             "chunk_id": 0,
             "start_timestamp": "0:00:00",
             "end_timestamp": "0:00:05",
-            **({"transcript_sha256": sha256(transcript.read_bytes()).hexdigest()} if transcript else {}),
         },
     }])
 
@@ -51,23 +55,21 @@ def local_pipeline(monkeypatch, tmp_path):
     indexed = []
     existing_metadata = {}
     crawled = []
+    videos = [
+        {"video_id": "video", "title": "Bài học", "url": VIDEO_URL},
+        {"video_id": "neighbor", "title": "Bài khác", "url": NEIGHBOR_URL},
+    ]
 
     class Coordinator:
         def process_playlist(self, url):
             crawled.append(url)
-            playlist_id = extract_playlist_id(url)
+            playlist_id = url
             folder = PlaylistMetadata(playlist_id).playlist_name
             data_root = Path(get_path("data_dir"))
             write_json(data_root / folder / "metadata.json", {
                 "playlist_id": playlist_id,
-                "videos": [
-                    {"video_id": "video", "title": "Bài học", "url": "https://example.test/video"},
-                    {"video_id": "neighbor", "title": "Bài khác", "url": "https://example.test/neighbor"},
-                ],
+                "videos": videos,
             })
-
-    def extract_playlist_id(url):
-        return PLAYLIST_ID if url == FOLDER else url
 
     class PlaylistMetadata:
         def __init__(self, playlist_id):
@@ -96,7 +98,7 @@ def local_pipeline(monkeypatch, tmp_path):
         f"{loader_package}.coordinator",
         DataCoordinator=Coordinator,
         PlaylistMetadataFetch=PlaylistMetadata,
-        extract_playlist_id=extract_playlist_id,
+        extract_playlist_id=lambda playlist_id: playlist_id,
     )
     fake_module(f"{loader_package}.preprocess", TranscriptPreprocessor=Preprocessor)
     for name, class_name in (
@@ -126,13 +128,14 @@ def local_pipeline(monkeypatch, tmp_path):
         indexed=indexed,
         existing_metadata=existing_metadata,
         crawled=crawled,
+        videos=videos,
         vector_db_class=vector_db_class,
     )
     sys.modules.pop(f"{loader_package}.file_loader", None)
     loader_namespace.pop("file_loader", None)
 
 
-def write_config(root, *, strategy=None, playlists=(FOLDER,)):
+def write_config(root, *, strategy=None, playlists=(PLAYLIST_ID,)):
     config = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
     config = {
         "pipeline": config["pipeline"],
@@ -213,7 +216,7 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
             [{"timestamp_s": 2, "text": OCR_TEXT}],
         )
 
-    assert run_cli(monkeypatch, "--playlist", FOLDER) == 0
+    assert run_cli(monkeypatch, "--playlist", PLAYLIST_ID) == 0
 
     [(_, doc)] = local_pipeline.indexed
     assert doc.metadata["filename"] == "video"
@@ -233,33 +236,35 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
 
 
 @pytest.mark.parametrize("has_current_chunks", [True, False])
-def test_cli_reuses_existing_chunks_when_transcript_is_skipped(monkeypatch, tmp_path, local_pipeline, has_current_chunks):
-    write_config(tmp_path)
-    chunk_dir = tmp_path / "artifacts/chunks" / FOLDER
-    text = FRESH_TEXT if has_current_chunks else "Nội dung legacy."
-    transcript = write_transcript(tmp_path / "artifacts/data", text)
-    write_chunks(chunk_dir / "semantic_chunks.json", "Nội dung legacy.", None if has_current_chunks else transcript)
+def test_cli_reuses_existing_chunks_when_transcript_is_skipped(monkeypatch, refresh_corpus, has_current_chunks):
+    artifact = refresh_corpus.artifact
+    legacy = artifact.with_name("semantic_chunks.json")
     if has_current_chunks:
-        write_chunks(chunk_dir / "chunks_timestamp_150_50.json", FRESH_TEXT, transcript)
+        write_chunks(legacy, "Nội dung legacy.")
+    else:
+        artifact.rename(legacy)
+        artifact = legacy
+    before = artifact.read_bytes()
+    embeddings = refresh_corpus.embeddings
+    calls = embeddings.calls
 
     assert run_cli(monkeypatch, "--skip-transcript") == 0
 
-    [(_, doc)] = local_pipeline.indexed
-    assert doc.page_content == text
-    assert doc.metadata["playlist"] == PLAYLIST_ID
+    assert artifact.read_bytes() == before
+    assert embeddings.calls == calls
 
 
 def test_cli_fails_if_requested_chunks_are_missing_and_continues_other_playlists(
-    monkeypatch, tmp_path, local_pipeline, capsys,
+    monkeypatch, tmp_path, refresh_corpus, local_pipeline, capsys,
 ):
-    write_config(tmp_path, playlists=("missing", FOLDER))
-    transcript = write_transcript(tmp_path / "artifacts/data")
-    write_chunks(tmp_path / "artifacts/chunks" / FOLDER / "semantic_chunks.json", FRESH_TEXT, transcript)
+    write_config(tmp_path, playlists=(OTHER_PLAYLIST_ID, PLAYLIST_ID))
+    local_pipeline.crawled.clear()
 
     assert run_cli(monkeypatch, "--skip-transcript") == 1
-    assert local_pipeline.crawled == ["missing", FOLDER]
-    assert [doc.page_content for _, doc in local_pipeline.indexed] == [FRESH_TEXT]
-    assert "Không tìm thấy file chunks" in capsys.readouterr().err
+    assert local_pipeline.crawled == [OTHER_PLAYLIST_ID, PLAYLIST_ID]
+    err = capsys.readouterr().err
+    assert f"Lỗi khi xử lý {OTHER_PLAYLIST_ID}: Không tìm thấy file chunks" in err
+    assert f"Lỗi khi xử lý {PLAYLIST_ID}" not in err
 
 
 def test_cli_rejects_missing_transcripts_when_fresh_chunks_are_requested(monkeypatch, tmp_path, local_pipeline, capsys):
@@ -337,7 +342,10 @@ def refresh_corpus(monkeypatch, tmp_path, local_pipeline):
     write_transcript(data_root, "cungdanhsach", filename="neighbor")
     assert run_cli(monkeypatch) == 0
     db.add_documents(
-        [Document(page_content="khac", metadata={"playlist": "khac", "filename": "video", "chunk_id": 1})],
+        [Document(page_content="khac", metadata={
+            "playlist": OTHER_PLAYLIST_ID, "filename": "different",
+            "video_url": "https://www.youtube.com/watch?v=different", "chunk_id": 1,
+        })],
         ids=["unrelated"],
     )
     artifact = tmp_path / "artifacts/chunks" / FOLDER / "chunks_timestamp_150_50.json"
@@ -451,27 +459,96 @@ def test_cli_rejects_artifact_without_transcript_provenance(monkeypatch, tmp_pat
     assert artifact.read_bytes() == before
 
 
-@pytest.mark.parametrize("verify_owner", [False, True])
-def test_cli_refreshes_only_legacy_rows_with_verified_ownership(monkeypatch, refresh_corpus, capsys, verify_owner):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_cli_refuses_incomplete_artifact_on_empty_index(monkeypatch, tmp_path, refresh_corpus, legacy):
+    artifact = refresh_corpus.artifact
+    chunks = json.loads(artifact.read_text(encoding="utf-8"))
+    if legacy:
+        target = artifact.with_name("semantic_chunks.json")
+        artifact.rename(target)
+        artifact = target
+    write_json(artifact, [row for row in chunks if row["page_content"] != "botailieu"])
+    before = artifact.read_bytes()
+    monkeypatch.setenv("PUQ_VECTOR_DB_DIR", str(tmp_path / "empty-chroma"))
+
+    assert run_cli(monkeypatch, "--skip-transcript") == 1
+
+    assert artifact.read_bytes() == before
+    assert refresh_corpus.open_db().db.get(include=["documents"])["documents"] == []
+    assert run_cli(monkeypatch) == 0
+    assert "botailieu" in refresh_corpus.open_db().db.get(include=["documents"])["documents"]
+
+
+def test_cli_rejects_artifact_without_canonical_owner(monkeypatch, refresh_corpus):
+    artifact = refresh_corpus.artifact
+    chunks = json.loads(artifact.read_text(encoding="utf-8"))
+    for chunk in chunks:
+        if chunk["metadata"]["filename"] == "video":
+            del chunk["metadata"]["playlist"]
+            del chunk["metadata"]["video_url"]
+    write_json(artifact, chunks)
+    before = artifact.read_bytes()
+
+    assert run_cli(monkeypatch, "--skip-transcript") == 1
+    assert run_cli(monkeypatch) == 1
+    assert artifact.read_bytes() == before
+
+
+def test_cli_refuses_stale_shared_video_in_artifact(monkeypatch, refresh_corpus):
+    artifact = refresh_corpus.artifact
+    chunks = json.loads(artifact.read_text(encoding="utf-8"))
+    shared = next(chunk for chunk in chunks if chunk["page_content"] == "goc")
+    chunks.append({**shared, "metadata": {**shared["metadata"], "playlist": OTHER_PLAYLIST_ID}})
+    write_json(artifact, chunks)
+    before = artifact.read_bytes()
+    db = refresh_corpus.db
+    old_rows = db.get(include=["documents", "metadatas"])
+    write_transcript(refresh_corpus.data_root, "capnhat")
+
+    assert run_cli(monkeypatch) == 1
+    assert run_cli(monkeypatch, "--skip-transcript") == 1
+    assert artifact.read_bytes() == before
+    assert db.get(include=["documents", "metadatas"]) == old_rows
+
+
+@pytest.mark.parametrize("owner", [None, OTHER_PLAYLIST_ID])
+def test_cli_refuses_ambiguous_or_stale_shared_video(monkeypatch, refresh_corpus, capsys, owner):
     from langchain_core.documents import Document
 
     db = refresh_corpus.db
-    metadata = {"filename": "video", "chunk_id": 0}
-    if verify_owner:
-        metadata["video_url"] = "https://example.test/video"
+    metadata = {"filename": "video", "chunk_id": 0, "video_url": VIDEO_URL}
+    if owner:
+        metadata["playlist"] = owner
     db.add_documents([
         Document(page_content="bản cũ", metadata=metadata),
         Document(page_content="nguồn khác", metadata={"filename": "different", "chunk_id": 0}),
     ], ids=["video_0", "different_0"])
     write_transcript(refresh_corpus.data_root, "capnhat")
+    before = db.get(include=["documents", "metadatas"])
+    artifact = refresh_corpus.artifact.read_bytes()
 
-    assert run_cli(monkeypatch) == (0 if verify_owner else 1)
+    assert run_cli(monkeypatch) == 1
 
-    texts = set(db.get(include=["documents"])["documents"])
-    expected = {"capnhat"} if verify_owner else {"bản cũ", "goc", "botailieu"}
-    assert texts == expected | {"khac", "cungdanhsach", "nguồn khác"}
-    if not verify_owner:
-        assert "xây dựng lại chỉ mục" in capsys.readouterr().err
+    assert db.get(include=["documents", "metadatas"]) == before
+    assert refresh_corpus.artifact.read_bytes() == artifact
+    assert "xây dựng lại chỉ mục" in capsys.readouterr().err
+
+
+def test_cli_keeps_current_shared_video_owned_by_another_playlist(monkeypatch, refresh_corpus):
+    from langchain_core.documents import Document
+
+    db = refresh_corpus.db
+    transcript = write_transcript(refresh_corpus.data_root, "capnhat")
+    db.add_documents([Document(page_content="capnhat", metadata={
+        "filename": "video", "playlist": OTHER_PLAYLIST_ID, "video_url": VIDEO_URL,
+        "transcript_sha256": sha256(transcript.read_bytes()).hexdigest(),
+    })], ids=["shared"])
+    before = db.get(ids=["shared"], include=["documents", "metadatas"])
+
+    assert run_cli(monkeypatch) == 0
+
+    assert db.get(ids=["shared"], include=["documents", "metadatas"]) == before
+    assert "botailieu" not in db.get(include=["documents"])["documents"]
 
 
 def test_cli_requires_full_refresh_after_interrupted_retirement(monkeypatch, refresh_corpus, capsys):
@@ -515,6 +592,88 @@ def test_cli_restores_unedited_chunks_in_selected_artifact(monkeypatch, tmp_path
     expected = {"capnhat", "cungdanhsach"} if switch_strategy else {"goc", "botailieu", "cungdanhsach"}
     assert {chunk["page_content"] for chunk in json.loads(artifact.read_text(encoding="utf-8"))} == expected
     assert set(refresh_corpus.db.get(include=["documents"])["documents"]) == expected | {"khac"}
+
+
+@pytest.mark.parametrize("record_location", ["artifact", "index"])
+def test_cli_requires_missing_transcript_for_published_source(
+    monkeypatch, tmp_path, refresh_corpus, local_pipeline, capsys, record_location,
+):
+    artifact = refresh_corpus.artifact
+    if record_location == "artifact":
+        monkeypatch.setenv("PUQ_VECTOR_DB_DIR", str(tmp_path / "empty-chroma"))
+    else:
+        artifact.unlink()
+    before = artifact.read_bytes() if artifact.exists() else None
+    db = refresh_corpus.open_db().db
+    old_rows = db.get(include=["documents", "metadatas"])
+    (refresh_corpus.data_root / FOLDER / "processed_transcripts/neighbor.txt").unlink()
+    local_pipeline.videos.pop()
+
+    assert run_cli(monkeypatch) == 1
+
+    assert "Thiếu transcript đã xử lý" in capsys.readouterr().err
+    assert db.get(include=["documents", "metadatas"]) == old_rows
+    assert (artifact.read_bytes() if artifact.exists() else None) == before
+
+
+@pytest.mark.parametrize("mode", ["regenerated", "retained", "replay"])
+def test_cli_rolls_back_if_any_transcript_changes_before_publication(monkeypatch, refresh_corpus, capsys, mode):
+    from src.data_pipeline.combine_content import ContentCombiner
+
+    db = refresh_corpus.db
+    old_rows = db.get(include=["documents", "metadatas"])
+    previous = refresh_corpus.artifact.read_bytes()
+    args = ()
+    if mode == "replay":
+        args = ("--skip-transcript",)
+        combine = ContentCombiner.combine_for_playlist
+
+        def edit_during_combine(self, *args, **kwargs):
+            result = combine(self, *args, **kwargs)
+            write_transcript(refresh_corpus.data_root, "capnhat")
+            return result
+
+        monkeypatch.setattr(ContentCombiner, "combine_for_playlist", edit_during_combine)
+    else:
+        write_transcript(refresh_corpus.data_root, "capnhat")
+        embeddings = refresh_corpus.embeddings
+        embed = embeddings.embed_documents
+
+        def edit_during_embedding(texts):
+            write_transcript(refresh_corpus.data_root, "thaydoi", filename="video" if mode == "regenerated" else "neighbor")
+            return embed(texts)
+
+        monkeypatch.setattr(embeddings, "embed_documents", edit_during_embedding)
+
+    assert run_cli(monkeypatch, *args) == 1
+    assert "Transcript thay đổi" in capsys.readouterr().err
+    assert refresh_corpus.artifact.read_bytes() == previous
+    assert db.get(include=["documents", "metadatas"]) == old_rows
+
+
+@pytest.mark.parametrize("switch_strategy", [False, True])
+def test_cli_refuses_to_drop_indexed_ocr_without_source_inputs(monkeypatch, tmp_path, refresh_corpus, switch_strategy):
+    extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
+    write_json(extraction / "neighbor.json", [{"timestamp_s": 2, "text": OCR_TEXT}])
+    assert run_cli(monkeypatch) == 0
+    db = refresh_corpus.db
+    old_rows = db.get(include=["documents", "metadatas"])
+    assert OCR_TEXT in [row.get("ocr_content") for row in old_rows["metadatas"]]
+    artifact = refresh_corpus.artifact
+    if switch_strategy:
+        write_config(tmp_path, strategy="timestamp_90_30")
+        artifact = artifact.with_name("chunks_timestamp_90_30.json")
+    else:
+        artifact.unlink()
+    monkeypatch.setenv("PUQ_DATA_EXTRACTION_DIR", str(tmp_path / "no-ocr"))
+
+    assert run_cli(monkeypatch) == 1
+
+    assert db.get(include=["documents", "metadatas"]) == old_rows
+    assert not artifact.exists()
+    monkeypatch.delenv("PUQ_DATA_EXTRACTION_DIR")
+    assert run_cli(monkeypatch) == 0
+    assert OCR_TEXT in [row.get("ocr_content") for row in db.get(include=["metadatas"])["metadatas"]]
 
 
 def test_cli_enriches_unedited_neighbors_during_refresh(monkeypatch, tmp_path, refresh_corpus):
