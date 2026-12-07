@@ -68,12 +68,19 @@ Sau khi sửa file trong `processed_transcripts/`, chạy lại pipeline cho pla
 `--skip-visual` để giữ dữ liệu OCR hiện có. Nếu sửa transcript gốc trong `transcripts/`, dùng
 `--force-refetch` để preprocess lại trước khi chia chunk.
 
-- Pipeline so sánh SHA-256 của transcript đã preprocess với hash được lưu trong Chroma theo cặp playlist
-  và filename. Transcript có hash khớp được bỏ qua ở bước chunking. Chunk cũ có đủ metadata nguồn
-  sẽ được làm mới một lần để lưu hash. Các bản ghi thiếu thông tin xác định nguồn được giữ lại.
+- Pipeline lấy ID playlist từ `metadata.json` do crawler ghi. Pipeline chỉ bỏ qua chia chunk khi
+  SHA-256 của transcript khớp và artifact của strategy đang dùng chứa cùng tập ID chunk với Chroma.
+  Chunk mới và chunk hiện hành đều được gộp OCR trước khi cập nhật Chroma.
+- Với bản ghi Chroma thiếu ID playlist, pipeline đối chiếu ID chunk kiểu cũ, filename và URL video
+  với metadata của crawler. Nếu có dấu hiệu bản ghi thuộc nguồn đang làm mới mà thiếu thông tin
+  xác minh, hãy sửa metadata từ nguồn đã kiểm chứng hoặc xây dựng lại chỉ mục từ transcript hiện tại
+  trước khi mở phục vụ.
 - Pipeline tạo artifact tạm, ghi vectors mới và thay artifact trước khi xóa các ID cũ của nguồn đã làm
-  mới. Transcript rỗng hoặc lỗi ghi giữ lại kết quả trước đó. Khi `--skip-transcript` tái sử dụng
-  artifact, hash của bản trong Chroma được dùng để bỏ qua các chunks đã lỗi thời.
+  mới. Transcript rỗng hoặc lỗi ghi giữ lại kết quả trước đó.
+- `--skip-transcript` chỉ tái sử dụng artifact khi đầy đủ nguồn và hash khớp với các file
+  `processed_transcripts/` hiện tại, kể cả khi Chroma trống hoặc pipeline chọn `semantic_chunks.json`.
+  Nếu thiếu hash, thiếu nguồn hoặc Chroma còn chunk từ lần cập nhật trước, chạy lại pipeline đầy đủ
+  (bỏ `--skip-transcript`) để tạo lại artifact và thay các chunk cũ.
 - Dừng các tiến trình phục vụ RAG khi cập nhật Chroma cục bộ và chạy một pipeline tại một thời điểm.
   Nếu tiến trình bị ngắt, chạy lại thành công trước khi mở phục vụ.
 
@@ -104,10 +111,16 @@ src/retrieval
 Tutor agent trong src/rag_core
 ```
 
-Sau khi pipeline chạy thành công, khởi động lại tất cả tiến trình API trỏ tới cùng `PUQ_VECTOR_DB_DIR`.
-Tiến trình mới mở chỉ mục dense đã cập nhật và dựng lại BM25 từ Chroma khi prewarm hoặc khi truy xuất lần
-đầu. Để kiểm tra kết quả truy xuất mới qua chat, chạy API với `SEMANTIC_CACHE_ENABLED=false` vì các câu
-trả lời đã cache có thể chứa nội dung cũ.
+### Chuyển API sang corpus đã chỉnh sửa
+
+1. Giữ API ngừng phục vụ đến khi pipeline cập nhật Chroma thành công. Nếu lần chạy trước bị ngắt,
+   chạy lại pipeline đầy đủ để xử lý các phiên bản chunk còn sót.
+2. Đặt `SEMANTIC_CACHE_ENABLED=false` trước khi khởi động lại tất cả tiến trình API trỏ tới cùng
+   `PUQ_VECTOR_DB_DIR`. Cấu hình này tắt tra cứu câu trả lời đã cache và việc nạp lại cache từ lịch sử
+   khi khởi động.
+3. Kiểm tra nội dung và trích dẫn mới sau khi tiến trình đã mở chỉ mục dense mới và dựng lại BM25 từ
+   Chroma. Giữ semantic cache tắt sau khi mở lại chat, cho đến khi triển khai namespace cache theo
+   phiên bản corpus.
 
 Nếu thay đổi schema metadata của chunk/video, cần kiểm tra:
 
