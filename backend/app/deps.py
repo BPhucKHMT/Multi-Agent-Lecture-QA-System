@@ -1,6 +1,7 @@
 """FastAPI dependencies — get_current_user, get_admin_user, get_db, get_redis."""
 
 from datetime import datetime, timezone
+import hmac
 import logging
 import time
 from typing import Optional
@@ -11,6 +12,7 @@ from jose import JWTError
 from sqlalchemy.orm import Session
 import redis as redis_lib
 
+from backend.app.core.config import settings
 from backend.app.core.security import decode_token
 from backend.app.db.session import get_db
 from backend.app.db.redis import get_redis, is_jti_blacklisted
@@ -23,6 +25,9 @@ _ADMIT_CHAT_REQUEST = """
 local key = KEYS[1]
 local cutoff, limit, now, member, window_seconds = unpack(ARGV)
 redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+if redis.call('ZSCORE', key, member) then
+    return 1
+end
 if redis.call('ZCARD', key) >= tonumber(limit) then
     return 0
 end
@@ -112,7 +117,12 @@ def limit_chat_rate(
     redis_client: redis_lib.Redis = Depends(get_redis_dep),
 ) -> None:
     """Giới hạn chat theo tài khoản đã xác thực bằng cửa sổ trượt Redis."""
-    key = f"rate_limit:chat:user:{current_user.id}"
+    account_digest = hmac.new(
+        settings.JWT_SECRET.encode("utf-8"),
+        f"chat-quota:{current_user.id}".encode("utf-8"),
+        "sha256",
+    ).hexdigest()
+    key = f"rate_limit:chat:user:{account_digest}"
     limit = 10
     window_seconds = 600
 

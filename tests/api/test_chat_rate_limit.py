@@ -1,6 +1,8 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -11,10 +13,14 @@ from fakeredis import FakeRedis
 from fastapi import FastAPI
 from redis import ConnectionError, ResponseError, TimeoutError
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from backend.app import deps
 from backend.app.api.v1.endpoints import chat
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
+
+CHAT_MESSAGE = "Câu hỏi thử nghiệm"
 
 
 @pytest.fixture
@@ -63,7 +69,7 @@ def chat_quota(monkeypatch):
         ) as client:
             return await client.post(
                 "/api/v1/chat/stream",
-                json={"user_message": "Câu hỏi thử nghiệm"},
+                json={"user_message": CHAT_MESSAGE},
                 headers=headers,
             )
 
@@ -76,6 +82,7 @@ def chat_quota(monkeypatch):
         alice_id=alice.id,
         alice_other_session=login(alice),
         bob=login(bob),
+        bob_id=bob.id,
         redis=redis,
         clock=clock,
     )
@@ -88,6 +95,17 @@ def test_chat_quota_is_per_account_across_addresses_and_sessions(chat_quota):
 
     # Tài khoản khác dùng chung địa chỉ vẫn gửi được tin nhắn.
     assert quota.send(quota.bob).status_code == 200
+
+    keys = quota.redis.keys()
+    assert len(keys) == 2
+    for key in keys:
+        assert 0 < quota.redis.ttl(key) <= 600
+        members = quota.redis.zrange(key, 0, -1, withscores=True)
+        stored_quota = str((key, members))
+        for account_id in (quota.alice_id, quota.bob_id):
+            assert str(account_id) not in stored_quota
+            assert account_id.hex not in stored_quota
+        assert CHAT_MESSAGE not in stored_quota
 
     quota.clock.now += 12.5
     response = quota.send(
@@ -127,6 +145,27 @@ def test_chat_continues_when_redis_cannot_check_quota(chat_quota, monkeypatch, c
     assert record.levelno == logging.ERROR
     assert record.getMessage() == "Lỗi Redis khi kiểm tra hạn mức chat"
     assert record.exc_info is None
+
+
+@pytest.mark.parametrize("prior_admissions", [0, 9])
+def test_chat_admission_survives_redis_command_replay(chat_quota, monkeypatch, prior_admissions):
+    quota = chat_quota
+    for _ in range(prior_admissions):
+        assert quota.send(quota.alice).status_code == 200
+
+    original_eval = quota.redis.eval
+
+    def replay_after_lost_reply(*args):
+        original_eval(*args)
+        return original_eval(*args)
+
+    with monkeypatch.context() as replay:
+        replay.setattr(quota.redis, "eval", replay_after_lost_reply)
+        assert quota.send(quota.alice).status_code == 200
+
+    for _ in range(9 - prior_admissions):
+        assert quota.send(quota.alice).status_code == 200
+    assert quota.send(quota.alice_other_session).status_code == 429
 
 
 def test_rejected_chat_leaves_room_when_oldest_admission_expires(chat_quota, monkeypatch):

@@ -40,6 +40,7 @@ Frontend phải xử lý event stream thay vì chờ JSON response một lần.
 
 Tài khoản đã xác thực được gửi tối đa 10 yêu cầu chat trong cửa sổ trượt 10 phút.
 Các phiên đăng nhập và địa chỉ IP của cùng một tài khoản dùng chung hạn mức.
+Khóa hạn mức Redis dùng mã định danh tài khoản dẫn xuất bằng HMAC để tránh lưu ID gốc.
 Redis kiểm tra và ghi nhận lượt được chấp nhận trong cùng một thao tác nguyên tử.
 Khi vượt hạn mức, API trả HTTP 429 và yêu cầu bị từ chối không chiếm lượt.
 Yêu cầu thiếu xác thực hoặc có token không hợp lệ bị từ chối trước khi tính hạn mức.
