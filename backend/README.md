@@ -111,12 +111,17 @@ Backend gửi SSE events về frontend:
 
 ## Chạy backend
 
-API cần `JWT_SECRET` để khởi động. Với `HS256` mặc định, tạo khóa bằng
-`python -c "import secrets; print(secrets.token_urlsafe(32))"` rồi đặt trong
-`.env` ở thư mục gốc. Khi chạy API trực tiếp, có thể cấp khóa qua môi trường
-của tiến trình API nếu file này chưa khai báo `JWT_SECRET`. Khóa `HS256`, `HS384`
-và `HS512` cần tối thiểu lần lượt 32, 48 và 64 byte. API kiểm tra khóa ký với
-`JWT_ALGORITHM` khi khởi động và từ chối các khóa mẫu đã công khai.
+Cấu hình `JWT_SECRET` trước khi chạy API. [Hướng dẫn chạy trực tiếp](../README.md#step-2-configure-environment-variables)
+
+Khi khởi động, API yêu cầu `JWT_SECRET` ký và xác minh được JWT với
+`JWT_ALGORITHM`. API từ chối giá trị trống, giá trị giữ chỗ và khóa mẫu đã
+công khai. Với HMAC, `HS256`, `HS384` và `HS512` cần khóa bí mật dài tối thiểu
+lần lượt 32, 48 và 64 byte khi mã hóa UTF-8. API từ chối khóa công khai ở
+định dạng PEM hoặc SSH và chứng chỉ X.509 ở dạng PEM hoặc DER mã hóa Base64
+khi dùng HMAC.
+
+Khi thay khóa ký, access token và refresh token đã cấp bằng khóa cũ mất hiệu
+lực. Người dùng cần đăng nhập lại.
 
 ```powershell
 # Backend import trực tiếp AI engine; cài đủ dependencies CPU từ thư mục gốc.
