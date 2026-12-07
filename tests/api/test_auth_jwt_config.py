@@ -4,6 +4,7 @@ import sys
 import uuid
 from datetime import timezone
 from pathlib import Path
+from threading import Event
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -107,7 +108,8 @@ def test_login_access_refresh_and_logout_with_configured_secret(monkeypatch, alg
     monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", False)
     monkeypatch.delenv("PUQ_METRICS_ENABLED", raising=False)
     monkeypatch.setattr(main, "initialize_langfuse", lambda: None)
-    monkeypatch.setattr("src.rag_core.resource_manager.prewarm_all_resources", lambda: None)
+    monkeypatch.setattr(main.resource_manager, "_request_loads_stop", Event())
+    monkeypatch.setattr(main.resource_manager, "prewarm_all_resources", lambda _stop: None)
     redis = _MemoryRedis()
     monkeypatch.setitem(main.app.dependency_overrides, auth.get_db, get_db)
     monkeypatch.setitem(main.app.dependency_overrides, auth.get_redis, lambda: redis)

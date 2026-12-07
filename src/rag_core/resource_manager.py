@@ -1,10 +1,19 @@
 """Quản lý tài nguyên nặng dùng chung cho RAG."""
 
-import threading
+import asyncio
 import logging
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+
 from src.shared.metrics import RAG_PREWARM_READY
 
 _LOCK = threading.RLock()
+_INITIALIZATION_LOCK = threading.RLock()
+_INITIALIZATION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rag-init")
+_initializations = {}
+_request_loads_stop = threading.Event()
 
 _vector_db = None
 _vector_retriever = None
@@ -16,6 +25,79 @@ _reranker = None
 _rag_core = None
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _Initialization:
+    future: Future
+    waiters: int = 0
+
+
+def start_request_loads(stop: threading.Event):
+    global _request_loads_stop
+    with _INITIALIZATION_LOCK:
+        _request_loads_stop = stop
+
+
+def stop_request_loads():
+    with _INITIALIZATION_LOCK:
+        _request_loads_stop.set()
+        pending = tuple(load.future for load in _initializations.values())
+        _initializations.clear()
+    for job in pending:
+        job.cancel()
+
+
+def _clear_initialization(getter, completed):
+    with _INITIALIZATION_LOCK:
+        load = _initializations.get(getter)
+        if load is not None and load.future is completed:
+            del _initializations[getter]
+
+
+def _initialize(getter, stop):
+    if stop.is_set():
+        raise asyncio.CancelledError
+    ready = _ready_resources[getter]()
+    if ready is not None:
+        return ready
+    with _LOCK:
+        with _INITIALIZATION_LOCK:
+            if stop.is_set():
+                raise asyncio.CancelledError
+            if _initializations[getter].waiters == 0:
+                del _initializations[getter]
+                raise asyncio.CancelledError
+        return getter()
+
+
+async def acquire_resource(getter):
+    ready = _ready_resources[getter]()
+    if ready is not None:
+        return ready
+
+    with _INITIALIZATION_LOCK:
+        if _request_loads_stop.is_set():
+            raise asyncio.CancelledError
+        load = _initializations.get(getter)
+        if load is None or load.future.done():
+            future = _INITIALIZATION_EXECUTOR.submit(_initialize, getter, _request_loads_stop)
+            load = _Initialization(future)
+            _initializations[getter] = load
+            future.add_done_callback(lambda completed: _clear_initialization(getter, completed))
+        load.waiters += 1
+
+    result = asyncio.wrap_future(load.future)
+    try:
+        return await asyncio.shield(result)
+    except asyncio.CancelledError:
+        result.add_done_callback(lambda finished: None if finished.cancelled() else finished.exception())
+        raise
+    finally:
+        with _INITIALIZATION_LOCK:
+            load.waiters -= 1
+            if load.waiters == 0:
+                load.future.cancel()
 
 
 def _get_device() -> str:
@@ -142,15 +224,45 @@ def get_rag_core():
     return _rag_core
 
 
-def prewarm_all_resources():
-    RAG_PREWARM_READY.set(0)
+_ready_resources = {
+    get_vector_retriever: lambda: _vector_retriever,
+    get_hybrid_retriever: lambda: _hybrid_retriever,
+    get_reranker: lambda: _reranker,
+    get_rag_core: lambda: _rag_core,
+}
+
+
+def prewarm_all_resources(should_stop: Callable[[], bool] = lambda: False):
     try:
-        logger.info("[prewarm] Step 1/2: build RAG core")
-        get_rag_core()
-        logger.info("[prewarm] Step 2/2: build vector retriever & reranker")
+        with _LOCK:
+            if should_stop():
+                return
+            RAG_PREWARM_READY.set(0)
+            logger.info("[prewarm] Step 1/2: build RAG core")
+            for load in (
+                get_vector_db,
+                get_vector_retriever,
+                get_documents,
+                get_bm25_retriever,
+                get_hybrid_retriever,
+                get_reranker,
+                get_rag_core,
+            ):
+                if should_stop():
+                    return
+                load()
+        if should_stop():
+            return
+        logger.info("[prewarm] Step 2/2: run vector retrieval & reranking")
         retriever = get_vector_retriever()
-        reranker = get_reranker()
+        if should_stop():
+            return
         retriever.invoke("khởi động hệ thống")
+        if should_stop():
+            return
+        reranker = get_reranker()
+        if should_stop():
+            return
         reranker.score_pairs(
             "khởi động hệ thống",
             ["Tài liệu khởi động cho bộ tái xếp hạng."],

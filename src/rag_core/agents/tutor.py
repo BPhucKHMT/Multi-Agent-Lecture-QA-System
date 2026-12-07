@@ -155,7 +155,7 @@ async def node_tutor(state: State):
         query = messages[current_turn_index].content or last_message.content
     try:
         # BƯỚC 1: RETRIEVAL (Có truyền history_str để rewrite query)
-        rag_core = resource_manager.get_rag_core()
+        rag_core = await resource_manager.acquire_resource(resource_manager.get_rag_core)
         from langchain_core.runnables import RunnableLambda
 
         async def fetch_context(params: dict) -> str:

@@ -530,7 +530,7 @@ python -m compileall backend/app src
 - [Khôi phục cache chat và quyền Redis](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
 - Xem [các chức năng dùng Redis](backend/app/db/README.md#redis).
 - `artifacts/` là runtime data lớn, thường không commit toàn bộ.
-- Khi khởi động, backend nạp trước tài nguyên RAG ở chế độ nền.
+- [Khởi động backend và prewarm](backend/README.md#prewarm).
 - Prompt/response/UI ưu tiên tiếng Việt.
 
 ---

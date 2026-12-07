@@ -465,7 +465,7 @@ python -m compileall backend/app src
 - [Chat cache recovery and Redis permissions](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
 - See [how the backend uses Redis](backend/app/db/README.md#redis).
 - `artifacts/` stores large runtime data and is usually not fully committed.
-- Backend startup prewarms RAG resources in the background.
+- [Backend startup and prewarm](backend/README.md#prewarm).
 - Prompts, responses, and UI prioritize Vietnamese.
 
 ---

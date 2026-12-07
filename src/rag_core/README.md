@@ -22,6 +22,14 @@ Backend dùng stream events từ graph để gửi status/token/context về fro
 
 ---
 
+## Tài nguyên RAG dùng chung
+
+Tutor, Quiz và Coding gọi `await resource_manager.acquire_resource(...)` với getter tương ứng. Lệnh này trả ngay tài nguyên đã sẵn sàng. Các request cùng chờ một tài nguyên dùng chung một lượt khởi tạo trên worker riêng. Coding cũng chạy truy hồi và tái xếp hạng trên worker thread.
+
+Worker kiểm tra còn request đợi sau khi lấy khóa khởi tạo. Khi request cuối cùng hủy hoặc khi backend shutdown, lượt khởi tạo chưa bắt đầu sẽ bị bỏ qua. Builder đã bắt đầu có thể hoàn tất. Xem [test vòng đời khởi tạo](../../tests/api/test_server_startup.py).
+
+---
+
 ## Cấu trúc
 
 ```txt

@@ -12,7 +12,9 @@ warnings.filterwarnings("ignore")
 from contextlib import asynccontextmanager
 import logging
 import os
+from threading import Event
 
+import anyio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import start_http_server
@@ -21,7 +23,7 @@ from backend.app.core.config import settings
 from backend.app.api.v1.router import router as api_v1_router
 from backend.app.db.session import engine
 from backend.app.models.user import Base
-from src.shared import metrics as _metrics
+from src.rag_core import resource_manager
 from src.shared.observability import initialize_langfuse, shutdown_langfuse
 
 logging.basicConfig(level=logging.INFO)
@@ -66,6 +68,7 @@ async def lifespan(app: FastAPI):
 
     metrics_server = metrics_thread = None
     close_jev_http_client = None
+    stop_prewarm = Event()
 
     try:
         metrics_server, metrics_thread = _start_metrics_exporter()
@@ -76,25 +79,16 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=engine)
         logger.info("✅ Database tables ready.")
 
-        # Prewarm RAG resources trong background để không block FastAPI startup.
-        import anyio
-
         async def _prewarm():
             try:
-                from src.rag_core.resource_manager import prewarm_all_resources
-
                 logger.info("🧠 Prewarming RAG resources in background...")
                 # Chạy hàm đồng bộ trong threadpool để không block event loop
-                await anyio.to_thread.run_sync(prewarm_all_resources)
+                await anyio.to_thread.run_sync(
+                    resource_manager.prewarm_all_resources, stop_prewarm.is_set, cancellable=True
+                )
                 logger.info("✅ RAG resources ready.")
-            except Exception as e:
-                logger.error(f"❌ Failed to prewarm RAG resources: {e}")
-                logger.exception("❌ Prewarm traceback")
-
-        # Không await để prewarm chạy nền; request vẫn có thể vào backend ngay.
-        import asyncio
-
-        asyncio.create_task(_prewarm())
+            except Exception:
+                logger.exception("❌ Failed to prewarm RAG resources")
 
         from src.generation.jev_router import (
             close_jev_http_client as close_jev_client,
@@ -103,7 +97,14 @@ async def lifespan(app: FastAPI):
 
         close_jev_http_client = close_jev_client
         open_jev_http_client()
-        yield
+        async with anyio.create_task_group() as prewarm_tasks:
+            resource_manager.start_request_loads(stop_prewarm)
+            try:
+                prewarm_tasks.start_soon(_prewarm)
+                yield
+            finally:
+                resource_manager.stop_request_loads()
+            prewarm_tasks.cancel_scope.cancel()
     finally:
         try:
             _stop_metrics_exporter(metrics_server, metrics_thread)

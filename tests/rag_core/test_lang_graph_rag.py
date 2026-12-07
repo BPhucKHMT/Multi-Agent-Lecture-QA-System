@@ -163,7 +163,7 @@ def test_workflow_applies_tutor_expansion_policy(
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reject_live_request)
     monkeypatch.setattr(lang_graph_rag, "route_with_jev", jev_router.route_with_jev)
     monkeypatch.setattr(lang_graph_rag, "supervisor_llm", fake_luna)
-    monkeypatch.setattr(resource_manager, "get_rag_core", FakeRagCore)
+    monkeypatch.setattr(resource_manager, "_rag_core", FakeRagCore())
 
     async def run_workflow():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:

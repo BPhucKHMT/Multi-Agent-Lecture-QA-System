@@ -74,11 +74,11 @@ def test_coding_agent_preserves_aligned_lecture_citations(monkeypatch):
     ]
     llm = _SequenceLLM(["```python\nprint(6 * 7)\n```"])
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
-    monkeypatch.setattr(
-        coding_retrieval,
-        "retrieve_lecture_context",
-        lambda _query: ("Nội dung bài giảng", references),
-    )
+
+    async def retrieve_context(_query):
+        return "Nội dung bài giảng", references
+
+    monkeypatch.setattr(coding_retrieval, "retrieve_lecture_context", retrieve_context)
 
     graph = coding_agent.build_coding_subgraph()
     result = asyncio.run(graph.ainvoke({"query": "Viết đoạn code in kết quả theo bài giảng"}))
