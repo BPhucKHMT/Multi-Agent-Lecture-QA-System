@@ -1,6 +1,5 @@
 """Sinh mã Python và giữ ngữ cảnh bài giảng khi trả lời yêu cầu lập trình."""
 
-import asyncio
 import re
 from typing import TypedDict
 
@@ -55,9 +54,7 @@ async def generate_code(state: CodingState):
     lecture_context = ""
     references = []
     if should_use_rag(query):
-        lecture_context, references = await asyncio.to_thread(
-            retrieve_lecture_context, query
-        )
+        lecture_context, references = await retrieve_lecture_context(query)
 
     if lecture_context:
         prompt = ChatPromptTemplate.from_template("""

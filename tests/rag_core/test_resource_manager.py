@@ -1,6 +1,8 @@
+import asyncio
 import importlib
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -40,6 +42,36 @@ def test_get_reranker_singleton(monkeypatch):
 
     assert rm.get_reranker() is marker
     assert calls["count"] == 1
+
+
+def test_async_waiters_share_initialization_failure_and_can_retry(monkeypatch):
+    marker = object()
+    failure = RuntimeError("Không thể tải model")
+    attempts = []
+    finish_initialization = threading.Event()
+
+    def build_rag_core():
+        attempts.append(1)
+        if len(attempts) == 1:
+            assert finish_initialization.wait(timeout=5)
+            raise failure
+        return marker
+
+    monkeypatch.setattr(resource_manager, "_rag_core", None)
+    monkeypatch.setattr(resource_manager, "_build_rag_core", build_rag_core)
+
+    async def exercise():
+        requests = [
+            asyncio.create_task(resource_manager.acquire_resource(resource_manager.get_rag_core))
+            for _ in range(3)
+        ]
+        await asyncio.sleep(0)
+        finish_initialization.set()
+        assert await asyncio.gather(*requests, return_exceptions=True) == [failure] * 3
+        assert await resource_manager.acquire_resource(resource_manager.get_rag_core) is marker
+
+    asyncio.run(exercise())
+    assert len(attempts) == 2
 
 
 def test_prewarm_runs_local_retrieval_and_reranker(monkeypatch):

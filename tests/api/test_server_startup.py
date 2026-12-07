@@ -1,11 +1,11 @@
 import asyncio
-import logging
 import os
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
-import httpx
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from prometheus_client import REGISTRY
@@ -29,64 +29,86 @@ def _patch_lightweight_startup(monkeypatch):
 
 
 @pytest.mark.parametrize("cancel_lifespan", [False, True])
-def test_lifespan_drains_prewarm_before_teardown(monkeypatch, cancel_lifespan):
+def test_lifespan_tears_down_while_prewarm_workers_are_running(monkeypatch, cancel_lifespan):
+    from backend.app.core.cache import prewarm, semantic
+    from backend.app.db import redis, session
+
     async def exercise():
-        worker_started = asyncio.Event()
-        serving = asyncio.Event()
+        rag_started = asyncio.Event()
+        cache_started = asyncio.Event()
+        rag_finished = asyncio.Event()
+        db_closed = asyncio.Event()
         stop_serving = asyncio.Event()
         finish_prewarm = threading.Event()
-        order = []
+        teardown = asyncio.Event()
         loop = asyncio.get_running_loop()
+        model = "text-embedding-3-small"
+        embeddings = object()
+        db = SimpleNamespace(close=lambda: loop.call_soon_threadsafe(db_closed.set))
 
         def fake_prewarm():
-            loop.call_soon_threadsafe(worker_started.set)
-            assert finish_prewarm.wait(timeout=3)
-            RAG_PREWARM_READY.set(1)
-            order.append("prewarm")
+            loop.call_soon_threadsafe(rag_started.set)
+            finish_prewarm.wait(timeout=5)
+            loop.call_soon_threadsafe(rag_finished.set)
+
+        def fake_cache_prewarm(db_session, cache, limit):
+            assert db_session is db
+            assert cache.model_name == model
+            assert cache.embeddings is embeddings
+            assert limit == main.settings.SEMANTIC_CACHE_PREWARM_LIMIT
+            loop.call_soon_threadsafe(cache_started.set)
+            finish_prewarm.wait(timeout=5)
+            return 1
 
         monkeypatch.setattr(resource_manager, "prewarm_all_resources", fake_prewarm)
-        monkeypatch.setattr(main, "shutdown_langfuse", lambda: order.append("teardown"))
+        monkeypatch.setattr(main, "shutdown_langfuse", teardown.set)
+        monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", True)
+        monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_PREWARM_ENABLED", True)
+        monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_EMBEDDING_MODEL", model)
+        monkeypatch.setattr(semantic, "_get_openai_embeddings", lambda *_args: embeddings)
+        monkeypatch.setattr(prewarm, "prewarm_semantic_cache", fake_cache_prewarm)
+        monkeypatch.setattr(redis, "get_redis_binary", object)
+        monkeypatch.setattr(session, "SessionLocal", lambda: db)
 
         async def serve():
             async with main.lifespan(main.app):
-                await asyncio.wait_for(worker_started.wait(), timeout=2)
-                serving.set()
                 await stop_serving.wait()
 
-        RAG_PREWARM_READY.set(1)
         server = asyncio.create_task(serve())
         try:
-            await asyncio.wait_for(serving.wait(), timeout=2)
-            assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 0
+            await asyncio.wait_for(asyncio.gather(rag_started.wait(), cache_started.wait()), timeout=2)
             if cancel_lifespan:
                 server.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(asyncio.shield(server), timeout=2)
             else:
                 stop_serving.set()
-            await asyncio.sleep(0)
-            assert order == []
+                await asyncio.wait_for(asyncio.shield(server), timeout=2)
+            assert teardown.is_set()
+            assert not rag_finished.is_set()
+            assert not db_closed.is_set()
         finally:
             finish_prewarm.set()
-            if cancel_lifespan:
-                with pytest.raises(asyncio.CancelledError):
-                    await server
-            else:
-                await server
-
-        assert order == ["prewarm", "teardown"]
-        assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 0
+            stop_serving.set()
+            await asyncio.gather(server, return_exceptions=True)
+            if rag_started.is_set():
+                await asyncio.wait_for(rag_finished.wait(), timeout=2)
+            if cache_started.is_set():
+                await asyncio.wait_for(db_closed.wait(), timeout=2)
 
     asyncio.run(exercise())
 
 
-def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_health(monkeypatch):
+def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_executor(monkeypatch):
     async def exercise():
         loop = asyncio.get_running_loop()
-        attempts = asyncio.Queue()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=2))
+        lookup_started = asyncio.Event()
         load_started = asyncio.Event()
         release_load = threading.Event()
-        load_timed_out = threading.Event()
         builds = []
         contexts = []
+        lookups = []
 
         class RagCore:
             async def get_context(self, *_args, **_kwargs):
@@ -102,14 +124,14 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_health(mo
         def build_rag_core():
             builds.append(threading.get_ident())
             loop.call_soon_threadsafe(load_started.set)
-            if not release_load.wait(timeout=3):
-                load_timed_out.set()
+            assert release_load.wait(timeout=5)
             return RagCore()
 
         get_rag_core = resource_manager.get_rag_core
 
         def observe_lookup():
-            loop.call_soon_threadsafe(attempts.put_nowait, None)
+            lookups.append(threading.get_ident())
+            loop.call_soon_threadsafe(lookup_started.set)
             return get_rag_core()
 
         monkeypatch.setattr(resource_manager, "_rag_core", None)
@@ -121,59 +143,43 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_health(mo
         async with main.lifespan(main.app):
             await asyncio.wait_for(load_started.wait(), timeout=2)
             state = {"messages": [HumanMessage(content="Cây quyết định là gì?")]}
-            first = asyncio.create_task(tutor.node_tutor(state))
-            second = asyncio.create_task(tutor.node_tutor(state))
+            requests = [asyncio.create_task(tutor.node_tutor(state)) for _ in range(4)]
             try:
-                for _ in range(2):
-                    await asyncio.wait_for(attempts.get(), timeout=2)
-                first.cancel()
+                await asyncio.wait_for(lookup_started.wait(), timeout=2)
+                requests[0].cancel()
                 with pytest.raises(asyncio.CancelledError):
-                    await first
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=main.app), base_url="http://test"
-                ) as client:
-                    response = await client.get("/health")
-                assert response.status_code == 200
-                assert not load_timed_out.is_set()
-                assert not second.done()
+                    await requests[0]
+                probe = await asyncio.wait_for(asyncio.to_thread(threading.get_ident), timeout=2)
+                assert probe != threading.get_ident()
+                assert all(not request.done() for request in requests[1:])
             finally:
                 release_load.set()
-                await asyncio.gather(first, second, return_exceptions=True)
+                await asyncio.gather(*requests, return_exceptions=True)
 
-            assert second.result()["response"]["text"] == "Câu trả lời thử nghiệm."
-            assert contexts == [resource_manager._rag_core]
+            for request in requests[1:]:
+                assert request.result()["response"]["text"] == "Câu trả lời thử nghiệm."
+            assert contexts == [get_rag_core()] * 3
+            assert len(lookups) == 1
             assert len(builds) == 1
             assert builds[0] != threading.get_ident()
 
     asyncio.run(exercise())
 
 
-def test_startup_skips_paid_semantic_cache_prewarm(monkeypatch, caplog):
-    from backend.app.core.cache import semantic
-
-    provider_calls = []
-
-    def build_paid_client(*_args):
-        provider_calls.append("OpenAI")
-        raise AssertionError("Không gọi provider trả phí khi khởi động")
-
-    monkeypatch.setattr(semantic, "_get_openai_embeddings", build_paid_client)
-    monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", True)
-    monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_PREWARM_ENABLED", True)
-    monkeypatch.setattr(
-        main.settings, "SEMANTIC_CACHE_EMBEDDING_MODEL", "text-embedding-3-small"
-    )
+def test_lifespan_preserves_resource_manager_readiness(monkeypatch):
     monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda: None)
 
     async def exercise():
         async with main.lifespan(main.app):
-            await asyncio.sleep(0)
+            assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 1
 
-    with caplog.at_level(logging.INFO):
+    previous = REGISTRY.get_sample_value("puq_rag_prewarm_ready")
+    RAG_PREWARM_READY.set(1)
+    try:
         asyncio.run(exercise())
-
-    assert "Semantic cache prewarm skipped for OpenAI embeddings" in caplog.text
-    assert provider_calls == []
+        assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 1
+    finally:
+        RAG_PREWARM_READY.set(previous)
 
 
 def test_lifespan_closes_managed_jev_client(monkeypatch):

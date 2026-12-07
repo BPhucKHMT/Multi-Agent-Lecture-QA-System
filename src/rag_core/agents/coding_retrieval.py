@@ -1,3 +1,4 @@
+import asyncio
 import re
 import unicodedata
 
@@ -55,50 +56,53 @@ def _extract_score(doc):
     return None
 
 
-def retrieve_lecture_context(query: str, top_k: int = 3) -> tuple[str, list]:
+async def retrieve_lecture_context(query: str, top_k: int = 3) -> tuple[str, list]:
     """
     Lấy context từ RAG phục vụ coding.
     Trả về (text_context, metadata_list).
     """
     try:
-        retriever = resource_manager.get_hybrid_retriever()
-        reranker = resource_manager.get_reranker()
-
-        if hasattr(retriever, "invoke"):
-            docs = retriever.invoke(query)
-        else:
-            docs = retriever.get_relevant_documents(query)
-        if not docs:
-            return "", []
-
-        reranked_docs = reranker.rerank(docs, query, top_k=max(1, int(top_k)))
-        if not reranked_docs:
-            return "", []
-
-        context_parts = []
-        metadata_list = []
-        for doc in reranked_docs:
-            score = _extract_score(doc)
-            if score is not None and score < _MIN_RERANK_SCORE:
-                continue
-            
-            content = getattr(doc, "page_content", "")
-            if isinstance(content, str) and content.strip():
-                context_parts.append(content.strip())
-                # Trích xuất metadata cần thiết cho frontend
-                meta = getattr(doc, "metadata", {}) or {}
-                metadata_list.append({
-                    "video_url": meta.get("video_url", ""),
-                    "title": meta.get("title", ""),
-                    "filename": meta.get("filename", ""),
-                    "start_timestamp": meta.get("start_timestamp", ""),
-                    "end_timestamp": meta.get("end_timestamp", ""),
-                    "confidence": "high"
-                })
-
-        if not context_parts:
-            return "", []
-            
-        return "\n---\n".join(context_parts), metadata_list
+        retriever = await resource_manager.acquire_resource(resource_manager.get_hybrid_retriever)
+        reranker = await resource_manager.acquire_resource(resource_manager.get_reranker)
+        return await asyncio.to_thread(_retrieve_lecture_context, retriever, reranker, query, top_k)
     except Exception:
         return "", []
+
+
+def _retrieve_lecture_context(retriever, reranker, query: str, top_k: int) -> tuple[str, list]:
+    if hasattr(retriever, "invoke"):
+        docs = retriever.invoke(query)
+    else:
+        docs = retriever.get_relevant_documents(query)
+    if not docs:
+        return "", []
+
+    reranked_docs = reranker.rerank(docs, query, top_k=max(1, int(top_k)))
+    if not reranked_docs:
+        return "", []
+
+    context_parts = []
+    metadata_list = []
+    for doc in reranked_docs:
+        score = _extract_score(doc)
+        if score is not None and score < _MIN_RERANK_SCORE:
+            continue
+
+        content = getattr(doc, "page_content", "")
+        if isinstance(content, str) and content.strip():
+            context_parts.append(content.strip())
+            # Trích xuất metadata cần thiết cho frontend
+            meta = getattr(doc, "metadata", {}) or {}
+            metadata_list.append({
+                "video_url": meta.get("video_url", ""),
+                "title": meta.get("title", ""),
+                "filename": meta.get("filename", ""),
+                "start_timestamp": meta.get("start_timestamp", ""),
+                "end_timestamp": meta.get("end_timestamp", ""),
+                "confidence": "high"
+            })
+
+    if not context_parts:
+        return "", []
+
+    return "\n---\n".join(context_parts), metadata_list

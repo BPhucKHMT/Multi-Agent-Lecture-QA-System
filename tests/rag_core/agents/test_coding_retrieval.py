@@ -1,8 +1,10 @@
 import asyncio
-import threading
 import os
 import sys
+import threading
 from pathlib import Path
+
+from langchain_core.documents import Document
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
@@ -52,7 +54,7 @@ def test_retrieve_lecture_context_returns_empty_on_no_docs(monkeypatch):
     monkeypatch.setattr(coding_retrieval.resource_manager, "get_hybrid_retriever", lambda: _FakeRetriever())
     monkeypatch.setattr(coding_retrieval.resource_manager, "get_reranker", lambda: object())
 
-    assert coding_retrieval.retrieve_lecture_context("query không khớp") == ("", [])
+    assert asyncio.run(coding_retrieval.retrieve_lecture_context("query không khớp")) == ("", [])
 
 
 def test_retrieve_lecture_context_returns_empty_on_exception(monkeypatch):
@@ -61,52 +63,55 @@ def test_retrieve_lecture_context_returns_empty_on_exception(monkeypatch):
 
     monkeypatch.setattr(coding_retrieval.resource_manager, "get_hybrid_retriever", _raise_error)
 
-    assert coding_retrieval.retrieve_lecture_context("query bất kỳ") == ("", [])
+    assert asyncio.run(coding_retrieval.retrieve_lecture_context("query bất kỳ")) == ("", [])
 
 
 def test_generate_code_propagates_lecture_citations(monkeypatch):
     llm = _FakeLLM("```python\nprint('ok')\n```")
-    references = [{
+    metadata = {
         "video_url": "https://video.example/lecture",
         "title": "Linear regression",
         "filename": "lecture.mp4",
         "start_timestamp": "00:01",
         "end_timestamp": "00:03",
-    }]
+    }
     event_loop_thread = threading.get_ident()
 
-    def retrieve_context(_query):
-        assert threading.get_ident() != event_loop_thread
-        return "Nội dung bài giảng", references
+    class Retriever:
+        def invoke(self, _query):
+            assert threading.get_ident() != event_loop_thread
+            return [Document(page_content="Nội dung bài giảng", metadata=metadata)]
+
+    class Reranker:
+        def rerank(self, docs, _query, top_k):
+            assert threading.get_ident() != event_loop_thread
+            return docs[:top_k]
 
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
     monkeypatch.setattr(coding_retrieval, "should_use_rag", lambda _query: True)
-    monkeypatch.setattr(
-        coding_retrieval,
-        "retrieve_lecture_context",
-        retrieve_context,
-    )
+    monkeypatch.setattr(coding_retrieval.resource_manager, "get_hybrid_retriever", Retriever)
+    monkeypatch.setattr(coding_retrieval.resource_manager, "get_reranker", Reranker)
 
     result = asyncio.run(
         coding_agent.generate_code({"query": "Viết code linear regression"})
     )
 
     assert result["code"] == "print('ok')"
-    assert result["references"] == references
+    assert result["references"] == [{**metadata, "confidence": "high"}]
 
 
 def test_generate_code_returns_no_citations_without_lecture_context(monkeypatch):
     llm = _FakeLLM("```python\nprint('ok')\n```")
-    references = [{
-        "video_url": "https://video.example/lecture",
-        "title": "Should not be used",
-    }]
+
+    async def unexpected_retrieval(_query):
+        raise AssertionError("Không lấy context bài giảng cho yêu cầu lập trình chung")
+
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
     monkeypatch.setattr(coding_retrieval, "should_use_rag", lambda _query: False)
     monkeypatch.setattr(
         coding_retrieval,
         "retrieve_lecture_context",
-        lambda _query, top_k=3: ("sẽ không dùng", references),
+        unexpected_retrieval,
     )
 
     result = asyncio.run(

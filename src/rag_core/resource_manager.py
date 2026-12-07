@@ -1,10 +1,17 @@
 """Quản lý tài nguyên nặng dùng chung cho RAG."""
 
-import threading
+import asyncio
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+
 from src.shared.metrics import RAG_PREWARM_READY
 
 _LOCK = threading.RLock()
+_INITIALIZATION_LOCK = threading.Lock()
+_INITIALIZATION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rag-init")
+_initializations = {}
 
 _vector_db = None
 _vector_retriever = None
@@ -16,6 +23,29 @@ _reranker = None
 _rag_core = None
 
 logger = logging.getLogger(__name__)
+
+
+def _initialize(getter):
+    try:
+        return getter()
+    finally:
+        with _INITIALIZATION_LOCK:
+            del _initializations[getter]
+
+
+async def acquire_resource(getter):
+    with _INITIALIZATION_LOCK:
+        pending = _initializations.get(getter)
+        if pending is None:
+            pending = _INITIALIZATION_EXECUTOR.submit(copy_context().run, _initialize, getter)
+            _initializations[getter] = pending
+
+    result = asyncio.wrap_future(pending)
+    try:
+        return await asyncio.shield(result)
+    except asyncio.CancelledError:
+        result.add_done_callback(lambda finished: finished.exception())
+        raise
 
 
 def _get_device() -> str:

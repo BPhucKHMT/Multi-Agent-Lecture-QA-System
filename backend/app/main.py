@@ -22,7 +22,6 @@ from backend.app.core.config import settings
 from backend.app.api.v1.router import router as api_v1_router
 from backend.app.db.session import engine
 from backend.app.models.user import Base
-from src.shared import metrics as _metrics
 from src.shared.observability import initialize_langfuse, shutdown_langfuse
 
 logging.basicConfig(level=logging.INFO)
@@ -67,7 +66,6 @@ async def lifespan(app: FastAPI):
     close_jev_http_client = None
 
     try:
-        _metrics.RAG_PREWARM_READY.set(0)
         metrics_server, metrics_thread = _start_metrics_exporter()
         initialize_langfuse()
 
@@ -82,7 +80,7 @@ async def lifespan(app: FastAPI):
 
                 logger.info("🧠 Prewarming RAG resources in background...")
                 # Chạy hàm đồng bộ trong threadpool để không block event loop
-                await anyio.to_thread.run_sync(prewarm_all_resources)
+                await anyio.to_thread.run_sync(prewarm_all_resources, abandon_on_cancel=True)
                 logger.info("✅ RAG resources ready.")
             except Exception:
                 logger.exception("❌ Failed to prewarm RAG resources")
@@ -93,16 +91,9 @@ async def lifespan(app: FastAPI):
                 return
             try:
                 from backend.app.core.cache.prewarm import prewarm_semantic_cache
-                from backend.app.core.cache.semantic import (
-                    SemanticCache,
-                    uses_openai_embeddings,
-                )
+                from backend.app.core.cache.semantic import SemanticCache
                 from backend.app.db.redis import get_redis_binary
                 from backend.app.db.session import SessionLocal
-
-                if uses_openai_embeddings(settings.SEMANTIC_CACHE_EMBEDDING_MODEL):
-                    logger.info("Semantic cache prewarm skipped for OpenAI embeddings")
-                    return
 
                 def _run_prewarm() -> int:
                     db = SessionLocal()
@@ -116,7 +107,7 @@ async def lifespan(app: FastAPI):
                     finally:
                         db.close()
 
-                indexed = await anyio.to_thread.run_sync(_run_prewarm)
+                indexed = await anyio.to_thread.run_sync(_run_prewarm, abandon_on_cancel=True)
                 logger.info("✅ Redis semantic cache prewarmed: %s items.", indexed)
             except Exception as e:
                 logger.warning("⚠️ Redis semantic cache prewarm skipped: %s", e)
@@ -134,10 +125,8 @@ async def lifespan(app: FastAPI):
             try:
                 yield
             finally:
-                # Hủy việc chưa bắt đầu và chờ các worker đồng bộ đang chạy.
                 prewarm_tasks.cancel_scope.cancel()
     finally:
-        _metrics.RAG_PREWARM_READY.set(0)
         try:
             _stop_metrics_exporter(metrics_server, metrics_thread)
         finally:

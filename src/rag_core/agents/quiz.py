@@ -5,7 +5,6 @@ thay vì model tự bịa kiến thức. Output gồm Markdown để hiển th�
 metadata citation để frontend có thể render nguồn tham khảo.
 """
 
-import asyncio
 import json
 import re
 from typing import List, Literal, Optional
@@ -239,8 +238,8 @@ async def node_quiz(state: State):
     if quiz_args.get("options_per_question_from_query") is True and settings["options_per_question"] is None:
         return {"response": _quiz_error_response("Không xác định được số lựa chọn yêu cầu.")}
 
-    retriever = await asyncio.to_thread(resource_manager.get_vector_retriever)
-    reranker = await asyncio.to_thread(resource_manager.get_reranker)
+    retriever = await resource_manager.acquire_resource(resource_manager.get_vector_retriever)
+    reranker = await resource_manager.acquire_resource(resource_manager.get_reranker)
     from langchain_core.runnables import RunnableLambda
 
     with measure_rag_stage("retrieval"):
