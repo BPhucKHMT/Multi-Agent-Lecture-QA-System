@@ -50,6 +50,14 @@ def timestamp_to_seconds(timestamp: Any) -> int:
     return parts[0]
 
 
+def caption_bounds(positions: list[dict]) -> tuple[str | None, str | None]:
+    if not positions:
+        return None, None
+    first = min(positions, key=lambda row: timestamp_to_seconds(row["start"]))
+    last = max(positions, key=lambda row: timestamp_to_seconds(row["end"]))
+    return first["start"], last["end"]
+
+
 def seconds_to_timestamp(value: int) -> str:
     """Convert seconds to timestamp string (MM:SS or HH:MM:SS)."""
     hours, remainder = divmod(value, 3600)
@@ -128,8 +136,9 @@ class RecursiveChunker(BaseChunker):
 
                 matched_ts = [
                     pos for pos in position_map
-                    if not (pos["pos_end"] < start_index or pos["pos_start"] > end_index)
+                    if pos["pos_end"] > start_index and pos["pos_start"] < end_index
                 ]
+                first, last = caption_bounds(matched_ts)
 
                 metadata = {
                     "playlist": playlist,
@@ -138,8 +147,8 @@ class RecursiveChunker(BaseChunker):
                     "title": title,
                     "chunk_id": i,
                     "chunk_strategy": self.strategy,
-                    "start_timestamp": matched_ts[0]["start"] if matched_ts else None,
-                    "end_timestamp": matched_ts[-1]["end"] if matched_ts else None
+                    "start_timestamp": first,
+                    "end_timestamp": last,
                 }
 
                 doc = Document(page_content=chunk_text, metadata=metadata)
@@ -359,26 +368,32 @@ class SemanticChunker(BaseChunker):
                 ]
 
             # Process each chunk: map timestamps
+            current_pos = 0
             for i, chunk_doc in enumerate(split_docs):
                 chunk_text = chunk_doc.page_content
                 chunk_metadata = dict(chunk_doc.metadata)
 
                 # SemanticChunker có start_index
-                start_idx = chunk_metadata.pop("start_index", 0)
+                start_idx = chunk_metadata.pop("start_index", None)
+                if start_idx is None:
+                    found = full_text.find(chunk_text, current_pos)
+                    start_idx = found if found >= 0 else current_pos
+                current_pos = start_idx + 1
                 end_idx = start_idx + len(chunk_text)
 
                 # Find timestamps from position_map
                 matched_ts = [
                     pos for pos in position_map
-                    if not (pos["pos_end"] < start_idx or pos["pos_start"] > end_idx)
+                    if pos["pos_end"] > start_idx and pos["pos_start"] < end_idx
                 ]
+                first, last = caption_bounds(matched_ts)
 
                 # Update metadata
                 chunk_metadata.update({
                     "chunk_id": i,
                     "chunk_strategy": self.strategy,
-                    "start_timestamp": matched_ts[0]["start"] if matched_ts else None,
-                    "end_timestamp": matched_ts[-1]["end"] if matched_ts else None
+                    "start_timestamp": first,
+                    "end_timestamp": last,
                 })
 
                 chunk_doc.metadata = chunk_metadata

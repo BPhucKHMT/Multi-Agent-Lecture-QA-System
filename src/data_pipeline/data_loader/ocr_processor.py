@@ -1,8 +1,6 @@
 import json
-import math
 import torch
 import re
-from collections.abc import Collection
 from pathlib import Path
 from typing import Dict, Any
 from .llm_utils import correct_ocr_text
@@ -72,7 +70,7 @@ class OCRProcessor:
         return cleaned_text
 
     def process_playlist(
-        self, keyframe_root: str, folder_name: str, video_info: Dict[str, Any], video_ids: Collection[str],
+        self, keyframe_root: str, folder_name: str, frame_times: dict[str, list[float]],
     ) -> Dict[str, Any]:
         """Process playlist."""
         keyframe_dir = Path(keyframe_root) / folder_name
@@ -81,13 +79,10 @@ class OCRProcessor:
         
         results = {"total_ocr_files": 0, "processed_videos": 0}
         
-        for video_id in sorted(video_ids):
+        for video_id, timestamps in sorted(frame_times.items()):
             v_folder = keyframe_dir / video_id
             out_json = output_dir / f"{video_id}.json"
 
-            fps = video_info.get(f"{video_id}.mp4", {}).get("fps")
-            if type(fps) not in (int, float) or not math.isfinite(fps) or fps <= 0:
-                raise ValueError(f"Thiếu FPS hợp lệ cho video {video_id}. Kiểm tra lại tệp video gốc.")
             if out_json.exists():
                 continue
                 
@@ -98,17 +93,19 @@ class OCRProcessor:
             for ext in ("*.webp", "*.jpg", "*.png", "*.jpeg"):
                 img_files.extend(list(v_folder.glob(ext)))
             img_files = sorted(img_files)
-            if not img_files:
-                raise ValueError(f"Không tìm thấy keyframe cho video {video_id}. Hãy tạo lại dữ liệu OCR.")
+            if not img_files or any(
+                not img.stem.isascii() or not img.stem.isdecimal() or int(img.stem) >= len(timestamps)
+                for img in img_files
+            ):
+                print(f"⚠️ Thiếu keyframe đã xác minh cho video {video_id}.")
+                continue
             
             for img in img_files:
-                if not img.stem.isascii() or not img.stem.isdecimal():
-                    raise ValueError(f"Tên keyframe thiếu chỉ số hợp lệ: {img.name}")
                 frame_idx = int(img.stem)
                     
                 text = self.process_image(str(img))
                 if len(text) >= 2: # Giảm ngưỡng tối thiểu để không bỏ lỡ từ ngắn (ví dụ: Vũ Liz)
-                    timestamp_sec = frame_idx / fps
+                    timestamp_sec = timestamps[frame_idx]
                     ocr_data.append({
                         "frame_idx": frame_idx,
                         "timestamp": self._format_timestamp(timestamp_sec),

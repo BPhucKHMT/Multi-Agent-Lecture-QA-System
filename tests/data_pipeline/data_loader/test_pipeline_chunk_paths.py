@@ -112,10 +112,10 @@ def local_pipeline(monkeypatch, tmp_path):
 
         download_playlist = staticmethod(unexpected_visual_stage)
 
-        def get_technical_data(self, folder_name, video_ids):
+        def get_frame_times(self, folder_name, video_ids):
             if self.output_root != Path("artifacts/videos"):
                 return {}
-            return {f"{video_id}.mp4": {"fps": 24, "frame_count": 24000} for video_id in video_ids}
+            return {video_id: [index / 24 for index in range(24000)] for video_id in video_ids}
 
     fake_module(f"{loader_package}.video_downloader", VideoDownloader=VideoDownloader)
     for name, class_name in (
@@ -220,7 +220,8 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
         monkeypatch.setenv("PUQ_DATA_DIR", str(data_root))
         monkeypatch.setenv("PUQ_CHUNKS_DIR", str(chunks_root))
         monkeypatch.setenv("PUQ_DATA_EXTRACTION_DIR", str(extraction_root))
-    write_transcript(data_root)
+    transcript = write_transcript(data_root)
+    transcript.write_text(f"0:00:00 - 0:00:10, {FRESH_TEXT}\n0:00:02 - 0:00:02, Chú thích.\n", encoding="utf-8")
     chunk_dir = chunks_root / FOLDER
     output = chunk_dir / f"chunks_{output_strategy}.json"
     legacy_file = chunk_dir / "semantic_chunks.json"
@@ -229,7 +230,7 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
         write_chunks(output, "Nội dung trước khi chạy lại.")
         write_json(
             extraction_root / "OCR/ocr_output_final" / FOLDER / "video.json",
-            [ocr_frame(2)],
+            [ocr_frame(8)],
         )
 
     assert run_cli(monkeypatch, "--playlist", PLAYLIST_ID) == 0
@@ -239,7 +240,9 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
     assert doc.metadata["playlist"] == PLAYLIST_ID
     assert doc.metadata["chunk_id"] == 0
     assert doc.metadata["chunk_strategy"] == output_strategy
-    assert doc.page_content == FRESH_TEXT
+    assert doc.page_content == f"{FRESH_TEXT} Chú thích."
+    assert doc.metadata["start_timestamp"].split(":")[-1] == "00"
+    assert doc.metadata["end_timestamp"].split(":")[-1] == "10"
     assert doc.metadata.get("ocr_content") == (OCR_TEXT if legacy else None)
     assert json.loads(output.read_text(encoding="utf-8"))[0]["metadata"] == doc.metadata
     if legacy:
@@ -682,7 +685,7 @@ def test_cli_rolls_back_if_any_transcript_changes_before_publication(monkeypatch
 
 
 @pytest.mark.parametrize("switch_strategy", [False, True])
-def test_cli_refuses_to_drop_indexed_ocr_without_source_inputs(monkeypatch, tmp_path, refresh_corpus, switch_strategy):
+def test_cli_carries_exact_indexed_ocr_without_source_inputs(monkeypatch, tmp_path, refresh_corpus, switch_strategy):
     extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
     write_json(extraction / "neighbor.json", [ocr_frame(2)])
     assert run_cli(monkeypatch) == 0
@@ -697,18 +700,16 @@ def test_cli_refuses_to_drop_indexed_ocr_without_source_inputs(monkeypatch, tmp_
         artifact.unlink()
     monkeypatch.setenv("PUQ_DATA_EXTRACTION_DIR", str(tmp_path / "no-ocr"))
 
-    assert run_cli(monkeypatch) == 1
-
-    assert db.get(include=["documents", "metadatas"]) == old_rows
-    assert not artifact.exists()
-    monkeypatch.delenv("PUQ_DATA_EXTRACTION_DIR")
     assert run_cli(monkeypatch) == 0
+    assert artifact.is_file()
     assert OCR_TEXT in [row.get("ocr_content") for row in db.get(include=["metadatas"])["metadatas"]]
 
 
 @pytest.mark.parametrize("replacement_file", ["video", "01 - Bài học"])
 @pytest.mark.parametrize("replay", [False, True])
-def test_cli_refuses_partial_or_misattributed_ocr(monkeypatch, tmp_path, refresh_corpus, replacement_file, replay):
+def test_cli_keeps_exact_ocr_when_replacement_is_partial_or_misattributed(
+    monkeypatch, tmp_path, refresh_corpus, replacement_file, replay,
+):
     extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
     complete = [ocr_frame(1), ocr_frame(3, "Công thức đạo hàm.")]
     write_json(extraction / "video.json", complete)
@@ -724,9 +725,14 @@ def test_cli_refuses_partial_or_misattributed_ocr(monkeypatch, tmp_path, refresh
         write_transcript(refresh_corpus.data_root, "capnhat")
 
     status = run_cli(monkeypatch, *(("--skip-transcript",) if replay else ()))
-    assert status == (0 if replay and replacement_file != "video" else 1)
-    assert artifact.read_bytes() == before
-    assert db.get(include=["documents", "metadatas"]) == old_rows
+    assert status == 0
+    if replay:
+        assert artifact.read_bytes() == before
+        assert db.get(include=["documents", "metadatas"]) == old_rows
+    else:
+        rows = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
+        assert rows["documents"] == ["capnhat"]
+        assert rows["metadatas"][0]["ocr_content"] == f"{OCR_TEXT}\n---\nCông thức đạo hàm."
 
     write_json(extraction / "video.json", complete)
     assert run_cli(monkeypatch, *(("--skip-transcript",) if replay else ())) == 0
@@ -759,15 +765,14 @@ def test_cli_replacement_must_cover_prior_ocr_interval(monkeypatch, tmp_path, re
         assert {row["ocr_content"] for row in rows["metadatas"]} == {OCR_TEXT}
 
 
-@pytest.mark.parametrize(("fps", "frame_name", "error"), [
-    (None, "000120.webp", "FPS"),
-    (24, "000120.webp", None),
-    (0, "000120.webp", "FPS"),
-    (float("nan"), "000120.webp", "FPS"),
-    (24, "invalid.webp", "keyframe"),
-    (24, None, "keyframe"),
+@pytest.mark.parametrize(("timed", "frame_name", "expect_ocr"), [
+    (False, "000120.webp", False),
+    (True, "000120.webp", True),
+    (True, "000121.webp", False),
+    (True, "invalid.webp", False),
+    (True, None, False),
 ])
-def test_ocr_processor_uses_only_exact_video_fps(monkeypatch, tmp_path, fps, frame_name, error):
+def test_ocr_processor_uses_only_verified_frame_times(monkeypatch, tmp_path, timed, frame_name, expect_ocr):
     from src.data_pipeline.data_loader.ocr_processor import OCRProcessor
 
     root = tmp_path / "keyframes"
@@ -778,22 +783,41 @@ def test_ocr_processor_uses_only_exact_video_fps(monkeypatch, tmp_path, fps, fra
     unscoped = video.with_name("01 - Bài học")
     unscoped.mkdir()
     (unscoped / "000120.webp").touch()
-    video_info = {"other-video.mp4": {"fps": 60}, "01 - Bài học.mp4": {"fps": 30}}
-    if fps is not None:
-        video_info["video.mp4"] = {"fps": fps}
+    frame_times = {"video": [index / 24 for index in range(121)]} if timed else {}
     output = tmp_path / "ocr"
     processor = OCRProcessor(output_root=str(output), use_llm=False)
     monkeypatch.setattr(processor, "process_image", lambda path: OCR_TEXT)
 
-    if error is None:
-        processor.process_playlist(root, FOLDER, video_info, {"video"})
+    processor.process_playlist(root, FOLDER, frame_times)
+    if expect_ocr:
         [frame] = json.loads((output / FOLDER / "video.json").read_text(encoding="utf-8"))
         assert frame["timestamp_s"] == 5
         assert not (output / FOLDER / "01 - Bài học.json").exists()
     else:
-        with pytest.raises(ValueError, match=error):
-            processor.process_playlist(root, FOLDER, video_info, {"video"})
         assert not list((output / FOLDER).glob("*.json"))
+
+
+@pytest.mark.parametrize(("ticks", "expected"), [([0, 40, 80], {"video": [0.0, 0.04, 0.08]}), ([0, 40, 95], {})])
+def test_frame_probe_reads_canonical_media_without_writing_sidecar(monkeypatch, tmp_path, ticks, expected):
+    from src.data_pipeline.data_loader import video_downloader
+
+    video = tmp_path / FOLDER / "video.mp4"
+    video.parent.mkdir()
+    video.touch()
+    sidecar = video.with_name("video_info.json")
+    sidecar.write_text('{"video.mp4": {"fps": 30}}', encoding="utf-8")
+    before = sidecar.read_bytes()
+
+    def probe(command, **kwargs):
+        assert Path(command[-1]) == video
+        return SimpleNamespace(stderr="", stdout=json.dumps({
+            "streams": [{"time_base": "1/1000"}], "frames": [{"pts": tick} for tick in ticks],
+        }))
+
+    monkeypatch.setattr(video_downloader.subprocess, "run", probe)
+    assert video_downloader.VideoDownloader(str(tmp_path)).get_frame_times(FOLDER, {"video"}) == expected
+    assert sidecar.read_bytes() == before
+    assert set(video.parent.iterdir()) == {video, sidecar}
 
 
 def test_cli_rejects_ocr_from_artifact_with_wrong_video_url(monkeypatch, tmp_path, refresh_corpus):
@@ -836,13 +860,13 @@ def test_cli_preserves_point_captions(monkeypatch, refresh_corpus, body):
     assert any("capnhat" in text.split() for text in rows["documents"])
 
 
-def test_cli_does_not_publish_after_download_failure(monkeypatch, tmp_path, local_pipeline):
+def test_cli_publishes_unenriched_transcript_after_download_failure(monkeypatch, tmp_path, local_pipeline):
     package = "src.data_pipeline.data_loader"
     write_config(tmp_path)
     write_transcript(tmp_path / "artifacts/data")
     downloader = SimpleNamespace(
         download_playlist=lambda *args: {"status": "failed", "error": "Lỗi tải fixture"},
-        get_technical_data=lambda *args: {},
+        get_frame_times=lambda *args: {},
     )
     monkeypatch.setattr(sys.modules[f"{package}.video_downloader"], "VideoDownloader", lambda **kwargs: downloader)
     for module, cls in (("scene_detector", "SceneDetector"), ("keyframe_extractor", "KeyframeExtractor"),
@@ -850,9 +874,10 @@ def test_cli_does_not_publish_after_download_failure(monkeypatch, tmp_path, loca
         monkeypatch.setattr(sys.modules[f"{package}.{module}"], cls,
                             lambda **kwargs: SimpleNamespace(process_playlist=lambda *args: None))
 
-    assert run_cli(monkeypatch, skip_visual=False) == 1
-    assert local_pipeline.indexed == []
-    assert not list((tmp_path / "artifacts/chunks" / FOLDER).glob("*.json"))
+    assert run_cli(monkeypatch, skip_visual=False) == 0
+    [(_, doc)] = local_pipeline.indexed
+    assert doc.page_content == FRESH_TEXT
+    assert not doc.metadata.get("ocr_content")
 
 
 @pytest.mark.parametrize("recovery", ["wrong_fps", "no_fps", "repeat_missing", "split"])
@@ -889,7 +914,7 @@ def test_cli_validates_ocr_timing_and_coverage(monkeypatch, tmp_path, refresh_co
         assert f"{OCR_TEXT}\n---\nCông thức đạo hàm." in {row.get("ocr_content") for row in rows}
         assert f"Công thức đạo hàm.\n---\n{OCR_TEXT}" in {row.get("ocr_content") for row in rows}
     else:
-        transcript.write_text("0:00:00 - 0:02:30, capnhat\n", encoding="utf-8")
+        transcript.write_text("0:00:00 - 0:02:31, capnhat\n", encoding="utf-8")
         assert run_cli(monkeypatch) == 1
         assert db.get(include=["documents", "metadatas"]) == previous
         assert artifact.read_bytes() == before
@@ -897,12 +922,16 @@ def test_cli_validates_ocr_timing_and_coverage(monkeypatch, tmp_path, refresh_co
 
 def test_cli_enriches_unedited_neighbors_during_refresh(monkeypatch, tmp_path, refresh_corpus):
     package = "src.data_pipeline.data_loader"
-    for module, cls, methods in (
-        ("scene_detector", "SceneDetector", ("process_playlist",)),
-        ("keyframe_extractor", "KeyframeExtractor", ("process_playlist",)),
-    ):
-        stub = SimpleNamespace(**{name: lambda *args: None for name in methods})
-        monkeypatch.setattr(sys.modules[f"{package}.{module}"], cls, lambda _stub=stub, **kwargs: _stub)
+    monkeypatch.setattr(sys.modules[f"{package}.scene_detector"], "SceneDetector",
+                        lambda **kwargs: SimpleNamespace(process_playlist=lambda *args: None))
+
+    def extract_keyframes(*args):
+        keyframes = tmp_path / "artifacts/data_extraction/Keyframes" / FOLDER / "neighbor"
+        keyframes.mkdir(parents=True)
+        (keyframes / "000048.webp").touch()
+
+    monkeypatch.setattr(sys.modules[f"{package}.keyframe_extractor"], "KeyframeExtractor",
+                        lambda **kwargs: SimpleNamespace(process_playlist=extract_keyframes))
 
     def download_playlist(self, url, folder):
         assert url == f"https://www.youtube.com/playlist?list={PLAYLIST_ID}"
@@ -912,11 +941,10 @@ def test_cli_enriches_unedited_neighbors_during_refresh(monkeypatch, tmp_path, r
     downloader = sys.modules[f"{package}.video_downloader"].VideoDownloader
     monkeypatch.setattr(downloader, "download_playlist", download_playlist)
 
-    def run_ocr(keyframe_root, folder, video_info, video_ids):
+    def run_ocr(keyframe_root, folder, frame_times):
         assert folder == FOLDER
-        assert set(video_ids) == {"video", "neighbor"}
+        assert set(frame_times) == {"neighbor"}
         extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
-        write_json(extraction / "video.json", [])
         write_json(extraction / "neighbor.json", [ocr_frame(2)])
 
     monkeypatch.setattr(sys.modules[f"{package}.ocr_processor"], "OCRProcessor",

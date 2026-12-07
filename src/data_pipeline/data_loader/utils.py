@@ -30,11 +30,6 @@ def get_playlist_paths(folder_name: str) -> Dict[str, str]:
         "metadata_file": str(data_dir / "metadata.json"),
     }
     
-    # Đảm bảo các thư mục tồn tại
-    for key, p in paths.items():
-        if "file" not in key:
-            Path(p).mkdir(parents=True, exist_ok=True)
-            
     return paths
 
 def slugify(text: str) -> str:
