@@ -62,8 +62,12 @@ def _initialize(getter, stop):
     if ready is not None:
         return ready
     with _LOCK:
-        if stop.is_set():
-            raise asyncio.CancelledError
+        with _INITIALIZATION_LOCK:
+            if stop.is_set():
+                raise asyncio.CancelledError
+            if _initializations[getter].waiters == 0:
+                del _initializations[getter]
+                raise asyncio.CancelledError
         return getter()
 
 

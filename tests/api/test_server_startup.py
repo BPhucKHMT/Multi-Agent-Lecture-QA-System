@@ -343,6 +343,73 @@ def test_last_waiter_cancels_queued_load_before_lifespan_shutdown(monkeypatch):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("keep_waiter", [False, True])
+def test_request_load_rechecks_waiters_after_startup_fails(monkeypatch, keep_waiter):
+    rm = resource_manager
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        startup_building = asyncio.Event()
+        release_startup = threading.Event()
+        request_waiting = asyncio.Event()
+        hybrid = object()
+        hybrid_loads = []
+        startup_lock = rm._LOCK
+
+        def fail_vector_db():
+            loop.call_soon_threadsafe(startup_building.set)
+            assert release_startup.wait(timeout=5)
+            raise RuntimeError("Không thể tải vector DB lúc khởi động")
+
+        class ObservedLock:
+            def __enter__(self):
+                if not startup_lock.acquire(blocking=False):
+                    loop.call_soon_threadsafe(request_waiting.set)
+                    startup_lock.acquire()
+
+            def __exit__(self, *_exc):
+                startup_lock.release()
+
+        def build_hybrid():
+            hybrid_loads.append(hybrid)
+            return hybrid
+
+        monkeypatch.setattr(rm, "_vector_db", None)
+        monkeypatch.setattr(rm, "_hybrid_retriever", None)
+        monkeypatch.setattr(rm, "_reranker", None)
+        monkeypatch.setattr(rm, "_build_vector_db", fail_vector_db)
+        monkeypatch.setattr(rm, "_build_hybrid_retriever", build_hybrid)
+        monkeypatch.setattr(rm, "_build_reranker", object)
+        monkeypatch.setattr(rm, "_LOCK", ObservedLock())
+
+        async with main.lifespan(main.app):
+            requests = []
+            try:
+                await asyncio.wait_for(startup_building.wait(), timeout=2)
+                requests = [
+                    asyncio.create_task(rm.acquire_resource(rm.get_hybrid_retriever))
+                    for _ in range(2 if keep_waiter else 1)
+                ]
+                await asyncio.wait_for(request_waiting.wait(), timeout=2)
+                requests[0].cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await requests[0]
+
+                release_startup.set()
+                if keep_waiter:
+                    assert await asyncio.wait_for(requests[1], timeout=2) is hybrid
+                else:
+                    await asyncio.wait_for(rm.acquire_resource(rm.get_reranker), timeout=2)
+                    assert hybrid_loads == []
+                    assert await asyncio.wait_for(rm.acquire_resource(rm.get_hybrid_retriever), timeout=2) is hybrid
+                assert hybrid_loads == [hybrid]
+            finally:
+                release_startup.set()
+                await asyncio.gather(*requests, return_exceptions=True)
+
+    asyncio.run(exercise())
+
+
 def test_lifespan_preserves_resource_manager_readiness(monkeypatch):
     monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda _stop: None)
 
