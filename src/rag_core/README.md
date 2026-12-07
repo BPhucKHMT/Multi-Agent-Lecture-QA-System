@@ -32,12 +32,12 @@ rag_core/
 ├── offline_rag.py         # Truy hồi và sinh câu trả lời Tutor
 ├── agents/
 │   ├── tutor.py           # Agent RAG kiến thức bài giảng
-│   ├── coding.py          # Agent lập trình + self-correction
-│   ├── math.py            # Agent toán + SymPy
+│   ├── coding.py          # Agent sinh mã và giải thích
+│   ├── math.py            # Agent giải toán và trình bày từng bước
 │   ├── quiz.py            # Agent tạo trắc nghiệm
 │   └── direct.py          # Agent trả lời trực tiếp
 └── tools/
-    └── sandbox.py         # Sandbox chạy code an toàn tương đối
+    └── sandbox.py         # Cổng từ chối thực thi mã Python
 ```
 
 ---
@@ -49,7 +49,7 @@ Supervisor quyết định agent theo intent:
 | Agent | Khi nào dùng |
 |---|---|
 | `Tutor` | Hỏi kiến thức bài giảng, cần RAG/citation |
-| `Coding` | Hỏi code, debug, thuật toán, chạy snippet |
+| `Coding` | Hỏi code, debug và thuật toán |
 | `Math` | Bài toán công thức, đại số, giải tích, xác suất |
 | `Quiz` | Yêu cầu tạo câu hỏi/trắc nghiệm |
 | `Direct` | Chào hỏi, câu hỏi tổng quát không cần retrieval |
@@ -83,4 +83,4 @@ Backend sẽ lấy response này để:
 - `state.py` ảnh hưởng toàn bộ graph, sửa phải rất cẩn thận.
 - Prompt trong `agents/` đã tối ưu tiếng Việt, không rewrite lớn nếu không cần.
 - Nếu thêm agent mới, cần cập nhật `lang_graph_rag.py`, routing và docs.
-- Coding/math agent có thể chạy tool/sandbox, cần giữ guard an toàn.
+- Coding và Math ghi rõ trạng thái chưa kiểm chứng vì tính năng thực thi Python đang tắt.

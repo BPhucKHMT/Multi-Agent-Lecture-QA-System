@@ -6,8 +6,8 @@ state sang node tương ứng.
 
 Các nhánh xử lý chính:
 - Tutor: truy hồi bài giảng bằng RAG và trả citation.
-- Coding: sinh/chạy/sửa code Python trong sandbox khi phù hợp.
-- Math: sinh SymPy, kiểm chứng và diễn giải lời giải bằng LaTeX.
+- Coding: sinh code Python, giải thích và ghi trạng thái kiểm chứng.
+- Math: diễn giải lời giải bằng LaTeX và ghi trạng thái kiểm chứng.
 - Quiz: tạo câu hỏi trắc nghiệm từ context bài giảng.
 - Direct: trả lời chào hỏi/câu hỏi xã giao không cần retrieval.
 
@@ -368,7 +368,7 @@ async def node_coding_wrapper(
     query = args.get("query", "")
     invoke_kwargs = {"config": config} if config is not None else {}
     res = await coding_subgraph.ainvoke(
-        {"query": query, "retry_count": 0},
+        {"query": query},
         **invoke_kwargs,
     )
     return {"response": res.get("response", {})}

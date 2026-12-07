@@ -1,13 +1,4 @@
-"""Math Agent cho các yêu cầu tính toán và diễn giải toán học.
-
-Module này dùng LangGraph subgraph để tách rõ ba trách nhiệm:
-1. Sinh mã SymPy từ yêu cầu tự nhiên.
-2. Chạy mã trong sandbox để kiểm chứng kết quả.
-3. Nhờ LLM chuyển kết quả khô thành lời giải Markdown/LaTeX có cấu trúc.
-
-Thiết kế này giúp câu trả lời toán học ít phụ thuộc vào suy luận thuần của LLM
-và có bước kiểm chứng máy tính trước khi trình bày cho người dùng.
-"""
+"""Math Agent trình bày lời giải toán và trạng thái kiểm chứng."""
 
 import json
 import logging
@@ -80,7 +71,7 @@ def _extract_json_from_llm(text: str):
     return None
 
 def _clean_verification_text(math_result: str) -> str:
-    """Chuẩn hóa output sandbox để hiển thị trong phần kiểm chứng."""
+    """Chuẩn hóa nội dung hiển thị trong phần kiểm chứng."""
     if not math_result:
         return "Chưa có dữ liệu kiểm chứng."
     text = unicodedata.normalize("NFC", str(math_result)).strip()
@@ -110,11 +101,8 @@ Yêu cầu:
     return {"sympy_code": code}
 
 def verify_sympy(state: MathState):
-    """Chạy mã SymPy trong sandbox và trả trạng thái kiểm chứng."""
-    code = state.get("sympy_code", "")
-    if not code:
-        return {"is_success": False, "math_result": "Không tìm thấy mã Sympy."}
-    res = execute_python_code(code)
+    """Lấy trạng thái kiểm chứng từ cổng thực thi mã dùng chung."""
+    res = execute_python_code(state.get("sympy_code", ""))
     if res["success"]:
         return {"is_success": True, "math_result": res["stdout"]}
     else:
@@ -134,7 +122,7 @@ def _clean_step_content(content: str) -> str:
     return content_str
 
 async def generate_derivation(state: MathState):
-    """Sinh lời giải Markdown/LaTeX dựa trên yêu cầu và kết quả kiểm chứng."""
+    """Sinh lời giải Markdown/LaTeX dựa trên yêu cầu và trạng thái kiểm chứng."""
     query = state.get("query", "")
     math_result = state.get("math_result", "")
     is_success = state.get("is_success", False)
@@ -145,14 +133,15 @@ async def generate_derivation(state: MathState):
     prompt = ChatPromptTemplate.from_template("""
 Bạn là giảng viên toán cao cấp tại UIT. Hãy tạo bài giải chi tiết dưới dạng JSON.
 Học sinh yêu cầu: {query}
-Kết quả máy tính: {math_result}
+{verification_context}
 
 HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
 1. 'text': PHẢI ĐẶT LÊN ĐẦU JSON. Đây là nội dung quan trọng nhất để stream cho người dùng.
    - Hãy viết như một bài viết blog/bài giải chuyên nghiệp.
    - Trình bày đẹp bằng Markdown và LaTeX ($...$ hoặc $$...$$).
-   - Biến đổi các kết quả khô khan từ máy tính ({math_result}) thành các công thức toán học dễ hiểu (Vd: Eq(x, 1) -> $x = 1$).
-   - Cấu trúc: ## 🎯 Mục tiêu -> ## 📝 Các bước giải chi tiết -> ## ✅ Kiểm chứng kết quả.
+   - Nếu có kết quả máy tính, trình bày dưới dạng công thức toán học dễ hiểu (Vd: Eq(x, 1) -> $x = 1$).
+   - Khi chưa có kết quả kiểm chứng, hãy tự giải và ghi rõ lời giải chưa được kiểm chứng bằng máy tính.
+   - Cấu trúc: ## 🎯 Mục tiêu -> ## 📝 Các bước giải chi tiết -> ## Kết luận.
 
 2. 'steps': Chứa danh sách các bước giải chi tiết.
    - Mỗi bước giải có 'title' và 'content'.
@@ -167,7 +156,10 @@ HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
         res = await llm.ainvoke(
             prompt.format(
                 query=query,
-                math_result=math_result if is_success else "Hãy tự giải chi tiết.",
+                verification_context=(
+                    f"Kết quả máy tính: {math_result}" if is_success
+                    else "Chưa có kết quả kiểm chứng bằng máy tính."
+                ),
                 format_instructions=parser.get_format_instructions()
             ),
                 config={"tags": ["final_answer_json"]}
