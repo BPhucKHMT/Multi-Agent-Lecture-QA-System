@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.v1.endpoints import chat
 from backend.app.models.user import Base, ChatHistory, User
+from src.rag_core.agents.quiz import node_quiz
 
 service = chat.chat_service
 
@@ -55,19 +56,22 @@ def events(response):
 
 
 class Workflow:
-    def __init__(self, *answers):
+    def __init__(self, *answers, route="direct"):
         self.answers = iter(answers)
         self.inputs = []
+        self.route = route
 
     async def astream_events(self, state, **_kwargs):
         self.inputs.append([message.content for message in state["messages"]])
         answer = next(self.answers)
         if answer is None:
             raise RuntimeError("fixture failure")
+        if isinstance(answer, str):
+            answer = {"text": answer, "type": "direct"}
         yield {
             "event": "on_chain_end",
-            "metadata": {"langgraph_node": "direct"},
-            "data": {"output": {"response": {"text": answer, "type": "direct"}}},
+            "metadata": {"langgraph_node": self.route},
+            "data": {"output": {"response": answer}},
         }
 
 
@@ -160,7 +164,7 @@ def test_api_cache_hit_commit_failure_is_retriable(chat_api, monkeypatch):
     assert len(client.get("/chat/history").json()) == 2
 
 
-def test_api_uses_stable_session_when_only_turn_id_is_supplied(chat_api, monkeypatch):
+def test_api_generates_session_when_only_turn_id_is_supplied(chat_api, monkeypatch):
     client, _, _ = chat_api
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)
@@ -168,11 +172,94 @@ def test_api_uses_stable_session_when_only_turn_id_is_supplied(chat_api, monkeyp
     payload = {"turn_id": turn_id, "user_message": "Câu hỏi"}
     first = events(client.post("/chat/stream", json=payload))
 
-    assert first[-2]["conversation_id"] == turn_id
-    assert events(client.post("/chat/stream", json=payload)) == first
-    different = events(client.post("/chat/stream", json={**payload, "user_message": "Khác"}))
+    session_id = first[-2]["conversation_id"]
+    assert str(uuid.UUID(session_id)) == session_id
+    assert session_id != turn_id
+    retry = {**payload, "conversation_id": session_id}
+    assert events(client.post("/chat/stream", json=retry)) == first
+    different = events(client.post("/chat/stream", json={**retry, "user_message": "Khác"}))
     assert different[-2]["type"] == "error"
     assert workflow.inputs == [["Câu hỏi"]]
+
+
+@pytest.mark.parametrize(("route", "metadata"), [
+    ("math", {}),
+    ("math", {"math_data": {"goal": {"bad": True}, "steps": []}}),
+    ("quiz", {"quizzes": [{"question": "Hỏi?", "options": [{"bad": True}]}]}),
+    ("tutor", {"type": "rag", "video_url": ["https://example.test"]}),
+])
+def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
+    client, _, _ = chat_api
+    workflow = Workflow({"type": route, "text": "Kết quả lỗi", **metadata}, "OK", route=route)
+    monkeypatch.setattr(service, "workflow", workflow)
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+
+    frames = events(client.post("/chat/stream", json=payload))
+    assert [frame["type"] for frame in frames[:-1]] == ["error"]
+    assert frames[-1] == "[DONE]"
+    assert client.get("/chat/history").json() == []
+
+    retry = events(client.post("/chat/stream", json=payload))
+    assert retry[-2]["response"]["text"] == "OK"
+    assert events(client.post("/chat/stream", json=payload)) == retry
+
+
+@pytest.mark.parametrize(("field", "expected_message"), [
+    ("num_questions", "Không xác định được số câu yêu cầu."),
+    ("options_per_question", "Không xác định được số lựa chọn yêu cầu."),
+])
+def test_api_reports_deliberate_quiz_input_errors(chat_api, monkeypatch, field, expected_message):
+    client, _, _ = chat_api
+
+    class QuizWorkflow:
+        async def astream_events(self, state, **_kwargs):
+            output = await node_quiz({
+                **state,
+                "tool_calls": [{"name": "GenerateQuiz", "args": {f"{field}_from_query": True}}],
+            })
+            yield {"event": "on_chain_end", "metadata": {"langgraph_node": "quiz"}, "data": {"output": output}}
+
+    monkeypatch.setattr(service, "workflow", QuizWorkflow())
+    frames = events(client.post("/chat/stream", json={"user_message": "Tạo quiz"}))
+    assert frames == [{"type": "error", "content": f"Lỗi tạo quiz: {expected_message}"}, "[DONE]"]
+    assert client.get("/chat/history").json() == []
+
+
+def test_api_refuses_to_replay_unusable_saved_metadata(chat_api, monkeypatch):
+    client, engine, _ = chat_api
+    workflow = Workflow("OK")
+    monkeypatch.setattr(service, "workflow", workflow)
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+    assert events(client.post("/chat/stream", json=payload))[-2]["type"] == "metadata"
+    with Session(engine) as db:
+        assistant = db.query(ChatHistory).filter_by(role="assistant").one()
+        assistant.metadata_json = {"type": "math", "text": "Kết quả lỗi"}
+        db.commit()
+
+    frames = events(client.post("/chat/stream", json=payload))
+    assert [frame["type"] for frame in frames[:-1]] == ["error"]
+    assert workflow.inputs == [["Hỏi"]]
+
+
+def test_api_ignores_unusable_cached_metadata(chat_api, monkeypatch):
+    client, _, _ = chat_api
+
+    class InvalidCache:
+        def __init__(self, _client):
+            pass
+
+        async def get(self, _prompt, *, scope):
+            return {"type": "rag", "text": "Kết quả lỗi [0]", "video_url": [{}]}, None
+
+    workflow = Workflow("OK")
+    monkeypatch.setattr(service, "workflow", workflow)
+    monkeypatch.setattr(service, "SEMANTIC_CACHE_ENABLED", True)
+    monkeypatch.setattr(service, "SemanticCache", InvalidCache)
+    client.app.dependency_overrides[chat.get_redis_binary] = lambda: object()
+
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+    assert events(client.post("/chat/stream", json=payload))[-2]["response"]["text"] == "OK"
+    assert workflow.inputs == [["Hỏi"]]
 
 
 @pytest.mark.parametrize("key", ["conversation_id", "turn_id"])

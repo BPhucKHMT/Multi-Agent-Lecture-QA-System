@@ -6,6 +6,7 @@ metadata citation để frontend có thể render nguồn tham khảo.
 """
 
 import json
+import logging
 import re
 from typing import List, Literal, Optional
 
@@ -17,6 +18,8 @@ from src.generation.llm_model import get_llm
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
+
+logger = logging.getLogger(__name__)
 
 
 class QuizQuestion(BaseModel):
@@ -56,11 +59,15 @@ _OPTION_COUNT_PATTERN = re.compile(
     r"\b([1-9]\d*)\s*(?:lựa\s*chọn|phương\s*án|options?|choices?)\b",
     re.IGNORECASE,
 )
+QUIZ_INPUT_ERRORS = {
+    "num_questions": "Lỗi tạo quiz: Không xác định được số câu yêu cầu.",
+    "options_per_question": "Lỗi tạo quiz: Không xác định được số lựa chọn yêu cầu.",
+}
 
 
-def _quiz_error_response(reason: str) -> dict:
+def _quiz_error_response(message: str) -> dict:
     return {
-        "text": f"Lỗi tạo quiz: {reason}",
+        "text": message,
         "video_url": [],
         "title": [],
         "filename": [],
@@ -234,9 +241,9 @@ async def node_quiz(state: State):
         )
     settings = _quiz_settings(quiz_args, query)
     if quiz_args.get("num_questions_from_query") is True and settings["num_questions"] is None:
-        return {"response": _quiz_error_response("Không xác định được số câu yêu cầu.")}
+        return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["num_questions"])}
     if quiz_args.get("options_per_question_from_query") is True and settings["options_per_question"] is None:
-        return {"response": _quiz_error_response("Không xác định được số lựa chọn yêu cầu.")}
+        return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["options_per_question"])}
 
     retriever = resource_manager.get_vector_retriever()
     reranker = resource_manager.get_reranker()
@@ -310,7 +317,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             result = await chain.ainvoke(
                 invoke_input, config={"tags": ["final_answer_json"]}
             )
-    except Exception as parse_error:
+    except Exception:
         try:
             with measure_rag_stage("answer"):
                 raw_result = await llm_chain.ainvoke(
@@ -326,7 +333,8 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                 raise ValueError("Invalid json output")
             result = QuizOutput.model_validate(repaired).model_dump()
         except Exception as fallback_error:
-            return {"response": _quiz_error_response(str(fallback_error or parse_error))}
+            logger.error("Không thể sinh quiz (%s)", type(fallback_error).__name__)
+            return {"response": _quiz_error_response("Lỗi tạo quiz. Vui lòng thử lại.")}
 
     try:
         questions = result["quizzes"]
@@ -409,6 +417,6 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             "quizzes": public_questions,
         }
     except Exception as error:
-        data = _quiz_error_response(str(error))
+        data = _quiz_error_response(f"Lỗi tạo quiz: {error}")
 
     return {"response": data}

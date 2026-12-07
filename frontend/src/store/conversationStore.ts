@@ -2,7 +2,7 @@ import { createContext, createElement, useCallback, useContext, useMemo, useRef,
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AUTH_EXPIRED_EVENT } from "../lib/api/client";
-import { streamChat, fetchChatHistory, fetchChatSessions } from "../lib/api/chat";
+import { streamChat, fetchChatHistory, fetchChatSessions, normalizeRagResponse } from "../lib/api/chat";
 import type { ChatRequest } from "../types/api";
 import type { RagResponse } from "../types/rag";
 
@@ -34,7 +34,7 @@ type ConversationStoreValue = {
   addMessage: (message: Omit<ConversationMessage, "id">) => void;
   streamingStatus: string | null;
   switchSession: (sessionId: string) => Promise<void>;
-  refreshSessions: () => Promise<void>;
+  refreshSessions: () => Promise<ChatSession[] | undefined>;
   login: (accessToken: string, refreshToken: string) => Promise<void>;
   logout: () => void;
 };
@@ -119,6 +119,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const [failedPromptState, setFailedPromptState] = useState<FailedPromptState | null>(null);
   const inFlightLockRef = useRef(false);
   const requestTokenRef = useRef(0);
+  const sessionRequestRef = useRef(0);
 
   const streamControllerRef = useRef<AbortController | null>(null);
 
@@ -140,12 +141,14 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   }, [invalidateRequest]);
 
   const refreshSessions = useCallback(async () => {
-    const requestToken = requestTokenRef.current;
+    const requestToken = ++sessionRequestRef.current;
     try {
       const data = await fetchChatSessions();
-      if (requestToken === requestTokenRef.current) setSessions(data);
+      if (requestToken !== sessionRequestRef.current) return;
+      setSessions(data);
+      return data;
     } catch (err) {
-      if (requestToken === requestTokenRef.current) console.error("Failed to fetch sessions:", err);
+      if (requestToken === sessionRequestRef.current) throw err;
     }
   }, []);
 
@@ -158,10 +161,9 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     try {
       if (sessionId === undefined) {
         setSessions([]);
-        const data = await fetchChatSessions();
+        const data = await refreshSessions();
         if (requestToken !== requestTokenRef.current) return;
-        setSessions(data);
-        sessionId = data[0]?.session_id;
+        sessionId = data?.[0]?.session_id;
       }
       if (sessionId === undefined) return;
 
@@ -172,7 +174,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         id: h.id,
         role: h.role,
         content: h.content,
-        response: h.metadata_json,
+        response: h.metadata_json ? normalizeRagResponse(h.metadata_json) : undefined,
       })));
     } catch {
       if (requestToken === requestTokenRef.current) setError("Không thể tải cuộc hội thoại này.");
@@ -183,11 +185,14 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setStreamingStatus(null);
       }
     }
-  }, [clearConversation]);
+  }, [clearConversation, refreshSessions]);
 
   useEffect(() => {
     if (localStorage.getItem("access_token")) void loadConversation();
-    return invalidateRequest;
+    return () => {
+      sessionRequestRef.current += 1;
+      invalidateRequest();
+    };
   }, [invalidateRequest, loadConversation]);
 
   const sendPrompt = useCallback(
@@ -287,9 +292,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
                 withAssistantContent(prev, assistantMessageId, (msg) => toFinalAssistantMessage(msg, metadata)),
               );
             }
-            if (!sessions.some((session) => session.session_id === serverConvId)) {
-              void refreshSessions();
-            }
+            void refreshSessions().catch((err) => console.error("Failed to fetch sessions:", err));
           },
           (docs) => {
             if (requestToken !== requestTokenRef.current) return;
@@ -324,7 +327,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         }
       }
     },
-    [conversationId, messages, refreshSessions, sessions],
+    [conversationId, messages, refreshSessions],
   );
 
   const retryLastFailedPrompt = useCallback(async () => {
@@ -340,6 +343,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   }, [loadConversation]);
 
   const logout = useCallback(() => {
+    sessionRequestRef.current += 1;
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
     clearConversation();

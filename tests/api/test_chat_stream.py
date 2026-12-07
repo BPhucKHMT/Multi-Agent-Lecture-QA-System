@@ -492,6 +492,11 @@ def test_chat_stream_cache_hit_saves_user_and_assistant_to_db(monkeypatch):
         "text": "Đây là câu trả lời được lấy từ cache, rất nhanh chóng và chính xác.",
         "type": "rag",
         "video_url": ["https://youtube.com/watch?v=abcdef123"],
+        "title": ["RAG"],
+        "filename": ["rag.json"],
+        "start_timestamp": ["00:01"],
+        "end_timestamp": ["00:10"],
+        "confidence": ["high"],
     }
 
     class FakeSemanticCache:

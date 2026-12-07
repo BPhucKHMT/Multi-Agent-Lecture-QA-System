@@ -56,6 +56,11 @@ PowerShell dùng một lệnh gốc để chọn CPU + frontend + Redis + monito
 .\dev.ps1 down               # dừng toàn bộ project, giữ data volumes
 ```
 
+Khi nâng cấp PostgreSQL đã có dữ liệu, dùng `up` để Compose nhận lệnh
+khởi động API mới. Service CPU chạy
+`python -m alembic -c backend/alembic.ini upgrade head` trước khi mở Uvicorn.
+Migration thêm `turn_id` và các chỉ mục, đồng thời giữ lịch sử chat cũ.
+
 Grafana: http://127.0.0.1:3001 (tài khoản trong `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
 
@@ -94,6 +99,8 @@ Cần NVIDIA GPU và Docker GPU runtime. Dừng stack CPU trước
 ```
 
 Thêm `-NoMonitoring` vào mỗi lệnh nếu không cần Prometheus/Grafana.
+Dùng `up -Gpu` khi nâng cấp stack GPU. Compose áp dụng cùng migration
+trước khi mở Uvicorn.
 
 Image GPU đã test build local:
 
@@ -416,19 +423,19 @@ User gửi câu hỏi
 ↓
 Frontend stream request tới /api/v1/chat/stream
 ↓
-Backend lưu user message vào PostgreSQL
-↓
-Redis exact/semantic cache lookup
-├─ Hit: stream response cache + lưu assistant vào DB
-└─ Miss: gọi LangGraph workflow
-↓
-Supervisor route agent
-↓
-Agent tạo response
-↓
-Lưu assistant vào DB
-↓
-Áp dụng điều kiện ghi cache
+Tra lượt chat đã lưu trong PostgreSQL
+├─ Thử lại cùng lượt và câu hỏi → phát lại metadata đã lưu và [DONE]
+└─ Lượt mới → đọc lịch sử của cuộc hội thoại đang mở
+              ↓
+            Tra Redis exact/semantic cache
+            ├─ Hit → stream câu trả lời trong cache
+            └─ Miss → chọn agent LangGraph và stream câu trả lời
+              ↓
+            Kiểm tra phản hồi, lưu câu hỏi và câu trả lời trong một transaction
+              ↓
+            Áp dụng điều kiện ghi cache cho câu trả lời mới sinh
+              ↓
+            Gửi metadata cuối và [DONE]
 ```
 
 Xem [quy tắc cache chat](backend/app/core/cache/README.md) để biết điều kiện tra cứu và ghi.

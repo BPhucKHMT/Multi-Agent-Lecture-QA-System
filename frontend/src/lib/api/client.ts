@@ -14,7 +14,7 @@ function resolveTimeoutMs(): number {
 
 export async function withTimeout<TResponse>(
   run: (signal: AbortSignal) => Promise<TResponse>,
-  timeoutMs = resolveTimeoutMs(),
+  timeoutMs: number,
 ): Promise<TResponse> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);

@@ -70,11 +70,12 @@ Các agent nên trả dict có dạng gần như:
 }
 ```
 
-Backend sẽ lấy response này để:
+Backend phát lại metadata đã lưu và `[DONE]` khi nhận lần thử lại cùng lượt
+và câu hỏi. Với lượt mới, backend xử lý response như sau:
 
-1. stream metadata về frontend;
-2. lưu assistant message vào PostgreSQL;
-3. áp dụng [quy tắc ghi cache chat](../../backend/app/core/cache/README.md).
+1. Kiểm tra phản hồi và lưu cặp hỏi đáp vào PostgreSQL trong một transaction.
+2. Áp dụng [quy tắc ghi cache chat](../../backend/app/core/cache/README.md) cho câu trả lời mới sinh.
+3. Gửi metadata cuối và `[DONE]` về frontend.
 
 ---
 

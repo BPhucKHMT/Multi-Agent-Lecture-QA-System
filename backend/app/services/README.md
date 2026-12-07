@@ -23,19 +23,17 @@ services/
 Flow chính:
 
 ```txt
-Load history từ PostgreSQL
-  ↓
-Lưu user message
-  ↓
-Tra cache theo ngữ cảnh
-  ├─ Hit: stream token đã cache → lưu assistant → kết thúc SSE
-  └─ Miss: gọi LangGraph workflow
-          ↓
-      Stream tokens/context/status
-          ↓
-      Lưu assistant response
-          ↓
-      Áp dụng điều kiện ghi cache
+Tra lượt chat đã lưu trong PostgreSQL
+  ├─ Thử lại cùng lượt và câu hỏi → phát lại metadata đã lưu và [DONE]
+  └─ Lượt mới → đọc lịch sử phiên và tra cache theo ngữ cảnh
+                ├─ Hit → stream câu trả lời trong cache
+                └─ Miss → chạy LangGraph và stream tokens/context/status
+                ↓
+                Kiểm tra phản hồi, commit cặp hỏi đáp trong một transaction
+                ↓
+                Áp dụng điều kiện ghi cache cho câu trả lời mới sinh
+                ↓
+                Gửi metadata cuối và [DONE]
 ```
 
 Xem [quy tắc cache chat](../core/cache/README.md) để biết cách xác định ngữ cảnh và điều kiện ghi.

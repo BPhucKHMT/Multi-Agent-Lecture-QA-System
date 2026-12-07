@@ -26,6 +26,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
 
+from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS
 from src.rag_core.lang_graph_rag import workflow
 from src.shared.metrics import (
     CHAT_ACTIVE,
@@ -390,7 +391,7 @@ def _saved_turn_response(
     messages = {row.role: row for row in rows}
     if messages["user"].content != user_message:
         raise _ChatTurnError("Mã lượt chat đã được dùng cho một câu hỏi khác.")
-    return messages["assistant"].metadata_json
+    return messages["assistant"].metadata_json or {}
 
 
 def _save_completed_turn(
@@ -429,19 +430,73 @@ def _save_completed_turn(
 def _success_frames(
     telemetry: _StreamTelemetry, trace_client: Any | None, session_id: str, response: dict,
 ) -> Iterator[str]:
+    if not _has_answer(response):
+        raise _ChatTurnError("Không nhận được phản hồi hợp lệ từ AI. Vui lòng thử lại.")
     telemetry.complete(response)
     with _request_stage(trace_client, "sse_finalize"):
         yield f"data: {json_lib.dumps({'type': 'metadata', 'conversation_id': session_id, 'response': response})}\n\n"
         yield "data: [DONE]\n\n"
 
 
-def _has_answer(response: Any) -> bool:
+def _is_string_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_math_data(data: Any) -> bool:
+    if not isinstance(data, dict) or not isinstance(data.get("goal"), str):
+        return False
+    steps = data.get("steps")
+    verification = data.get("verification")
     return (
-        isinstance(response, dict)
-        and response.get("type") in {"rag", "quiz", "math", "coding", "direct"}
-        and isinstance(response.get("text"), str)
-        and bool(response["text"].strip())
+        isinstance(steps, list)
+        and bool(steps)
+        and all(
+            isinstance(step, dict) and all(isinstance(step.get(key), str) for key in ("title", "content"))
+            for step in steps
+        )
+        and isinstance(verification, dict)
+        and verification.get("status") in ("success", "warning", "error")
+        and isinstance(verification.get("details"), str)
     )
+
+
+def _is_quiz_question(question: Any) -> bool:
+    return (
+        isinstance(question, dict)
+        and all(isinstance(question.get(key), str) for key in ("question", "video_url", "timestamp"))
+        and all(
+            key not in question or isinstance(question[key], str)
+            for key in ("correct_answer", "explanation", "video_title")
+        )
+        and question.get("question_type", "multiple_choice") in ("multiple_choice", "true_false", "short_answer")
+        and _is_string_list(question.get("options"))
+    )
+
+
+def _has_answer(response: Any) -> bool:
+    if not isinstance(response, dict):
+        return False
+    kind = response.get("type")
+    text = response.get("text")
+    if kind not in ("rag", "quiz", "math", "coding", "direct") or not isinstance(text, str) or not text.strip():
+        return False
+
+    urls = response.get("video_url", [])
+    if not _is_string_list(urls):
+        return False
+    for key in ("title", "filename", "start_timestamp", "end_timestamp", "confidence"):
+        values = response.get(key, [])
+        if not _is_string_list(values) or len(values) != len(urls):
+            return False
+    if any(level not in ("high", "medium", "low", "zero") for level in response.get("confidence", [])):
+        return False
+
+    if kind == "math":
+        return _is_math_data(response.get("math_data"))
+    if kind == "quiz":
+        quizzes = response.get("quizzes")
+        return isinstance(quizzes, list) and bool(quizzes) and all(map(_is_quiz_question, quizzes))
+    return True
 
 
 async def _generate_chat_stream(
@@ -596,6 +651,9 @@ async def _generate_chat_stream(
 
     if not _has_answer(final_response):
         if isinstance(final_response, dict) and final_response.get("type") == "error":
+            message = final_response.get("text")
+            if telemetry.route == "quiz" and message in QUIZ_INPUT_ERRORS.values():
+                raise _ChatTurnError(message)
             raise _ChatTurnError("Lỗi xử lý câu hỏi. Vui lòng thử lại.")
         raise _ChatTurnError("Không nhận được phản hồi từ AI. Vui lòng thử lại.")
 

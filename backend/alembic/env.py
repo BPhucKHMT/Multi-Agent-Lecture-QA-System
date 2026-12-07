@@ -18,7 +18,7 @@ from backend.app.models.user import Base
 config = context.config
 
 # Cập nhật sqlalchemy.url từ settings
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

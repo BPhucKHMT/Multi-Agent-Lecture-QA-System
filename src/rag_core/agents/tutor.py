@@ -82,9 +82,11 @@ def _ensure_list_slot(data: dict, key: str, index: int, value: str) -> None:
     current = data.get(key)
     if not isinstance(current, list):
         current = []
-    while len(current) <= index:
-        current.append("")
-    if not current[index] and value:
+    while len(current) < index:
+        current.append("zero" if key == "confidence" else "")
+    if len(current) == index:
+        current.append(value)
+    elif not current[index] and value:
         current[index] = value
     data[key] = current
 

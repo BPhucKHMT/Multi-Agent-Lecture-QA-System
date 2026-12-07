@@ -59,6 +59,11 @@ From PowerShell, one entry point selects CPU + frontend + Redis + monitoring:
 .\dev.ps1 down               # stop all project services; keep data volumes
 ```
 
+When upgrading an existing PostgreSQL database, use `up` so Compose picks
+up the updated API command. The CPU service runs
+`python -m alembic -c backend/alembic.ini upgrade head` before starting Uvicorn.
+The migration adds `turn_id` and its indexes while keeping old chat rows readable.
+
 Grafana: http://127.0.0.1:3001 (credentials from `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
 
@@ -98,6 +103,8 @@ before switching (`.\dev.ps1 down`); both APIs use port 8000.
 ```
 
 Add `-NoMonitoring` to either command if you do not need Prometheus/Grafana.
+Use `up -Gpu` when upgrading the GPU stack. Compose applies the same migration
+before starting Uvicorn.
 
 Locally tested GPU image size:
 
@@ -344,19 +351,19 @@ User sends a question
 ↓
 Frontend streams request to /api/v1/chat/stream
 ↓
-Backend stores user message in PostgreSQL
-↓
-Redis exact/semantic cache lookup
-├─ Hit: stream cached response + store assistant message in DB
-└─ Miss: call LangGraph workflow
-↓
-Supervisor routes to an agent
-↓
-Agent generates response
-↓
-Store assistant message in DB
-↓
-Apply the cache write policy
+Look up the saved turn in PostgreSQL
+├─ Identical retry → replay stored metadata and [DONE]
+└─ New turn → load the active conversation's history
+               ↓
+             Check the Redis exact/semantic cache
+             ├─ Hit → stream cached answer
+             └─ Miss → route to a LangGraph agent and stream its answer
+               ↓
+             Validate response and commit question + answer together
+               ↓
+             Apply the cache write policy for newly generated answers
+               ↓
+             Send final metadata and [DONE]
 ```
 
 See the [chat cache policy](backend/app/core/cache/README.md) for reuse and write rules.

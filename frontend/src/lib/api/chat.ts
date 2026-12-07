@@ -1,42 +1,91 @@
-import { apiClient, authenticatedFetch, withTimeout } from "./client";
+import { apiClient, authenticatedFetch } from "./client";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
-import type { RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
+import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
 const VALID_TYPES: RagResponseType[] = ["rag", "direct", "quiz", "math", "coding", "error"];
 const VALID_CONFIDENCE: RagConfidence[] = ["high", "medium", "low", "zero"];
+const CITATION_FIELDS = ["video_url", "title", "filename", "start_timestamp", "end_timestamp", "confidence"] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function normalizeString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function normalizeStringArray(value: unknown): string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : [];
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-function normalizeConfidenceArray(value: unknown): RagConfidence[] {
-  return Array.isArray(value) && value.every((item) => VALID_CONFIDENCE.includes(item as RagConfidence))
-    ? (value as RagConfidence[])
-    : [];
+function isConfidence(value: unknown): value is RagConfidence {
+  return VALID_CONFIDENCE.includes(value as RagConfidence);
+}
+
+function isMathData(value: unknown): value is MathData {
+  return isRecord(value)
+    && typeof value.goal === "string"
+    && Array.isArray(value.steps)
+    && value.steps.length > 0
+    && value.steps.every((step) =>
+      isRecord(step) && typeof step.title === "string" && typeof step.content === "string"
+    )
+    && isRecord(value.verification)
+    && ["success", "warning", "error"].includes(value.verification.status as string)
+    && typeof value.verification.details === "string";
+}
+
+function isQuizQuestion(value: unknown): value is QuizQuestion {
+  return isRecord(value)
+    && ["question", "video_url", "timestamp"].every((key) => typeof value[key] === "string")
+    && ["correct_answer", "explanation", "video_title"].every((key) =>
+      value[key] === undefined || typeof value[key] === "string"
+    )
+    && (value.question_type === undefined
+      || ["multiple_choice", "true_false", "short_answer"].includes(value.question_type as string))
+    && isStringArray(value.options);
 }
 
 function normalizeType(value: unknown): RagResponseType {
   return VALID_TYPES.includes(value as RagResponseType) ? (value as RagResponseType) : "error";
 }
 
-export function normalizeRagResponse(response: Partial<RagResponse>): RagResponse {
+export function normalizeRagResponse(value: unknown): RagResponse {
+  const response = isRecord(value) ? value : {};
+  const urls = Array.isArray(response.video_url) ? response.video_url : [];
+  const citationStrings = (values: unknown) =>
+    urls.map((_, index) => normalizeString(Array.isArray(values) ? values[index] : undefined));
+  const confidence: unknown[] = Array.isArray(response.confidence) ? response.confidence : [];
+  const quizzes = response.quizzes;
   return {
     text: normalizeString(response.text),
-    video_url: normalizeStringArray(response.video_url),
-    title: normalizeStringArray(response.title),
-    filename: normalizeStringArray(response.filename),
-    start_timestamp: normalizeStringArray(response.start_timestamp),
-    end_timestamp: normalizeStringArray(response.end_timestamp),
-    confidence: normalizeConfidenceArray(response.confidence),
+    video_url: urls.map(normalizeString),
+    title: citationStrings(response.title),
+    filename: citationStrings(response.filename),
+    start_timestamp: citationStrings(response.start_timestamp),
+    end_timestamp: citationStrings(response.end_timestamp),
+    confidence: urls.map((_, index) => isConfidence(confidence[index]) ? confidence[index] : "low"),
     type: normalizeType(response.type),
-    quizzes: Array.isArray(response.quizzes) ? response.quizzes : undefined,
-    math_data: response.math_data || undefined,
+    quizzes: Array.isArray(quizzes) && quizzes.length > 0 && quizzes.every(isQuizQuestion) ? quizzes : undefined,
+    math_data: isMathData(response.math_data) ? response.math_data : undefined,
     coding_data: response.coding_data || undefined,
   };
+}
+
+function finalChatResponse(value: unknown): RagResponse | undefined {
+  if (!isRecord(value)) return;
+  const response = normalizeRagResponse(value);
+  if (response.type === "error" || !response.text.trim()
+    || (response.type === "math" && !response.math_data)
+    || (response.type === "quiz" && !response.quizzes)) return;
+
+  const hasAlignedCitations = CITATION_FIELDS.every((key) => {
+    const field = value[key];
+    if (field === undefined) return response.video_url.length === 0;
+    return isStringArray(field) && field.length === response.video_url.length
+      && (key !== "confidence" || field.every(isConfidence));
+  });
+  if (hasAlignedCitations) return response;
 }
 
 export async function streamChat(
@@ -49,84 +98,81 @@ export async function streamChat(
   signal?: AbortSignal,
 ): Promise<void> {
   try {
-    await withTimeout(async (timeoutSignal) => {
-      const streamSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-      streamSignal.throwIfAborted();
-      const response = await authenticatedFetch("/api/v1/chat/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: streamSignal,
-      });
+    signal?.throwIfAborted();
+    const response = await authenticatedFetch("/api/v1/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    });
 
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(`Streaming request failed: ${response.status}`);
-      }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Streaming request failed: ${response.status}`);
+    }
 
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("Không đọc được luồng chat.");
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Không đọc được luồng chat.");
 
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let final: { response: RagResponse; conversationId: string } | undefined;
-      const cancelReader = () => { void reader.cancel().catch(() => {}); };
-      streamSignal.addEventListener("abort", cancelReader, { once: true });
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let final: { response: RagResponse; conversationId: string } | undefined;
+    const cancelReader = () => { void reader.cancel().catch(() => {}); };
+    signal?.addEventListener("abort", cancelReader, { once: true });
 
-      try {
-        while (true) {
-          streamSignal.throwIfAborted();
-          const { done, value } = await reader.read();
-          streamSignal.throwIfAborted();
-          if (done) break;
+    try {
+      while (true) {
+        signal?.throwIfAborted();
+        const { done, value } = await reader.read();
+        signal?.throwIfAborted();
+        if (done) break;
 
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split(/\r?\n\r?\n/);
-          buffer = frames.pop() ?? "";
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() ?? "";
 
-          for (const frame of frames) {
-            streamSignal.throwIfAborted();
-            const data = frame.split(/\r?\n/)
-              .filter((line) => line.startsWith("data:"))
-              .map((line) => line.slice(5).replace(/^ /, ""))
-              .join("\n");
-            if (!data) continue;
+        for (const frame of frames) {
+          signal?.throwIfAborted();
+          const data = frame.split(/\r?\n/)
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).replace(/^ /, ""))
+            .join("\n");
+          if (!data) continue;
 
-            if (data === "[DONE]" && final) {
-              onMetadata(final.response, final.conversationId);
-              return;
+          if (data === "[DONE]" && final) {
+            onMetadata(final.response, final.conversationId);
+            return;
+          }
+          if (data === "[DONE]") {
+            throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
+          }
+
+          const event = JSON.parse(data) as ChatStreamEvent;
+          if (event.type === "error") {
+            throw new Error(event.content || "Lỗi xử lý luồng chat.");
+          }
+          if (event.type === "metadata") {
+            const result = finalChatResponse(event.response);
+            if (final || typeof event.conversation_id !== "string" || !event.conversation_id || !result) {
+              throw new Error("Kết quả chat không hợp lệ. Vui lòng thử lại.");
             }
-            if (data === "[DONE]") {
-              throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
-            }
-
-            const event = JSON.parse(data) as ChatStreamEvent;
-            if (event.type === "error") {
-              throw new Error(event.content || "Lỗi xử lý luồng chat.");
-            }
-            if (event.type === "metadata") {
-              const result = normalizeRagResponse(event.response ?? {});
-              if (final || !event.conversation_id || result.type === "error" || !result.text.trim()) {
-                throw new Error("Kết quả chat không hợp lệ. Vui lòng thử lại.");
-              }
-              final = { response: result, conversationId: event.conversation_id };
-            } else if (event.type === "token") {
-              onToken(event.content);
-            } else if (event.type === "context") {
-              onContext(event.docs);
-            } else if (event.type === "status") {
-              onStatus(event.status);
-            }
+            final = { response: result, conversationId: event.conversation_id };
+          } else if (event.type === "token") {
+            onToken(event.content);
+          } else if (event.type === "context") {
+            onContext(event.docs);
+          } else if (event.type === "status") {
+            onStatus(event.status);
           }
         }
-
-        throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
-      } finally {
-        streamSignal.removeEventListener("abort", cancelReader);
-        cancelReader();
-        reader.releaseLock();
       }
-    });
+
+      throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
+    } finally {
+      signal?.removeEventListener("abort", cancelReader);
+      cancelReader();
+      reader.releaseLock();
+    }
   } catch (error) {
     if (!signal?.aborted) {
       onError(error instanceof Error ? error : new Error("Lỗi xử lý luồng chat."));

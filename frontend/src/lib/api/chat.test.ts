@@ -19,6 +19,79 @@ describe("normalizeRagResponse", () => {
       type: "direct",
     });
   });
+
+  it("keeps safe legacy citations and falls back to text for invalid rich metadata", () => {
+    const result = normalizeRagResponse({
+      text: "Câu trả lời [0]",
+      type: "math",
+      video_url: ["https://example.test"],
+      title: ["Bài giảng"],
+      start_timestamp: [{ invalid: true }],
+      math_data: { goal: "Giải bài toán", steps: [null] },
+    });
+    expect(result).toMatchObject({
+      text: "Câu trả lời [0]",
+      video_url: ["https://example.test"],
+      title: ["Bài giảng"],
+      start_timestamp: [""],
+      end_timestamp: [""],
+      math_data: undefined,
+    });
+  });
+});
+
+it.each([
+  { type: "math", text: "Kết quả lỗi" },
+  { type: "math", text: "Lời giải", math_data: {
+    goal: "Mục tiêu",
+    steps: [{ title: "Bước 1", content: "Nội dung" }],
+    verification: { status: "success", details: { invalid: true } },
+  } },
+  { type: "quiz", text: "Câu hỏi", quizzes: [{ question: "Hỏi?", options: [null] }] },
+  { type: "rag", text: "Trả lời [0]", video_url: ["https://example.test"], title: ["Bài giảng"] },
+])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const frame = { type: "metadata", conversation_id: "c1", response };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)));
+  const metadata = vi.fn();
+  const error = vi.fn();
+
+  try {
+    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    expect(metadata).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("lets a healthy chat stream outlive the API request timeout", async () => {
+  vi.stubEnv("VITE_API_TIMEOUT_MS", "10");
+  vi.useFakeTimers();
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  let writer!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
+  const send = (data: string) => writer.enqueue(new TextEncoder().encode(`data: ${data}\n\n`));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
+  const metadata = vi.fn();
+  const error = vi.fn();
+
+  try {
+    const request = streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    send('{"type":"token","content":"Đang trả lời"}');
+    await vi.advanceTimersByTimeAsync(20);
+    if (!error.mock.calls.length) {
+      send('{"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Đã xong"}}');
+      send("[DONE]");
+    }
+    await request;
+    expect(error).not.toHaveBeenCalled();
+    expect(metadata).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("reports an error frame from a successful HTTP streaming response", async () => {

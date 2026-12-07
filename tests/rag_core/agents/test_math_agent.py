@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
@@ -71,31 +73,17 @@ def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
         assert response[metadata_key] == []
 
 
-def test_generate_derivation_uses_fallback_for_invalid_model_output(monkeypatch):
-    monkeypatch.setattr(math_agent, "get_llm", lambda: _FakeLLM("not valid JSON"))
-    query = "Giải phương trình x + 1 = 2"
+@pytest.mark.parametrize("model_output", [
+    "not valid JSON",
+    '{"text": "Lời giải", "goal": {"invalid": true}, "steps": [{"title": "Bước 1", "content": "Nội dung"}]}',
+    '{"text": "Lời giải", "goal": "Mục tiêu", "steps": [{"title": {"invalid": true}, "content": "Nội dung"}]}',
+    '{"text": "Lời giải", "goal": "Mục tiêu", "steps": [{"title": "Bước 1", "content": {"invalid": true}}]}',
+])
+def test_generate_derivation_rejects_invalid_model_output(monkeypatch, model_output):
+    monkeypatch.setattr(math_agent, "get_llm", lambda: _FakeLLM(model_output))
 
-    result = asyncio.run(
-        math_agent.generate_derivation(
-            {
-                "query": query,
-                "is_success": False,
-                "math_result": "timeout",
-            }
-        )
-    )
-
-    response = result["response"]
-    math_data = response["math_data"]
-    assert response["type"] == "math"
-    assert math_data["goal"] == f"Giải bài toán: {query}"
-    assert query in response["text"]
-    assert len(math_data["steps"]) == 3
-    assert all({"title", "content"} <= set(step) for step in math_data["steps"])
-    assert math_data["verification"] == {
-        "status": "warning",
-        "details": "timeout",
-    }
+    with pytest.raises(ValueError):
+        asyncio.run(math_agent.generate_derivation({"query": "Giải phương trình x + 1 = 2"}))
 
 
 def test_generate_derivation_sanitizes_undefined_verification_result(monkeypatch):
