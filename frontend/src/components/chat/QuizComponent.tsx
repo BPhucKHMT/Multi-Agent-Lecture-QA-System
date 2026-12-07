@@ -7,13 +7,27 @@ interface QuizComponentProps {
   questions: QuizQuestion[];
 }
 
+const answerFocusClass = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700";
+
+function getAnswerFeedback(question: QuizQuestion, selectedAnswer?: string) {
+  if (question.question_type === "short_answer") {
+    return "Đã ghi nhận câu trả lời. Câu trả lời ngắn không được tự chấm.";
+  }
+  if (!question.correct_answer) return "Đã ghi nhận lựa chọn.";
+  return selectedAnswer === question.correct_answer
+    ? "Chính xác!"
+    : `Chưa đúng. Đáp án là: ${question.correct_answer}`;
+}
+
 export default function QuizComponent({ questions }: QuizComponentProps) {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [revealedAnswers, setRevealedAnswers] = useState<Record<number, boolean>>({});
+  const [lastSubmittedIndex, setLastSubmittedIndex] = useState<number | null>(null);
 
   const handleSelect = (qIndex: number, option: string) => {
     if (answers[qIndex]) return;
     setAnswers({ ...answers, [qIndex]: option });
+    setLastSubmittedIndex(qIndex);
   };
 
   const handleShortAnswerChange = (qIndex: number, value: string) => {
@@ -21,12 +35,15 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
   };
 
   const handleRevealAnswer = (qIndex: number) => {
+    if (revealedAnswers[qIndex] || !answers[qIndex]?.trim()) return;
     setRevealedAnswers({ ...revealedAnswers, [qIndex]: true });
+    setLastSubmittedIndex(qIndex);
   };
 
   const handleReset = () => {
     setAnswers({});
     setRevealedAnswers({});
+    setLastSubmittedIndex(null);
   };
 
   const gradableQuestions = questions.filter(
@@ -46,9 +63,19 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
       ? Boolean(revealedAnswers[index])
       : Boolean(answers[index])
   ));
+  const completionSummary = gradableQuestions.length
+    ? `Chính xác ${score}/${gradableQuestions.length} câu trắc nghiệm`
+    : "Đã hoàn thành bộ câu hỏi";
+  const lastSubmittedQuestion = lastSubmittedIndex === null ? undefined : questions[lastSubmittedIndex];
+  const announcement = lastSubmittedQuestion && lastSubmittedIndex !== null
+    ? `Câu ${lastSubmittedIndex + 1}. ${getAnswerFeedback(lastSubmittedQuestion, answers[lastSubmittedIndex])}`
+    : "";
 
   return (
     <div className="flex flex-col gap-6 py-2">
+      <div role="status" aria-atomic="true" className="sr-only">
+        {announcement && (isCompleted ? `${announcement} ${completionSummary}.` : announcement)}
+      </div>
       <div className="flex items-center justify-between border-b border-slate-200/60 pb-4">
         <div className="flex items-center gap-2">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 border border-teal-100 text-teal-600">
@@ -96,16 +123,20 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                     className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm leading-relaxed text-slate-800 outline-none transition focus:border-teal-400 focus:ring-2 focus:ring-teal-100"
                     placeholder="Nhập câu trả lời của bạn..."
                   />
-                  {!revealedAnswers[qIndex] && (
-                    <button
-                      type="button"
-                      disabled={!selectedAnswer?.trim()}
-                      onClick={() => handleRevealAnswer(qIndex)}
-                      className="min-h-10 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {q.correct_answer ? "Xem đáp án tham khảo" : "Ghi nhận câu trả lời"}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={!isRevealed && !selectedAnswer?.trim()}
+                    aria-disabled={isRevealed || undefined}
+                    tabIndex={isRevealed ? -1 : undefined}
+                    onClick={() => handleRevealAnswer(qIndex)}
+                    className={`min-h-10 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${answerFocusClass} ${
+                      isRevealed
+                        ? "cursor-not-allowed bg-slate-100 text-slate-700"
+                        : "bg-teal-700 text-white hover:bg-teal-800"
+                    }`}
+                  >
+                    {q.correct_answer ? "Xem đáp án tham khảo" : "Ghi nhận câu trả lời"}
+                  </button>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -129,9 +160,11 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                       <button
                         key={oIndex}
                         type="button"
-                        disabled={Boolean(selectedAnswer)}
+                        disabled={isRevealed && !isOptionSelected}
+                        aria-disabled={isRevealed && isOptionSelected || undefined}
+                        tabIndex={isRevealed ? -1 : undefined}
                         onClick={() => handleSelect(qIndex, option)}
-                        className={`relative flex min-h-11 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-[14.5px] font-medium transition-all duration-200 ${stateStyle} ${
+                        className={`relative flex min-h-11 items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-[14.5px] font-medium transition-all duration-200 ${answerFocusClass} ${stateStyle} ${
                           !selectedAnswer ? "active:scale-[0.98]" : ""
                         }`}
                       >
@@ -166,7 +199,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                           {questionType === "short_answer" ? (
                             <>
                               <p className="text-[12.5px] font-bold text-blue-800">
-                                Đã ghi nhận câu trả lời; không tự chấm câu trả lời ngắn.
+                                {getAnswerFeedback(q, selectedAnswer)}
                               </p>
                               {q.correct_answer && (
                                 <p className="text-[13px] leading-relaxed text-slate-700">
@@ -178,9 +211,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                             <p className={`text-[12.5px] font-bold ${
                               hasAnswer && isCorrect ? "text-emerald-800" : "text-blue-800"
                             }`}>
-                              {hasAnswer
-                                ? isCorrect ? "Chính xác!" : `Chưa đúng. Đáp án là: ${q.correct_answer}`
-                                : "Đã ghi nhận lựa chọn."}
+                              {getAnswerFeedback(q, selectedAnswer)}
                             </p>
                           )}
                           {q.explanation && (
@@ -222,9 +253,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
             <div>
               <p className="text-[10px] font-bold uppercase tracking-widest opacity-70">Kết quả tổng quan</p>
               <h4 className="text-base font-black">
-                {gradableQuestions.length
-                  ? `Chính xác ${score}/${gradableQuestions.length} câu trắc nghiệm`
-                  : "Đã hoàn thành bộ câu hỏi"}
+                {completionSummary}
               </h4>
             </div>
             {gradableQuestions.length > 0 && (
