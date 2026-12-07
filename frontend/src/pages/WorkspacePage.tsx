@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
-import { Sparkles, Loader2 } from "lucide-react";
+import { Sparkles, Loader2, Menu } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import ChatInput from "../components/chat/ChatInput";
@@ -9,6 +9,8 @@ import { useConversationStore } from "../store/conversationStore";
 import { getVideos, summarizeVideo } from "../lib/api/videos";
 import type { VideoItem } from "../types/api";
 import type { AppSection, DiscussionContext } from "../types/app";
+
+const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
 
 const SummaryLoading = () => (
   <div className="space-y-6 p-2 animate-in fade-in duration-700">
@@ -356,7 +358,20 @@ export default function WorkspacePage() {
   } = useConversationStore();
 
   const [summaryContext, setSummaryContext] = useState<DiscussionContext | null>(null);
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia(DESKTOP_MEDIA_QUERY).matches);
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const sidebarDialogRef = React.useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    const updateLayout = () => {
+      if (media.matches) sidebarDialogRef.current?.close();
+      setIsDesktop(media.matches);
+    };
+    updateLayout();
+    media.addEventListener("change", updateLayout);
+    return () => media.removeEventListener("change", updateLayout);
+  }, []);
 
   // Chuyển đổi format sessions sang format sidebar mong muốn
   const historyItems = useMemo(() => {
@@ -388,7 +403,10 @@ export default function WorkspacePage() {
     return () => window.cancelAnimationFrame(frameId);
   }, [messages]);
 
+  const closeSidebar = () => sidebarDialogRef.current?.close();
+
   const handleSectionChange = (newSection: AppSection) => {
+    closeSidebar();
     navigate(`/workspace/${newSection}`);
   };
 
@@ -397,23 +415,64 @@ export default function WorkspacePage() {
     navigate("/login");
   };
 
+  const sidebar = (
+    <ConversationSidebar
+      activeSection={activeSection}
+      onChangeSection={handleSectionChange}
+      conversationId={conversationId}
+      historyItems={historyItems}
+      onNewConversation={() => {
+        closeSidebar();
+        clearConversation();
+        setSummaryContext(null);
+      }}
+      onSelectConversation={(id) => {
+        closeSidebar();
+        void switchSession(id);
+      }}
+      onClose={isDesktop ? undefined : closeSidebar}
+    />
+  );
+
   return (
-    <div className="relative z-10 flex h-screen overflow-hidden bg-slate-100/40">
-      <ConversationSidebar
-        activeSection={activeSection}
-        onChangeSection={handleSectionChange}
-        conversationId={conversationId}
-        historyItems={historyItems}
-        onNewConversation={() => { clearConversation(); setSummaryContext(null); }}
-        onSelectConversation={(id) => switchSession(id)}
-      />
+    <div className="relative z-10 flex h-screen overflow-hidden bg-slate-100/40 supports-[height:100dvh]:h-dvh">
+      {isDesktop ? (
+        <div className="w-[340px] shrink-0">{sidebar}</div>
+      ) : (
+        <dialog
+          ref={sidebarDialogRef}
+          id="workspace-navigation"
+          aria-label="Điều hướng không gian PUQ"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeSidebar();
+          }}
+          className="fixed inset-y-0 left-0 right-auto m-0 h-full max-h-none w-[calc(100%-2rem)] max-w-[340px] bg-white p-0 shadow-xl backdrop:bg-slate-900/40 supports-[height:100dvh]:h-dvh"
+        >
+          {sidebar}
+        </dialog>
+      )}
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-slate-200/50 bg-white/30 px-8 backdrop-blur-2xl">
-          <div className="flex items-center gap-4">
-            <h2 className="font-['Plus_Jakarta_Sans',sans-serif] text-[1.1rem] font-bold text-slate-800">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200/50 bg-white/30 px-3 backdrop-blur-2xl sm:h-[72px] sm:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+            {!isDesktop && (
+              <button
+                type="button"
+                aria-label="Mở điều hướng"
+                aria-haspopup="dialog"
+                aria-controls="workspace-navigation"
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  sidebarDialogRef.current?.showModal();
+                }}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/80 text-slate-600 shadow-sm transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600"
+              >
+                <Menu aria-hidden="true" className="h-5 w-5" />
+              </button>
+            )}
+            <h2 className="font-['Plus_Jakarta_Sans',sans-serif] text-base font-bold leading-tight text-slate-800 sm:text-[1.1rem]">
               {activeSection === "chatspace" ? "Chatspace" : "Trung tâm tóm tắt"}
             </h2>
-            <div className="flex items-center gap-2 rounded-full border border-slate-200/60 bg-white/60 px-3 py-1 shadow-sm">
+            <div className="hidden items-center gap-2 rounded-full border border-slate-200/60 bg-white/60 px-3 py-1 shadow-sm sm:flex">
               <span className="relative flex h-2 w-2">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
@@ -421,24 +480,25 @@ export default function WorkspacePage() {
               <p className="puq-mono text-[11px] font-semibold text-slate-500">ID: {conversationId.split("-")[0]}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
               onClick={() => navigate("/gateway")}
-              className="flex items-center gap-2 rounded-xl border border-transparent bg-white/80 px-4 py-2 text-[13px] font-semibold text-slate-600 shadow-sm transition hover:border-slate-200 hover:bg-white active:scale-95"
+              aria-label="Không gian"
+              className="flex h-11 w-11 items-center justify-center gap-2 rounded-xl border border-transparent bg-white/80 text-[13px] font-semibold text-slate-600 shadow-sm transition hover:border-slate-200 hover:bg-white active:scale-95 sm:h-auto sm:w-auto sm:px-4 sm:py-2"
             >
-              <svg className="h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg aria-hidden="true" className="h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
               </svg>
-              Không gian
+              <span className="hidden sm:inline">Không gian</span>
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="flex h-[36px] w-[36px] items-center justify-center rounded-xl bg-slate-200/50 text-slate-500 transition hover:bg-red-50 hover:text-red-500 active:scale-95"
+              className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-200/50 text-slate-500 transition hover:bg-red-50 hover:text-red-500 active:scale-95 sm:h-9 sm:w-9"
               title="Đăng xuất"
             >
-              <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
               </svg>
             </button>
@@ -496,7 +556,7 @@ export default function WorkspacePage() {
                   </div>
                 ) : null}
 
-                <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
+                <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-8">
                   {summaryContext ? (
                     <div className="mx-auto max-w-4xl mb-4 rounded-xl border border-cyan-200 bg-cyan-50/50 p-4 text-sm text-cyan-900 shadow-sm backdrop-blur-sm">
                       <div className="flex items-center gap-2 mb-1">
@@ -511,7 +571,7 @@ export default function WorkspacePage() {
                     <MessageList messages={messages} isLoading={isLoading} streamingStatus={streamingStatus} />
                   </div>
                 </div>
-                <div className="w-full max-w-4xl mx-auto px-6 pb-8 pt-2">
+                <div className="mx-auto w-full max-w-4xl px-3 pb-4 pt-2 sm:px-6 sm:pb-8 [&_input]:min-w-0">
                   <ChatInput
                     disabled={isLoading}
                     onSubmit={sendPrompt}
