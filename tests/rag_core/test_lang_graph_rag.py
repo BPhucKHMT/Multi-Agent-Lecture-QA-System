@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -8,12 +9,14 @@ import httpx
 
 
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
-from src.rag_core import lang_graph_rag
+from src.generation import jev_router
+from src.rag_core import lang_graph_rag, resource_manager
 from src.rag_core.state import State
 
 class FakeLLM:
@@ -28,7 +31,7 @@ class FakeLLM:
 
 class FailingLLM:
     async def ainvoke(self, messages, **kwargs):
-        raise AssertionError("Luna fallback should not run when Jev succeeds")
+        pytest.fail("Luna fallback should not run when Jev succeeds")
 
 
 @pytest.fixture(autouse=True)
@@ -96,22 +99,90 @@ def test_jev_supervisor_routes_to_agent_when_available(monkeypatch):
     }]
 
 
-def test_luna_legacy_tutor_call_keeps_missing_expansion_default(monkeypatch):
-    fake_luna = FakeLLM(tool_calls=[{
-        "name": "AskTutor",
-        "args": {"query": "linear regression là gì"},
-        "id": "luna-call-1",
-    }])
+@pytest.mark.parametrize(
+    ("jev_answer", "fallback_args", "query", "expected_expand"),
+    [
+        pytest.param({"choice": "skip"}, None, "decision tree là gì", False, id="skip"),
+        pytest.param({"choice": "expand"}, None, "nó khác cái trên thế nào", True, id="expand"),
+        pytest.param({}, None, "nó khác cái trên thế nào", True, id="invalid-jev-choice"),
+        pytest.param(None, None, "nó khác cái trên thế nào", True, id="missing-jev-choice"),
+        pytest.param(
+            None, {"expand_query": False}, "nó khác cái trên thế nào", True, id="fallback-false"
+        ),
+        pytest.param(None, {}, "nó khác cái trên thế nào", True, id="fallback-missing"),
+    ],
+)
+def test_workflow_applies_tutor_expansion_policy(
+    monkeypatch, jev_answer, fallback_args, query, expected_expand
+):
+    prior_question = "Random forest là gì?"
+    prior_answer = "Random forest kết hợp nhiều cây quyết định."
+    messages = [
+        HumanMessage(content=prior_question),
+        AIMessage(content=prior_answer),
+        HumanMessage(content=query),
+    ]
+    history = f"User: {prior_question}\nAssistant: {prior_answer}\n"
+    jev_requests = []
+    context_calls = []
+    answer_calls = []
+
+    def respond(request):
+        jev_requests.append(json.loads(request.content))
+        if fallback_args is not None:
+            return httpx.Response(429)
+        answers = {"route": {"choice": "AskTutor"}}
+        if jev_answer is not None:
+            answers["query_expansion"] = jev_answer
+        return httpx.Response(200, json={"answers": answers})
+
+    async def reject_live_request(_transport, _request):
+        pytest.fail("Graph fixtures must handle all HTTP requests")
+
+    class FakeRagCore:
+        async def get_context(self, query, *, chat_history, expand_query):
+            context_calls.append((query, chat_history, expand_query))
+            return "[]"
+
+        def get_answer_chain(self):
+            def answer(inputs):
+                answer_calls.append(inputs)
+                return AIMessage(content='{"text": "Câu trả lời mẫu."}')
+
+            return RunnableLambda(answer)
+
+    fake_luna = FailingLLM()
+    if fallback_args is not None:
+        fake_luna = FakeLLM(tool_calls=[{
+            "name": "AskTutor",
+            "args": {"query": query, **fallback_args},
+            "id": "luna-call-1",
+        }])
+
+    monkeypatch.setenv("EXPERIENTIAL_API_KEY", "xpl-unit-test")
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reject_live_request)
+    monkeypatch.setattr(lang_graph_rag, "route_with_jev", jev_router.route_with_jev)
     monkeypatch.setattr(lang_graph_rag, "supervisor_llm", fake_luna)
+    monkeypatch.setattr(resource_manager, "get_rag_core", FakeRagCore)
 
-    result = asyncio.run(lang_graph_rag.node_supervisor({
-        "messages": [HumanMessage(content="linear regression là gì")]
-    }))
+    async def run_workflow():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            monkeypatch.setattr(jev_router, "_jev_http_client", client)
+            return await lang_graph_rag.workflow.ainvoke({"messages": messages})
 
-    assert result["tool_calls"] == [{
-        "name": "AskTutor",
-        "args": {"query": "linear regression là gì"},
-    }]
+    result = asyncio.run(run_workflow())
+
+    assert len(jev_requests) == 1
+    assert jev_requests[0]["state"] == {
+        "current_request": query,
+        "conversation_history": [
+            {"role": "user", "content": prior_question},
+            {"role": "assistant", "content": prior_answer},
+        ],
+    }
+    assert context_calls == [(query, history, expected_expand)]
+    assert answer_calls == [{"context": "[]", "question": query, "chat_history": history}]
+    assert result["response"]["type"] == "rag"
 
 def test_jev_error_falls_back_to_luna_tool_call(monkeypatch):
     fake_luna = FakeLLM(tool_calls=[{

@@ -209,18 +209,33 @@ def test_tutor_route_maps_query_expansion_in_same_jev_request(
     }
 
 
-def test_tutor_route_requires_query_expansion_answer(monkeypatch):
-    _mock_experiential(
-        monkeypatch,
-        {"answers": {"route": _choice("AskTutor")}},
-    )
+@pytest.mark.parametrize(
+    "expansion_answer",
+    [
+        pytest.param({}, id="missing"),
+        pytest.param({"query_expansion": "skip"}, id="malformed-answer"),
+        pytest.param({"query_expansion": _choice("unknown")}, id="unknown-choice"),
+        pytest.param({"query_expansion": {"choice": ["skip"]}}, id="malformed-choice"),
+    ],
+)
+def test_tutor_route_defaults_to_expand_for_missing_or_invalid_decisions(
+    monkeypatch, expansion_answer
+):
+    requests, _ = _mock_experiential(monkeypatch, {
+        "answers": {"route": _choice("AskTutor"), **expansion_answer},
+    })
 
-    with pytest.raises(ValueError, match="query_expansion"):
-        asyncio.run(jev_router.route_with_jev(
-            "CNN là gì",
-            [],
-            {"AskTutor": "Kiến thức bài giảng"},
-        ))
+    decision = asyncio.run(jev_router.route_with_jev(
+        "CNN là gì",
+        [],
+        {"AskTutor": "Kiến thức bài giảng"},
+    ))
+
+    assert decision == {
+        "name": "AskTutor",
+        "args": {"query": "CNN là gì", "expand_query": True},
+    }
+    assert len(requests) == 1
 
 
 def test_experiential_systemone_maps_quiz_answers_and_noul_flags(monkeypatch):

@@ -298,7 +298,9 @@ async def node_supervisor(
         if hasattr(response, "tool_calls") and response.tool_calls:
             for tool_call in response.tool_calls:
                 args = tool_call["args"] or {}
-                if tool_call["name"] == "GenerateQuiz":
+                if tool_call["name"] == "AskTutor":
+                    args = {**args, "expand_query": True}
+                elif tool_call["name"] == "GenerateQuiz":
                     if "num_questions" not in args and "number_of_questions" in args:
                         args["num_questions"] = args.get("number_of_questions")
                 tool_calls.append({"name": tool_call["name"], "args": args})

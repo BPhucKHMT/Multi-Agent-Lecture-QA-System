@@ -286,10 +286,9 @@ async def route_with_jev(
         if route == "GenerateQuiz":
             args = _quiz_tool_args(input_text, answers)
         elif route == "AskTutor":
-            args["expand_query"] = (
-                _choice(answers, "query_expansion", QUERY_EXPANSION_CHOICES)
-                == "expand"
-            )
+            expansion = answers.get("query_expansion")
+            choice = expansion.get("choice") if isinstance(expansion, dict) else None
+            args["expand_query"] = choice != "skip"
         outcome = "success"
     except httpx.HTTPStatusError as error:
         outcome = "http_429" if error.response.status_code == 429 else "http_other"
