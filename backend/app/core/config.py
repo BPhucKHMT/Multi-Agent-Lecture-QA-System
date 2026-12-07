@@ -38,12 +38,6 @@ class Settings(BaseSettings):
         os.getenv("SEMANTIC_CACHE_KEYWORD_OVERLAP", "0.55")
     )
     SEMANTIC_CACHE_TTL_SECONDS: int = int(os.getenv("SEMANTIC_CACHE_TTL_SECONDS", "86400"))
-    SEMANTIC_CACHE_PREWARM_ENABLED: bool = (
-        os.getenv("SEMANTIC_CACHE_PREWARM_ENABLED", "True").lower() == "true"
-    )
-    SEMANTIC_CACHE_PREWARM_LIMIT: int = int(
-        os.getenv("SEMANTIC_CACHE_PREWARM_LIMIT", "1000")
-    )
 
     # --- OpenAI ---
     OPENAI_API_KEY: str = os.getenv("myAPIKey", "")

@@ -27,16 +27,18 @@ Load history từ PostgreSQL
   ↓
 Lưu user message
   ↓
-Check Redis semantic cache
-  ├─ Hit: stream cached response + lưu assistant
+Tra cache theo ngữ cảnh
+  ├─ Hit: stream token đã cache → lưu assistant → kết thúc SSE
   └─ Miss: gọi LangGraph workflow
           ↓
       Stream tokens/context/status
           ↓
       Lưu assistant response
           ↓
-      Ghi Redis nếu cacheable
+      Áp dụng điều kiện ghi cache
 ```
+
+Xem [quy tắc cache chat](../core/cache/README.md) để biết cách xác định ngữ cảnh và điều kiện ghi.
 
 ---
 

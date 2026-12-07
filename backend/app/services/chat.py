@@ -34,7 +34,7 @@ from src.shared.metrics import (
 from src.shared.observability import get_langfuse_client, trace_content_enabled
 from backend.app.models.user import ChatHistory
 from backend.app.core.config import settings
-from backend.app.core.cache.semantic import SemanticCache
+from backend.app.core.cache.semantic import SemanticCache, conversation_cache_scope
 
 SEMANTIC_CACHE_ENABLED = settings.SEMANTIC_CACHE_ENABLED
 
@@ -416,13 +416,21 @@ async def _generate_chat_stream(
         db.commit()
 
     # 3. Kiểm tra Semantic Cache sau khi DB đã có câu hỏi user
+    cache_scope = None
     cache_provider = None
     cached_resp = None
+    query_vector = None
     with _request_stage(trace_client, "semantic_cache_get"):
         if SEMANTIC_CACHE_ENABLED and redis_client:
-            telemetry.cache = "miss"
-            cache_provider = SemanticCache(redis_client)
-            cached_resp = await cache_provider.get(user_message)
+            cache_scope = conversation_cache_scope(user_id, session_id, langchain_messages[:-1])
+            if cache_scope:
+                telemetry.cache = "miss"
+                try:
+                    cache_provider = await asyncio.to_thread(SemanticCache, redis_client)
+                    cached_resp, query_vector = await cache_provider.get(user_message, scope=cache_scope)
+                except Exception as error:
+                    logger.warning("Không thể dùng semantic cache (%s)", type(error).__name__)
+                    cache_provider = None
 
     if cached_resp:
         telemetry.cache = "hit"
@@ -561,9 +569,11 @@ async def _generate_chat_stream(
                     db.add(assistant_chat)
                     db.commit()
 
-            if cache_provider and final_response.get("text"):
+            if cache_provider and cache_scope and query_vector is not None and final_response.get("text"):
                 with _request_stage(trace_client, "semantic_cache_set"):
-                    await cache_provider.set(user_message, final_response)
+                    await cache_provider.set(
+                        user_message, final_response, scope=cache_scope, query_vector=query_vector
+                    )
         telemetry.complete(final_response)
 
         with _request_stage(trace_client, "sse_finalize"):

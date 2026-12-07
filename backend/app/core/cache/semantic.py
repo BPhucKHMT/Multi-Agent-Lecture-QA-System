@@ -12,17 +12,18 @@ import hashlib
 import json
 import logging
 import re
-import time
 import uuid
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
-from functools import lru_cache
+from threading import Lock
 from typing import Any, Optional
 
 import numpy as np
 import redis
+from langchain_core.messages import BaseMessage
 from langchain_openai import OpenAIEmbeddings
-from redis.commands.search.field import NumericField, TagField, TextField, VectorField
+from redis.commands.search.field import TagField, TextField, VectorField
 try:
     from redis.commands.search.indexDefinition import IndexDefinition, IndexType
 except ModuleNotFoundError:
@@ -34,19 +35,66 @@ from src.shared.observability import get_langfuse_client
 
 logger = logging.getLogger(__name__)
 
-@lru_cache(maxsize=4)
-def _get_openai_embeddings(model_name: str, api_key: str):
-    return OpenAIEmbeddings(model=model_name, openai_api_key=api_key)
+# Lệnh HSET thiếu đối số kiểm tra quyền và maxmemory trước EXPIRE mà không sửa hash.
+# EXPIRE chạy trước khi ghi dữ liệu để lỗi quyền không để lại hash thiếu TTL.
+_WRITE_CACHE_ITEM = """
+if redis.replicate_commands then
+    redis.replicate_commands()
+end
+local key = KEYS[1]
+local probe = redis.pcall('HSET', key, 'quality_status', '', 'quality_status')
+if probe.err ~= "ERR wrong number of arguments for 'hset' command" then
+    return probe
+end
+local was_present = redis.call('EXPIRE', key, ARGV[1])
+redis.call('HSET', key, unpack(ARGV, 2))
+if was_present == 0 then
+    redis.call('EXPIRE', key, ARGV[1])
+end
+return 1
+"""
 
 
-@lru_cache(maxsize=4)
-def _get_local_embeddings(model_name: str, device: str):
-    from langchain_community.embeddings import HuggingFaceEmbeddings
+def conversation_cache_scope(
+    user_id: uuid.UUID | str, session_id: str, history: Sequence[BaseMessage]
+) -> str | None:
+    """Tạo scope từ tài khoản, hội thoại và lịch sử đã đưa vào workflow."""
+    if not isinstance(user_id, (uuid.UUID, str)) or not user_id or not session_id:
+        return None
+    context = [(message.type, message.content) for message in history]
+    data = json.dumps([str(user_id), session_id, context], separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
-    return HuggingFaceEmbeddings(
-        model_name=model_name,
-        model_kwargs={"device": device},
-    )
+
+_embeddings_lock = Lock()
+_shared_embeddings: dict[tuple[str, str | None, str | None], Any] = {}
+
+
+def _get_embeddings(
+    model_name: str, *, api_key: str | None = None, device: str | None = None
+) -> Any:
+    key = (model_name, api_key, device)
+    embeddings = _shared_embeddings.get(key)
+    if embeddings is not None:
+        return embeddings
+
+    with _embeddings_lock:
+        embeddings = _shared_embeddings.get(key)
+        if embeddings is None:
+            if device is None:
+                embeddings = OpenAIEmbeddings(model=model_name, openai_api_key=api_key)
+            else:
+                from langchain_community.embeddings import HuggingFaceEmbeddings
+
+                logger.info(
+                    "🧠 Khởi tạo local Semantic Cache Embeddings (%s) trên %s...", model_name, device
+                )
+                embeddings = HuggingFaceEmbeddings(
+                    model_name=model_name, model_kwargs={"device": device}
+                )
+            _shared_embeddings[key] = embeddings
+        return embeddings
+
 
 CONTEXT_DEPENDENT_PATTERNS = (
     "câu trên",
@@ -111,7 +159,6 @@ INTENT_MARKERS = {
 @dataclass(frozen=True)
 class CacheDecision:
     allowed: bool
-    scope: str
     reason: str
 
 
@@ -126,9 +173,8 @@ class CandidateDecision:
 class SemanticCache:
     """Semantic cache dùng Redis Stack vector search."""
 
-    index_name = "idx:semantic_cache"
-    item_prefix = "semantic_cache:item:"
-    exact_prefix = "semantic_cache:exact:"
+    index_name = "idx:semantic_cache:v2"
+    item_prefix = "semantic_cache:v2:item:"
 
     def __init__(self, redis_client: redis.Redis):
         self.redis = redis_client
@@ -139,20 +185,15 @@ class SemanticCache:
         )
 
         if self._uses_openai_embeddings:
-            self.embeddings = _get_openai_embeddings(
+            self.embeddings = _get_embeddings(
                 self.model_name,
-                settings.OPENAI_API_KEY,
+                api_key=settings.OPENAI_API_KEY,
             )
         else:
             import torch
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
-            logger.info(
-                "🧠 Khởi tạo local Semantic Cache Embeddings (%s) trên %s...",
-                self.model_name,
-                device,
-            )
-            self.embeddings = _get_local_embeddings(self.model_name, device)
+            self.embeddings = _get_embeddings(self.model_name, device=device)
 
     def ensure_index(self) -> None:
         """Tạo Redis Stack index nếu chưa tồn tại."""
@@ -167,7 +208,6 @@ class SemanticCache:
             TagField("quality_status"),
             TagField("cache_scope"),
             TagField("response_type"),
-            NumericField("created_at"),
             VectorField(
                 "embedding",
                 "HNSW",
@@ -181,22 +221,22 @@ class SemanticCache:
         definition = IndexDefinition(prefix=[self.item_prefix], index_type=IndexType.HASH)
         self.redis.ft(self.index_name).create_index(schema, definition=definition)
 
-    def _get_sync(self, prompt: str) -> Optional[dict[str, Any]]:
+    def _get_sync(self, prompt: str, scope: str) -> tuple[dict[str, Any] | None, np.ndarray | None]:
         """Tìm response cache đồng bộ để chạy ngoài event loop."""
+        query_vector = None
         try:
-            normalized = normalize_query(prompt)
-            exact_hit = self._get_exact(normalized)
-            if exact_hit:
-                return exact_hit
-
             lookup_decision = is_cache_lookup_allowed(prompt)
-            if not lookup_decision.allowed:
-                return None
+            if not scope or not lookup_decision.allowed:
+                return None, None
+
+            exact_hit = self._get_exact(normalize_query(prompt), scope)
+            if exact_hit:
+                return exact_hit, None
 
             query_vector = self._embed(prompt)
-            candidates = self._search_candidates(query_vector)
+            candidates = self._search_candidates(query_vector, scope)
             for candidate in candidates:
-                decision = should_use_candidate(prompt, candidate)
+                decision = should_use_candidate(prompt, candidate, scope)
                 if decision.hit:
                     response = candidate["response_json"]
                     response.setdefault("metadata", {})
@@ -210,72 +250,67 @@ class SemanticCache:
                             "cache_item_key": candidate["item_key"],
                         }
                     )
-                    return response
-            return None
+                    return response, None
         except Exception as exc:
             logger.warning("Semantic cache lookup failed: %s", exc)
-            return None
+        return None, query_vector
 
-    async def get(self, prompt: str) -> Optional[dict[str, Any]]:
-        return await asyncio.to_thread(self._get_sync, prompt)
+    async def get(self, prompt: str, *, scope: str) -> tuple[dict[str, Any] | None, np.ndarray | None]:
+        return await asyncio.to_thread(self._get_sync, prompt, scope)
 
     async def set(
         self,
         prompt: str,
         response: dict[str, Any],
+        *,
+        scope: str,
+        query_vector: np.ndarray,
         expire: Optional[int] = None,
     ) -> None:
         """Lưu Q/A cache nếu vượt quality/cacheability filter."""
-        await asyncio.to_thread(self.set_sync, prompt, response, expire)
+        await asyncio.to_thread(
+            self.set_sync, prompt, response, scope=scope, query_vector=query_vector, expire=expire
+        )
 
     def set_sync(
         self,
         prompt: str,
         response: dict[str, Any],
+        *,
+        scope: str,
+        query_vector: np.ndarray,
         expire: Optional[int] = None,
     ) -> None:
         """Lưu Q/A cache bằng Redis sync client."""
         try:
-            if not is_response_cacheable(prompt, response):
+            ttl = settings.SEMANTIC_CACHE_TTL_SECONDS if expire is None else expire
+            if not scope or ttl <= 0 or not is_response_cacheable(prompt, response):
                 return
 
             self.ensure_index()
-            normalized = normalize_query(prompt)
-            item_key = f"{self.item_prefix}{uuid.uuid4()}"
-            exact_key = self._exact_key(normalized)
+            item_key = self._exact_key(normalize_query(prompt), scope)
             response_json = json.dumps(response, ensure_ascii=False)
-            vector = self._embed(prompt).tobytes()
-            now = int(time.time())
-            ttl = expire or settings.SEMANTIC_CACHE_TTL_SECONDS
 
             mapping = {
                 "prompt": prompt,
-                "normalized_prompt": normalized,
                 "response_json": response_json,
                 "response_text": response.get("text", ""),
                 "response_type": response.get("type", "rag"),
-                "cache_scope": "global",
+                "cache_scope": scope,
                 "cacheable": "true",
                 "quality_status": "ok",
-                "created_at": now,
-                "embedding": vector,
+                "embedding": query_vector.tobytes(),
             }
-            self.redis.hset(item_key, mapping=mapping)
-            self.redis.setex(exact_key, ttl, item_key)
-            self.redis.expire(item_key, ttl)
+            fields = [element for pair in mapping.items() for element in pair]
+            self.redis.eval(_WRITE_CACHE_ITEM, 1, item_key, ttl, *fields)
         except Exception as exc:
             logger.warning("Semantic cache write failed: %s", exc)
 
-    def _get_exact(self, normalized_prompt: str) -> Optional[dict[str, Any]]:
-        item_key = self.redis.get(self._exact_key(normalized_prompt))
-        if not item_key:
-            return None
-        if isinstance(item_key, bytes):
-            item_key = item_key.decode("utf-8")
-
+    def _get_exact(self, normalized_prompt: str, scope: str) -> Optional[dict[str, Any]]:
+        item_key = self._exact_key(normalized_prompt, scope)
         payload = self.redis.hgetall(item_key)
         candidate = parse_candidate_payload(item_key, payload)
-        if not candidate or not is_candidate_usable(candidate):
+        if not candidate or not is_candidate_usable(candidate, scope):
             return None
 
         response = candidate["response_json"]
@@ -290,12 +325,13 @@ class SemanticCache:
         )
         return response
 
-    def _search_candidates(self, query_vector: np.ndarray) -> list[dict[str, Any]]:
+    def _search_candidates(self, query_vector: np.ndarray, scope: str) -> list[dict[str, Any]]:
         self.ensure_index()
         top_k = max(1, settings.SEMANTIC_CACHE_TOP_K)
         query = (
             Query(
-                f"(@quality_status:{{ok}} @cache_scope:{{global}})=>[KNN {top_k} @embedding $vector AS distance]"
+                f"(@quality_status:{{ok}} @cache_scope:{{$scope}})=>"
+                f"[KNN {top_k} @embedding $vector AS distance]"
             )
             .sort_by("distance")
             .return_fields(
@@ -313,10 +349,12 @@ class SemanticCache:
         )
         result = self.redis.ft(self.index_name).search(
             query,
-            query_params={"vector": query_vector.tobytes()},
+            query_params={"scope": scope, "vector": query_vector.tobytes()},
         )
         candidates = []
         for doc in result.docs:
+            if not doc.id.startswith(f"{self.item_prefix}{scope}:"):
+                continue
             payload = doc.__dict__.copy()
             payload.pop("payload", None)
             candidate = parse_candidate_payload(doc.id, payload)
@@ -354,9 +392,9 @@ class SemanticCache:
                 )
         return vector
 
-    def _exact_key(self, normalized_prompt: str) -> str:
+    def _exact_key(self, normalized_prompt: str, scope: str) -> str:
         digest = hashlib.sha256(normalized_prompt.encode("utf-8")).hexdigest()
-        return f"{self.exact_prefix}{digest}"
+        return f"{self.item_prefix}{scope}:{digest}"
 
 
 def normalize_query(query: str) -> str:
@@ -367,14 +405,14 @@ def normalize_query(query: str) -> str:
 def is_cache_lookup_allowed(query: str) -> CacheDecision:
     normalized = normalize_query(query)
     if len(normalized) < 8:
-        return CacheDecision(False, "none", "too_short")
+        return CacheDecision(False, "too_short")
     if "```" in query:
-        return CacheDecision(False, "none", "contains_code_block")
+        return CacheDecision(False, "contains_code_block")
     if any(pattern in normalized for pattern in CONTEXT_DEPENDENT_PATTERNS):
-        return CacheDecision(False, "none", "context_dependent")
+        return CacheDecision(False, "context_dependent")
     if any(pattern in normalized for pattern in GENERATIVE_PATTERNS):
-        return CacheDecision(False, "none", "generative_request")
-    return CacheDecision(True, "global", "general_question")
+        return CacheDecision(False, "generative_request")
+    return CacheDecision(True, "general_question")
 
 
 def is_response_cacheable(prompt: str, response: dict[str, Any]) -> bool:
@@ -428,17 +466,19 @@ def decode_redis_value(value: Any) -> Any:
     return value
 
 
-def is_candidate_usable(candidate: dict[str, Any]) -> bool:
+def is_candidate_usable(candidate: dict[str, Any], scope: str) -> bool:
     return (
         candidate.get("quality_status") == "ok"
         and candidate.get("cacheable") is True
-        and candidate.get("cache_scope") == "global"
+        and candidate.get("cache_scope") == scope
         and bool(candidate.get("response_text"))
     )
 
 
-def should_use_candidate(new_query: str, candidate: dict[str, Any]) -> CandidateDecision:
-    if not is_candidate_usable(candidate):
+def should_use_candidate(
+    new_query: str, candidate: dict[str, Any], scope: str
+) -> CandidateDecision:
+    if not is_candidate_usable(candidate, scope):
         return CandidateDecision(False, "candidate_not_usable")
 
     similarity = candidate.get("similarity", 0.0)
