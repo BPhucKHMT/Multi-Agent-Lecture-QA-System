@@ -27,7 +27,7 @@ async def chat_stream(
     Endpoint streaming hội thoại AI (SSE).
     Yêu cầu: Access Token hợp lệ.
     """
-    session_id = body.conversation_id or str(uuid.uuid4())
+    session_id = body.conversation_id or body.turn_id or str(uuid.uuid4())
     
     return StreamingResponse(
         chat_service.generate_chat_stream(
@@ -35,7 +35,8 @@ async def chat_stream(
             user_id=current_user.id,
             session_id=session_id,
             user_message=body.user_message,
-            redis_client=redis_client
+            redis_client=redis_client,
+            turn_id=body.turn_id,
         ),
         media_type="text/event-stream",
         headers={

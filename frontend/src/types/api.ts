@@ -3,6 +3,7 @@ import type { RagResponse } from "./rag";
 export type ChatRequest = {
   conversation_id: string;
   user_message: string;
+  turn_id?: string;
 };
 
 type ChatStreamTokenEvent = {

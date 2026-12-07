@@ -4,7 +4,7 @@ Pydantic schemas cho Backend (Auth, Chat, Video, Summary).
 - Kiểm tra tính hợp lệ của dữ liệu và chuyển đổi dữ liệu giữa Client và Server
 """
 
-from pydantic import BaseModel, EmailStr, AnyHttpUrl
+from pydantic import BaseModel, EmailStr, AnyHttpUrl, Field
 from pydantic import field_validator, model_validator
 import uuid
 from datetime import datetime
@@ -112,7 +112,8 @@ class VideoSummaryResponse(BaseModel):
 
 class ChatRequest(BaseModel):
     user_message: str
-    conversation_id: Optional[str] = None
+    conversation_id: Optional[str] = Field(default=None, max_length=100)
+    turn_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
 
     @field_validator("user_message")
     @classmethod

@@ -120,66 +120,75 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const inFlightLockRef = useRef(false);
   const requestTokenRef = useRef(0);
 
+  const streamControllerRef = useRef<AbortController | null>(null);
+
+  const invalidateRequest = useCallback(() => {
+    requestTokenRef.current += 1;
+    streamControllerRef.current?.abort();
+    streamControllerRef.current = null;
+    inFlightLockRef.current = false;
+  }, []);
+
+  const clearConversation = useCallback(() => {
+    invalidateRequest();
+    setMessages([]);
+    setIsLoading(false);
+    setStreamingStatus(null);
+    setError(null);
+    setFailedPromptState(null);
+    setConversationId(createConversationId());
+  }, [invalidateRequest]);
+
   const refreshSessions = useCallback(async () => {
+    const requestToken = requestTokenRef.current;
     try {
       const data = await fetchChatSessions();
-      setSessions(data);
+      if (requestToken === requestTokenRef.current) setSessions(data);
     } catch (err) {
-      console.error("Failed to fetch sessions:", err);
+      if (requestToken === requestTokenRef.current) console.error("Failed to fetch sessions:", err);
     }
   }, []);
 
-  const switchSession = useCallback(async (sessionId: string) => {
-    if (inFlightLockRef.current) return;
+  const loadConversation = useCallback(async (sessionId?: string) => {
+    clearConversation();
+    const requestToken = requestTokenRef.current;
+    inFlightLockRef.current = true;
     setIsLoading(true);
     setStreamingStatus("Đang tải cuộc hội thoại...");
     try {
+      if (sessionId === undefined) {
+        setSessions([]);
+        const data = await fetchChatSessions();
+        if (requestToken !== requestTokenRef.current) return;
+        setSessions(data);
+        sessionId = data[0]?.session_id;
+      }
+      if (sessionId === undefined) return;
+
       const history = await fetchChatHistory(sessionId);
-      const formattedMessages: ConversationMessage[] = history.map((h: any) => ({
+      if (requestToken !== requestTokenRef.current) return;
+      setConversationId(sessionId);
+      setMessages(history.map((h) => ({
         id: h.id,
         role: h.role,
         content: h.content,
-        response: h.metadata_json
-      }));
-      setMessages(formattedMessages);
-      setConversationId(sessionId);
-    } catch (err) {
-      console.error("Failed to switch session:", err);
-      setError("Không thể tải cuộc hội thoại này.");
+        response: h.metadata_json,
+      })));
+    } catch {
+      if (requestToken === requestTokenRef.current) setError("Không thể tải cuộc hội thoại này.");
     } finally {
-      setIsLoading(false);
-      setStreamingStatus(null);
-    }
-  }, []);
-
-  // Tải dữ liệu ban đầu
-  useEffect(() => {
-    const init = async () => {
-      const token = localStorage.getItem("access_token");
-      if (!token) return;
-
-      await refreshSessions();
-      
-      try {
-        const history = await fetchChatHistory();
-        if (history && history.length > 0) {
-          const lastMsg = history[history.length - 1];
-          setConversationId(lastMsg.session_id);
-          
-          const formattedMessages: ConversationMessage[] = history.map((h: any) => ({
-            id: h.id,
-            role: h.role,
-            content: h.content,
-            response: h.metadata_json
-          }));
-          setMessages(formattedMessages);
-        }
-      } catch (err) {
-        console.error("Failed to load initial history:", err);
+      if (requestToken === requestTokenRef.current) {
+        inFlightLockRef.current = false;
+        setIsLoading(false);
+        setStreamingStatus(null);
       }
-    };
-    init();
-  }, [refreshSessions]);
+    }
+  }, [clearConversation]);
+
+  useEffect(() => {
+    if (localStorage.getItem("access_token")) void loadConversation();
+    return invalidateRequest;
+  }, [invalidateRequest, loadConversation]);
 
   const sendPrompt = useCallback(
     async (prompt: string, retryPayload?: ChatRequest) => {
@@ -190,6 +199,8 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
 
       inFlightLockRef.current = true;
       const requestToken = ++requestTokenRef.current;
+      const controller = new AbortController();
+      streamControllerRef.current = controller;
 
       const optimisticUserMessage: ConversationMessage = {
         id: createMessageId("user"),
@@ -201,6 +212,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       const payload: ChatRequest = retryPayload ?? {
         conversation_id: conversationId,
         user_message: userPrompt,
+        turn_id: createConversationId(),
       };
 
       const assistantMessageId = createMessageId("assistant");
@@ -221,12 +233,11 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       try {
         let isFirstToken = true;
         let hasReceivedVisibleToken = false;
-        let hasFinalMetadata = false;
 
         await streamChat(
           payload,
           (token) => {
-            if (requestToken !== requestTokenRef.current || hasFinalMetadata) return;
+            if (requestToken !== requestTokenRef.current) return;
             if (isFirstToken && hasVisibleStreamToken(token)) {
               setIsLoading(false);
               isFirstToken = false;
@@ -243,7 +254,6 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
           },
           (metadata, serverConvId) => {
             if (requestToken !== requestTokenRef.current) return;
-            hasFinalMetadata = true;
             if (serverConvId) setConversationId(serverConvId);
             setIsLoading(false);
             setStreamingStatus(null);
@@ -277,13 +287,9 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
                 withAssistantContent(prev, assistantMessageId, (msg) => toFinalAssistantMessage(msg, metadata)),
               );
             }
-            // Cập nhật lại danh sách sessions nếu đây là cuộc hội thoại mới (chưa có trong danh sách)
-            setSessions(prev => {
-              if (!prev.some(s => s.session_id === serverConvId)) {
-                refreshSessions();
-              }
-              return prev;
-            });
+            if (!sessions.some((session) => session.session_id === serverConvId)) {
+              void refreshSessions();
+            }
           },
           (docs) => {
             if (requestToken !== requestTokenRef.current) return;
@@ -296,12 +302,13 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
             );
           },
           (status) => {
-            if (requestToken !== requestTokenRef.current || hasFinalMetadata) return;
+            if (requestToken !== requestTokenRef.current) return;
             setStreamingStatus(status);
           },
           (error) => {
-             throw error;
-          }
+            throw error;
+          },
+          controller.signal,
         );
       } catch (requestError) {
         if (requestToken !== requestTokenRef.current) return;
@@ -310,12 +317,14 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setError(requestError instanceof Error ? requestError.message : "Không thể gửi câu hỏi.");
       } finally {
         if (requestToken === requestTokenRef.current) {
+          streamControllerRef.current = null;
           inFlightLockRef.current = false;
           setIsLoading(false);
+          setStreamingStatus(null);
         }
       }
     },
-    [conversationId, messages, refreshSessions],
+    [conversationId, messages, refreshSessions, sessions],
   );
 
   const retryLastFailedPrompt = useCallback(async () => {
@@ -326,43 +335,16 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const login = useCallback(async (accessToken: string, refreshToken: string) => {
     localStorage.setItem("access_token", accessToken);
     localStorage.setItem("refresh_token", refreshToken);
-    
-    // Tải lại dữ liệu ngay lập tức cho user mới
-    await refreshSessions();
-    try {
-      const history = await fetchChatHistory();
-      if (history && history.length > 0) {
-        const lastMsg = history[history.length - 1];
-        setConversationId(lastMsg.session_id);
-        const formattedMessages: ConversationMessage[] = history.map((h: any) => ({
-          id: h.id,
-          role: h.role,
-          content: h.content,
-          response: h.metadata_json
-        }));
-        setMessages(formattedMessages);
-      } else {
-        setMessages([]);
-        setConversationId(createConversationId());
-      }
-    } catch (err) {
-      console.error("Failed to load history after login:", err);
-    }
-  }, [refreshSessions]);
+
+    await loadConversation();
+  }, [loadConversation]);
 
   const logout = useCallback(() => {
-    requestTokenRef.current += 1;
-    inFlightLockRef.current = false;
-    setIsLoading(false);
-    setFailedPromptState(null);
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
-    setMessages([]);
+    clearConversation();
     setSessions([]);
-    setConversationId(createConversationId());
-    setError(null);
-    setStreamingStatus(null);
-  }, []);
+  }, [clearConversation]);
 
   useEffect(() => {
     const handleAuthExpired = () => {
@@ -372,17 +354,6 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
   }, [logout, navigate]);
-
-  const clearConversation = useCallback(() => {
-    requestTokenRef.current += 1;
-    inFlightLockRef.current = false;
-    setMessages([]);
-    setIsLoading(false);
-    setStreamingStatus(null);
-    setError(null);
-    setFailedPromptState(null);
-    setConversationId(createConversationId());
-  }, []);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -412,12 +383,12 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       clearError,
       addMessage,
       streamingStatus,
-      switchSession,
+      switchSession: loadConversation,
       refreshSessions,
       login,
       logout,
     }),
-    [clearConversation, clearError, conversationId, error, failedPromptState, isLoading, messages, retryLastFailedPrompt, sendPrompt, addMessage, streamingStatus, sessions, switchSession, refreshSessions, login, logout],
+    [clearConversation, clearError, conversationId, error, failedPromptState, isLoading, messages, retryLastFailedPrompt, sendPrompt, addMessage, streamingStatus, sessions, loadConversation, refreshSessions, login, logout],
   );
 
   return createElement(ConversationStoreContext.Provider, { value }, children);

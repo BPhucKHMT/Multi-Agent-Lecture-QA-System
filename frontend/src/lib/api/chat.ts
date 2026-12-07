@@ -1,4 +1,4 @@
-import { apiClient, authenticatedFetch } from "./client";
+import { apiClient, authenticatedFetch, withTimeout } from "./client";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
@@ -45,72 +45,98 @@ export async function streamChat(
   onMetadata: (metadata: RagResponse, conversationId: string) => void,
   onContext: (docs: any[]) => void,
   onStatus: (status: string) => void,
-  onError: (error: Error) => void
+  onError: (error: Error) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-
   try {
-    const response = await authenticatedFetch("/api/v1/chat/stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    await withTimeout(async (timeoutSignal) => {
+      const streamSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+      streamSignal.throwIfAborted();
+      const response = await authenticatedFetch("/api/v1/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: streamSignal,
+      });
 
-    if (!response.ok) {
-      throw new Error(`Streaming request failed: ${response.status}`);
-    }
-
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error("No reader available");
-
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith("data: ")) continue;
-
-        const dataStr = trimmed.slice(6);
-        if (dataStr === "[DONE]") break;
-
-        let event: ChatStreamEvent;
-        try {
-          event = JSON.parse(dataStr) as ChatStreamEvent;
-        } catch (error) {
-          console.error("Failed to parse SSE data:", dataStr, error);
-          continue;
-        }
-
-        if (event.type === "error") {
-          throw new Error(event.content || "Lỗi xử lý luồng chat.");
-        }
-        if (event.type === "token") {
-          onToken(event.content);
-        } else if (event.type === "metadata") {
-          onMetadata(normalizeRagResponse(event.response), event.conversation_id);
-        } else if (event.type === "context") {
-          onContext(event.docs);
-        } else if (event.type === "status") {
-          onStatus(event.status);
-        }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`Streaming request failed: ${response.status}`);
       }
-    }
 
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("Không đọc được luồng chat.");
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let final: { response: RagResponse; conversationId: string } | undefined;
+      const cancelReader = () => { void reader.cancel().catch(() => {}); };
+      streamSignal.addEventListener("abort", cancelReader, { once: true });
+
+      try {
+        while (true) {
+          streamSignal.throwIfAborted();
+          const { done, value } = await reader.read();
+          streamSignal.throwIfAborted();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? "";
+
+          for (const frame of frames) {
+            streamSignal.throwIfAborted();
+            const data = frame.split(/\r?\n/)
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).replace(/^ /, ""))
+              .join("\n");
+            if (!data) continue;
+
+            if (data === "[DONE]" && final) {
+              onMetadata(final.response, final.conversationId);
+              return;
+            }
+            if (data === "[DONE]") {
+              throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
+            }
+
+            const event = JSON.parse(data) as ChatStreamEvent;
+            if (event.type === "error") {
+              throw new Error(event.content || "Lỗi xử lý luồng chat.");
+            }
+            if (event.type === "metadata") {
+              const result = normalizeRagResponse(event.response ?? {});
+              if (final || !event.conversation_id || result.type === "error" || !result.text.trim()) {
+                throw new Error("Kết quả chat không hợp lệ. Vui lòng thử lại.");
+              }
+              final = { response: result, conversationId: event.conversation_id };
+            } else if (event.type === "token") {
+              onToken(event.content);
+            } else if (event.type === "context") {
+              onContext(event.docs);
+            } else if (event.type === "status") {
+              onStatus(event.status);
+            }
+          }
+        }
+
+        throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
+      } finally {
+        streamSignal.removeEventListener("abort", cancelReader);
+        cancelReader();
+        reader.releaseLock();
+      }
+    });
   } catch (error) {
-    onError(error instanceof Error ? error : new Error("Unknown streaming error"));
+    if (!signal?.aborted) {
+      onError(error instanceof Error ? error : new Error("Lỗi xử lý luồng chat."));
+    }
   }
 }
 
-export async function fetchChatHistory(sessionId?: string): Promise<any[]> {
-  const path = sessionId ? `/api/v1/chat/history?session_id=${sessionId}` : "/api/v1/chat/history";
-  return apiClient.get<any[]>(path);
+export async function fetchChatHistory(sessionId: string): Promise<any[]> {
+  const query = new URLSearchParams({ session_id: sessionId });
+  return apiClient.get<any[]>(`/api/v1/chat/history?${query}`);
 }
 
 export async function fetchChatSessions(): Promise<any[]> {
