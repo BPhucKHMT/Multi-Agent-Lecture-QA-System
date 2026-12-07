@@ -47,7 +47,7 @@ Giao Luna Max ALM2 theo thứ tự và prompt trong [`docs/superpowers/plans/202
   - Benchmark 2026-10-03 (candidate cap 24, 20 câu hỏi): citation valid `20/20` cả ba mức; input tokens giảm 39% (mean 2,406 vs 3,944); tổng thời gian giảm 35% (mean 8.95s vs 13.72s). Bảng: `experiments/runs/tutor_context/summary.md`.
 
 - [ ] **P3 — Hoàn thiện dashboard và kiểm thử end-to-end.** Thêm panel chat-stage p50/p95, cold-vs-warm, expansion skip/expand, rerank input count/backend; giữ panel host CPU/RAM/GPU và target health. Chạy full Python tests, Docker rebuild CPU, mở web gửi ba query cold/warm, kiểm Langfuse tree thực, Prometheus targets và Grafana bằng browser. Cập nhật checklist/kết quả ngay trong file kế hoạch này. → Verify: `pytest -q tests`; `docker compose` services healthy; API + Windows targets `UP`; dashboard có samples; trace không còn khoảng thời gian lớn không giải thích được.
-  - [x] Panel **Chat stage latency p50/p95** hiển thị hai phân vị theo stage từ `puq_chat_stage_duration_seconds_bucket`, với đơn vị giây và cửa sổ 5 phút. Đã kiểm tra JSON dashboard, PromQL với dữ liệu mẫu và đối chiếu panel trước/sau trên Grafana cục bộ.
+  - [x] Panel **Chat stage latency p50/p95** hiển thị hai phân vị theo stage từ `puq_chat_stage_duration_seconds_bucket`, với đơn vị giây và cửa sổ 5 phút. Panel chiếm trọn một hàng để có chỗ cho chú giải. Đã kiểm tra JSON dashboard, PromQL với dữ liệu mẫu và đối chiếu panel trước/sau trên Grafana cục bộ.
 
 ## Thứ tự phụ thuộc
 
