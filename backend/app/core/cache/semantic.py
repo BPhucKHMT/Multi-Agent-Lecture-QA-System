@@ -37,14 +37,18 @@ logger = logging.getLogger(__name__)
 
 # Một hash dùng chung cho exact và KNN, chỉ hiện diện với TTL.
 _WRITE_CACHE_ITEM = """
-if not redis.acl_check_cmd('EXPIRE', KEYS[1], ARGV[1])
-    or not redis.acl_check_cmd('DEL', KEYS[1]) then
-    return redis.error_reply('cache expiry permissions missing')
+if redis.replicate_commands then
+    redis.replicate_commands()
 end
-redis.call('HSET', KEYS[1], unpack(ARGV, 2))
-if redis.pcall('EXPIRE', KEYS[1], ARGV[1]) ~= 1 then
-    redis.call('DEL', KEYS[1])
-    return redis.error_reply('cache expiry failed')
+local key = KEYS[1]
+local previous = redis.call('HGETALL', key)
+if #previous > 0 then
+    redis.call('HSET', key, previous[1], previous[2])
+end
+local was_present = redis.call('EXPIRE', key, ARGV[1])
+redis.call('HSET', key, unpack(ARGV, 2))
+if was_present == 0 then
+    redis.call('EXPIRE', key, ARGV[1])
 end
 return 1
 """
@@ -245,7 +249,7 @@ class SemanticCache:
                             "cache_item_key": candidate["item_key"],
                         }
                     )
-                    return response, query_vector
+                    return response, None
         except Exception as exc:
             logger.warning("Semantic cache lookup failed: %s", exc)
         return None, query_vector

@@ -88,6 +88,6 @@ Cache được tạo từ các lượt chat đủ điều kiện. Lịch sử đ
 ## Kiểm thử thời hạn cache
 
 Chạy `python -m pytest -q tests/api/test_private_chat_cache.py -k share_expiry` để
-kiểm tra cả hai cách tra cứu trước và sau khi cache hết hạn. Kiểm thử Lua chạy
-cục bộ và dùng thêm Redis Stack tại `127.0.0.1:6379` nếu đang chạy. Có thể đặt
-`TEST_REDIS_URL` để trỏ tới một Redis Stack dành cho kiểm thử.
+kiểm tra cả hai cách tra cứu trước và sau khi cache hết hạn. Ca kiểm thử Lua
+chạy cục bộ. Đặt `TEST_REDIS_URL` trỏ tới Redis Stack dành riêng cho kiểm thử
+để chạy thêm các ca tích hợp.

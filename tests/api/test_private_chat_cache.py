@@ -5,6 +5,7 @@ import os
 import re
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lupa.lua51 import LuaRuntime
 from redis import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError, ResponseError
+from redis.exceptions import ResponseError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -39,6 +40,7 @@ class CacheRedis:
         self.now = 0
         self.fail_read = False
         self.fail_write = False
+        self.denied_command = None
 
     def get(self, key):
         return self.pointers.get(key)
@@ -61,18 +63,21 @@ class CacheRedis:
             arg if isinstance(arg, bytes) else str(arg).encode() for arg in args
         ])
         lua.globals()[b"redis"] = lua.table_from({
-            b"acl_check_cmd": lambda *_: True,
-            b"call": self._command,
-            b"pcall": self._command,
-            b"error_reply": ResponseError,
+            b"replicate_commands": lambda: True,
+            b"call": lambda *args: self._command(lua, *args),
         })
-        result = lua.execute(script)
-        if isinstance(result, ResponseError):
-            raise result
-        return result
+        return lua.execute(script)
 
-    def _command(self, command, key, *args):
+    def _command(self, lua, command, key, *args):
+        if command == self.denied_command:
+            raise ResponseError(f"NOPERM {command.decode()}")
         key = key.decode()
+        if command == b"HGETALL":
+            return lua.table_from([
+                part if isinstance(part, bytes) else part.encode()
+                for pair in self.hgetall(key).items()
+                for part in pair
+            ])
         if command == b"HSET":
             fields = {
                 field.decode(): value if field == b"embedding" else value.decode()
@@ -85,9 +90,6 @@ class CacheRedis:
                 return 0
             self.expires_at[key] = self.now + int(args[0])
             return 1
-        if command == b"DEL":
-            self.expires_at.pop(key, None)
-            return int(self.hashes.pop(key, None) is not None)
         raise AssertionError(command)
 
     def ft(self, index_name):
@@ -177,7 +179,7 @@ def cache_chat(monkeypatch):
     engine.dispose()
 
 
-@pytest.mark.parametrize("boundary", ["user", "conversation", "history"])
+@pytest.mark.parametrize("boundary", ["user", "conversation"])
 @pytest.mark.parametrize("prompt", [PROMPT, PARAPHRASE], ids=["exact", "vector"])
 def test_cache_misses_outside_originating_context(cache_chat, boundary, prompt):
     request, _, _, user, users, generated = cache_chat
@@ -189,6 +191,44 @@ def test_cache_misses_outside_originating_context(cache_chat, boundary, prompt):
 
     second = request(prompt, conversation)
     assert second["text"] != first["text"]
+    assert len(generated) == 2
+
+
+@pytest.mark.parametrize("change", ["order", "role", "content"])
+@pytest.mark.parametrize("prompt,hit_type", [(PROMPT, "exact"), (PARAPHRASE, "semantic_hybrid")])
+def test_cache_misses_when_ordered_nonempty_history_changes(cache_chat, change, prompt, hit_type):
+    request, db, _, user, _, generated = cache_chat
+    original = [("user", "Câu hỏi trước."), ("assistant", "Câu trả lời trước.")]
+    changed = original.copy()
+    if change == "order":
+        changed.reverse()
+    elif change == "role":
+        changed[0] = ("assistant", original[0][1])
+    else:
+        changed[0] = (original[0][0], "Câu hỏi khác.")
+
+    def restore(history):
+        db.query(ChatHistory).delete()
+        start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        db.add_all([
+            ChatHistory(
+                user_id=user.id, session_id="fixture", role=role, content=content,
+                created_at=start + timedelta(seconds=offset),
+            )
+            for offset, (role, content) in enumerate(history)
+        ])
+        db.commit()
+
+    restore(original)
+    first = request()
+    restore(original)
+    hit = request(prompt)
+    assert hit["metadata"]["cache_hit_type"] == hit_type
+    assert hit["text"] == first["text"]
+    assert len(generated) == 1
+
+    restore(changed)
+    assert request(prompt)["text"] != first["text"]
     assert len(generated) == 2
 
 
@@ -246,19 +286,15 @@ def expiring_cache(request, monkeypatch):
         yield cache, wait_for_expiry
         return
 
+    url = os.getenv("TEST_REDIS_URL")
+    if not url:
+        pytest.skip("Chưa đặt TEST_REDIS_URL cho Redis Stack kiểm thử")
+
     name = f"puq-ttl-test:{uuid.uuid4().hex}"
     cache.index_name = name
     cache.item_prefix = f"{name}:item:"
-    url = os.getenv("TEST_REDIS_URL", "redis://127.0.0.1:6379/0")
     with Redis.from_url(url, socket_connect_timeout=0.5, socket_timeout=2) as client:
-        try:
-            client.execute_command("FT._LIST")
-        except (RedisConnectionError, ResponseError) as exc:
-            if isinstance(exc, RedisConnectionError) or "unknown command" in str(exc).lower():
-                if "TEST_REDIS_URL" not in os.environ:
-                    pytest.skip("Redis Stack không khả dụng trên cổng local 6379")
-            raise
-
+        client.execute_command("FT._LIST")
         cache.redis = client
 
         def wait_for_expiry(ttl):
@@ -279,14 +315,43 @@ def test_exact_and_semantic_hits_share_expiry(expiring_cache, prompt, hit_type):
     ttl = 2
     cache.set_sync(PROMPT, response, scope=scope, query_vector=VECTOR, expire=ttl)
 
-    hit, _ = asyncio.run(cache.get(prompt, scope=scope))
+    hit, hit_vector = asyncio.run(cache.get(prompt, scope=scope))
     assert hit["metadata"]["cache_hit_type"] == hit_type
     assert hit["text"] == response["text"]
+    assert hit_vector is None
 
     wait_for_expiry(ttl)
 
-    miss, _ = asyncio.run(cache.get(prompt, scope=scope))
+    miss, miss_vector = asyncio.run(cache.get(prompt, scope=scope))
     assert miss is None
+    assert miss_vector is VECTOR
+
+
+@pytest.mark.parametrize("command", [b"HSET", b"EXPIRE"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_denied_cache_write_preserves_record_and_expiry(command, existing):
+    cache = SemanticCache.__new__(SemanticCache)
+    cache.redis = CacheRedis()
+    scope = uuid.uuid4().hex
+    original = {"text": "Câu trả lời cũ từ dữ liệu kiểm thử quyền ghi cache.", "type": "rag"}
+    if existing:
+        cache.set_sync(PROMPT, original, scope=scope, query_vector=VECTOR, expire=10)
+        assert len(cache.redis.hashes) == len(cache.redis.expires_at) == 1
+    hashes = {key: item.copy() for key, item in cache.redis.hashes.items()}
+    expiry = cache.redis.expires_at.copy()
+    cache.redis.denied_command = command
+
+    replacement = {"text": "Câu trả lời mới từ dữ liệu kiểm thử quyền ghi cache.", "type": "rag"}
+    cache.set_sync(PROMPT, replacement, scope=scope, query_vector=VECTOR, expire=20)
+
+    assert cache.redis.hashes == hashes
+    assert cache.redis.expires_at == expiry
+
+    cache.redis.denied_command = None
+    cache.set_sync(PROMPT, replacement, scope=scope, query_vector=VECTOR, expire=20)
+    key, = cache.redis.hashes
+    assert cache.redis.hashes[key]["response_text"] == replacement["text"]
+    assert cache.redis.expires_at == {key: 20}
 
 
 @pytest.mark.parametrize("prompt", [PROMPT, PARAPHRASE], ids=["exact", "vector"])
