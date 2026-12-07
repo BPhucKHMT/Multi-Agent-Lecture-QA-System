@@ -1,6 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 import { normalizeRagResponse, streamChat } from "./chat";
 
+const mathResponse = (content: string) => ({
+  type: "math", text: "Lời giải",
+  math_data: {
+    goal: "Tìm x", steps: [{ title: "", content }],
+    verification: { status: "warning", details: "Chưa kiểm chứng." },
+  },
+});
+
+const quizResponse = (fields: Record<string, unknown> = {}) => ({
+  type: "quiz", text: "Câu hỏi", quizzes: [{
+    question: "Đáp án nào đúng?", options: ["A", "B"], video_url: "", timestamp: "", ...fields,
+  }],
+});
+
+const tutorResponse = (urls: string[], text: string) => ({
+  type: "rag", text, video_url: urls,
+  title: urls.map(() => ""), filename: urls.map(() => ""), start_timestamp: urls.map(() => ""),
+  end_timestamp: urls.map(() => ""), confidence: urls.map(() => "zero"),
+});
+
 describe("normalizeRagResponse", () => {
   it("returns strict defaults for missing rag metadata arrays", () => {
     expect(
@@ -38,6 +58,13 @@ describe("normalizeRagResponse", () => {
       math_data: undefined,
     });
   });
+
+  it("keeps legacy text when rich metadata is blank or unselectable", () => {
+    expect(normalizeRagResponse(mathResponse(" "))).toMatchObject({ text: "Lời giải", math_data: undefined });
+    expect(normalizeRagResponse(quizResponse({ options: ["", "B"] }))).toMatchObject({
+      text: "Câu hỏi", quizzes: undefined,
+    });
+  });
 });
 
 it.each([
@@ -47,8 +74,17 @@ it.each([
     steps: [{ title: "Bước 1", content: "Nội dung" }],
     verification: { status: "success", details: { invalid: true } },
   } },
+  mathResponse(" \n "),
   { type: "quiz", text: "Câu hỏi", quizzes: [{ question: "Hỏi?", options: [null] }] },
+  quizResponse({ question: "" }),
+  quizResponse({ options: [" ", "B"] }),
+  quizResponse({ options: [] }),
+  quizResponse({ correct_answer: "C" }),
+  quizResponse({ question_type: "short_answer", options: [], correct_answer: " " }),
   { type: "rag", text: "Trả lời [0]", video_url: ["https://example.test"], title: ["Bài giảng"] },
+  tutorResponse([], "Đọc bài giảng [2]."),
+  tutorResponse([""], "Đọc bài giảng [0]."),
+  tutorResponse(["javascript:alert(1)"], "Đọc bài giảng [0]."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };
@@ -60,6 +96,28 @@ it.each([
     await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
     expect(metadata).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  mathResponse("$x=1$"),
+  quizResponse(),
+  quizResponse({ correct_answer: "B" }),
+  quizResponse({ question_type: "short_answer", options: [], correct_answer: "Phép cộng" }),
+  tutorResponse(["", "example.test/video"], "Đọc bài giảng [1]."),
+])("completes usable metadata when followed by [DONE]", async (response) => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const frame = { type: "metadata", conversation_id: "c1", response };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)));
+  const metadata = vi.fn();
+  const error = vi.fn();
+
+  try {
+    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    expect(metadata).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(response), "c1");
+    expect(error).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
   }

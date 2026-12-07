@@ -25,8 +25,10 @@ import redis
 from langchain_core.messages import HumanMessage, AIMessage
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
+from pydantic import AnyHttpUrl
 
 from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS
+from src.rag_core.agents.tutor import extract_cited_indices
 from src.rag_core.lang_graph_rag import workflow
 from src.shared.metrics import (
     CHAT_ACTIVE,
@@ -442,8 +444,12 @@ def _is_string_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
+def _is_nonblank(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _is_math_data(data: Any) -> bool:
-    if not isinstance(data, dict) or not isinstance(data.get("goal"), str):
+    if not isinstance(data, dict) or not _is_nonblank(data.get("goal")):
         return False
     steps = data.get("steps")
     verification = data.get("verification")
@@ -451,7 +457,7 @@ def _is_math_data(data: Any) -> bool:
         isinstance(steps, list)
         and bool(steps)
         and all(
-            isinstance(step, dict) and all(isinstance(step.get(key), str) for key in ("title", "content"))
+            isinstance(step, dict) and isinstance(step.get("title"), str) and _is_nonblank(step.get("content"))
             for step in steps
         )
         and isinstance(verification, dict)
@@ -461,16 +467,44 @@ def _is_math_data(data: Any) -> bool:
 
 
 def _is_quiz_question(question: Any) -> bool:
+    if not isinstance(question, dict) or not _is_nonblank(question.get("question")):
+        return False
+    kind = question.get("question_type", "multiple_choice")
+    options = question.get("options")
+    if kind not in ("multiple_choice", "true_false", "short_answer") or not _is_string_list(options):
+        return False
+    if kind != "short_answer" and (not options or not all(map(_is_nonblank, options))):
+        return False
+    if "correct_answer" in question:
+        answer = question["correct_answer"]
+        if not _is_nonblank(answer) or (kind != "short_answer" and answer not in options):
+            return False
     return (
-        isinstance(question, dict)
-        and all(isinstance(question.get(key), str) for key in ("question", "video_url", "timestamp"))
-        and all(
-            key not in question or isinstance(question[key], str)
-            for key in ("correct_answer", "explanation", "video_title")
-        )
-        and question.get("question_type", "multiple_choice") in ("multiple_choice", "true_false", "short_answer")
-        and _is_string_list(question.get("options"))
+        all(isinstance(question.get(key), str) for key in ("video_url", "timestamp"))
+        and all(key not in question or isinstance(question[key], str) for key in ("explanation", "video_title"))
     )
+
+
+def _has_usable_tutor_citations(text: str, urls: list[str]) -> bool:
+    try:
+        for index in extract_cited_indices(text):
+            if index >= len(urls):
+                return False
+            url = urls[index].strip()
+            if not url:
+                return False
+            has_scheme = re.match(r"[a-zA-Z]+://", url)
+            implicit_scheme = not has_scheme and not url.startswith("//")
+            if url.startswith("//"):
+                url = f"https:{url}"
+            elif implicit_scheme:
+                url = f"https://{url}"
+            parsed = AnyHttpUrl(url)
+            if implicit_scheme and "." not in (parsed.host or ""):
+                return False
+    except ValueError:
+        return False
+    return True
 
 
 def _has_answer(response: Any) -> bool:
@@ -478,7 +512,7 @@ def _has_answer(response: Any) -> bool:
         return False
     kind = response.get("type")
     text = response.get("text")
-    if kind not in ("rag", "quiz", "math", "coding", "direct") or not isinstance(text, str) or not text.strip():
+    if kind not in ("rag", "quiz", "math", "coding", "direct") or not _is_nonblank(text):
         return False
 
     urls = response.get("video_url", [])
@@ -496,6 +530,8 @@ def _has_answer(response: Any) -> bool:
     if kind == "quiz":
         quizzes = response.get("quizzes")
         return isinstance(quizzes, list) and bool(quizzes) and all(map(_is_quiz_question, quizzes))
+    if kind == "rag":
+        return _has_usable_tutor_citations(text, urls)
     return True
 
 

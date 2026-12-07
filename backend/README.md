@@ -95,6 +95,10 @@ backend/
 
 ## Chat streaming contract
 
+Để thử lại an toàn, gửi cùng `conversation_id`, `user_message` và `turn_id`.
+Khi gửi `turn_id`, request phải có `conversation_id`. Client cũ có thể
+tiếp tục gửi câu hỏi với `conversation_id` tùy chọn.
+
 Backend gửi SSE events về frontend:
 
 ```json
@@ -110,9 +114,14 @@ Backend gửi SSE events về frontend:
 
 ## Chạy backend
 
+Chạy các lệnh từ thư mục gốc. Chỉ khởi động Uvicorn sau khi Alembic chạy
+thành công để lịch sử cũ dùng được với mã lượt chat mới.
+
 ```powershell
 # Backend import trực tiếp AI engine; cài đủ dependencies CPU từ thư mục gốc.
 pip install -r requirements.cpu.txt
+
+python -m alembic -c backend/alembic.ini upgrade head
 
 # Chạy dev server
 python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload

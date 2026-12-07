@@ -343,6 +343,7 @@ export default function WorkspacePage() {
     messages,
     sessions,
     isLoading,
+    historyLoadFailed,
     error,
     clearError,
     sendPrompt,
@@ -482,16 +483,22 @@ export default function WorkspacePage() {
               >
                 {error ? (
                   <div className="mx-6 mt-6 mb-2 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                    <span>Gửi câu hỏi thất bại: {error}</span>
+                    <span>{historyLoadFailed ? error : `Gửi câu hỏi thất bại: ${error}`}</span>
                     <div className="flex items-center gap-3">
-                      {canRetryLastFailedPrompt ? (
-                        <button type="button" onClick={retryLastFailedPrompt} className="text-red-700 underline">
+                      {historyLoadFailed || canRetryLastFailedPrompt ? (
+                        <button
+                          type="button"
+                          onClick={historyLoadFailed ? () => switchSession(conversationId) : retryLastFailedPrompt}
+                          className="text-red-700 underline"
+                        >
                           Thử lại
                         </button>
                       ) : null}
-                      <button type="button" onClick={clearError} className="text-red-700 underline">
-                        Đóng
-                      </button>
+                      {!historyLoadFailed && (
+                        <button type="button" onClick={clearError} className="text-red-700 underline">
+                          Đóng
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : null}
@@ -513,7 +520,7 @@ export default function WorkspacePage() {
                 </div>
                 <div className="w-full max-w-4xl mx-auto px-6 pb-8 pt-2">
                   <ChatInput
-                    disabled={isLoading}
+                    disabled={isLoading || historyLoadFailed}
                     onSubmit={sendPrompt}
                     contextPill={summaryContext}
                     onClearContextPill={() => setSummaryContext(null)}

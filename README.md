@@ -103,8 +103,10 @@ before switching (`.\dev.ps1 down`); both APIs use port 8000.
 ```
 
 Add `-NoMonitoring` to either command if you do not need Prometheus/Grafana.
-Use `up -Gpu` when upgrading the GPU stack. Compose applies the same migration
-before starting Uvicorn.
+When upgrading a running GPU stack, run `.\dev.ps1 down` before updating the
+bind-mounted code so a reload-enabled API cannot start against the old schema.
+Then run `.\dev.ps1 up -Gpu` with your usual options. Compose applies the
+same migration before starting Uvicorn.
 
 Locally tested GPU image size:
 
@@ -208,12 +210,11 @@ Open `.env` and fill in the necessary values:
 
 ### Step 3: Run Database Migrations
 
-Apply the database schema to your PostgreSQL instance using Alembic:
+From the repository root, apply the Alembic migrations before starting the
+backend. Run this step again when upgrading an existing database.
 
 ```powershell
-cd backend
-alembic upgrade head
-cd ..
+python -m alembic -c backend/alembic.ini upgrade head
 ```
 
 ### Step 4: Run the Services
@@ -401,7 +402,10 @@ pip install -r backend/requirements.txt
 
 ### Run backend
 
+From the repository root, start Uvicorn after Alembic succeeds.
+
 ```powershell
+python -m alembic -c backend/alembic.ini upgrade head
 python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 

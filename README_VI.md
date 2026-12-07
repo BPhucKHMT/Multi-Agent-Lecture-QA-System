@@ -99,8 +99,10 @@ Cần NVIDIA GPU và Docker GPU runtime. Dừng stack CPU trước
 ```
 
 Thêm `-NoMonitoring` vào mỗi lệnh nếu không cần Prometheus/Grafana.
-Dùng `up -Gpu` khi nâng cấp stack GPU. Compose áp dụng cùng migration
-trước khi mở Uvicorn.
+Khi nâng cấp stack GPU đang chạy, dùng `.\dev.ps1 down` trước khi cập nhật
+mã nguồn được bind mount để API có chế độ reload không chạy với schema cũ.
+Sau đó dùng `.\dev.ps1 up -Gpu` với các tùy chọn thường dùng. Compose áp
+dụng cùng migration trước khi mở Uvicorn.
 
 Image GPU đã test build local:
 
@@ -204,12 +206,11 @@ Mở file `.env` và cập nhật các thông số cần thiết:
 
 ### Bước 3: Chạy Database Migration
 
-Áp dụng database schema vào PostgreSQL của bạn bằng Alembic:
+Từ thư mục gốc, chạy Alembic trước khi khởi động backend. Chạy lại bước
+này khi nâng cấp database đã có dữ liệu.
 
 ```powershell
-cd backend
-alembic upgrade head
-cd ..
+python -m alembic -c backend/alembic.ini upgrade head
 ```
 
 ### Bước 4: Khởi chạy các dịch vụ
@@ -473,7 +474,10 @@ pip install -r backend/requirements.txt
 
 ### Chạy backend
 
+Từ thư mục gốc, chỉ chạy Uvicorn sau khi Alembic thành công.
+
 ```powershell
+python -m alembic -c backend/alembic.ini upgrade head
 python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 

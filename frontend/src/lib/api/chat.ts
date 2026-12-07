@@ -1,4 +1,5 @@
 import { apiClient, authenticatedFetch } from "./client";
+import { buildCitationItems } from "../utils/citation";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
@@ -18,17 +19,21 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isNonblank(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim());
+}
+
 function isConfidence(value: unknown): value is RagConfidence {
   return VALID_CONFIDENCE.includes(value as RagConfidence);
 }
 
 function isMathData(value: unknown): value is MathData {
   return isRecord(value)
-    && typeof value.goal === "string"
+    && isNonblank(value.goal)
     && Array.isArray(value.steps)
     && value.steps.length > 0
     && value.steps.every((step) =>
-      isRecord(step) && typeof step.title === "string" && typeof step.content === "string"
+      isRecord(step) && typeof step.title === "string" && isNonblank(step.content)
     )
     && isRecord(value.verification)
     && ["success", "warning", "error"].includes(value.verification.status as string)
@@ -36,14 +41,14 @@ function isMathData(value: unknown): value is MathData {
 }
 
 function isQuizQuestion(value: unknown): value is QuizQuestion {
-  return isRecord(value)
-    && ["question", "video_url", "timestamp"].every((key) => typeof value[key] === "string")
-    && ["correct_answer", "explanation", "video_title"].every((key) =>
-      value[key] === undefined || typeof value[key] === "string"
-    )
-    && (value.question_type === undefined
-      || ["multiple_choice", "true_false", "short_answer"].includes(value.question_type as string))
-    && isStringArray(value.options);
+  if (!isRecord(value) || !isNonblank(value.question) || !isStringArray(value.options)) return false;
+  const { question_type: kind, options, correct_answer: answer } = value;
+  if (kind !== undefined && !["multiple_choice", "true_false", "short_answer"].includes(kind as string)) return false;
+  if (kind !== "short_answer" && (!options.length || !options.every(isNonblank))) return false;
+  if (answer !== undefined && (!isNonblank(answer) || (kind !== "short_answer" && !options.includes(answer)))) return false;
+  return typeof value.video_url === "string"
+    && typeof value.timestamp === "string"
+    && ["explanation", "video_title"].every((key) => value[key] === undefined || typeof value[key] === "string");
 }
 
 function normalizeType(value: unknown): RagResponseType {
@@ -85,7 +90,13 @@ function finalChatResponse(value: unknown): RagResponse | undefined {
     return isStringArray(field) && field.length === response.video_url.length
       && (key !== "confidence" || field.every(isConfidence));
   });
-  if (hasAlignedCitations) return response;
+  if (!hasAlignedCitations) return;
+  if (response.type === "rag" && buildCitationItems(response.text, response).some(({ index, video_url }) => {
+    if (!video_url) return true;
+    const originalUrl = response.video_url[index].trim();
+    return !/^(?:https?:)?\/\//i.test(originalUrl) && !new URL(video_url).hostname.includes(".");
+  })) return;
+  return response;
 }
 
 export async function streamChat(

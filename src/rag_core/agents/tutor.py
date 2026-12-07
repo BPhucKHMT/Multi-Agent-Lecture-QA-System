@@ -73,9 +73,9 @@ def _extract_tutor_json_payload(raw):
     return None
 
 
-def _extract_cited_indices(text: str) -> list[int]:
+def extract_cited_indices(text: str) -> list[int]:
     """Lấy danh sách chỉ số citation `[n]` đang xuất hiện trong câu trả lời."""
-    return sorted({int(match) for match in re.findall(r"\[(\d+)\]", text or "")})
+    return sorted({int(match.lstrip("0") or "0") for match in re.findall(r"\[([0-9]+)\]", text)})
 
 
 def _ensure_list_slot(data: dict, key: str, index: int, value: str) -> None:
@@ -104,11 +104,12 @@ def _sync_citation_metadata_from_context(data: dict, context: str) -> dict:
     if not isinstance(docs, list):
         return data
 
-    for index in _extract_cited_indices(str(data.get("text", ""))):
+    for index in extract_cited_indices(str(data.get("text", ""))):
         if index >= len(docs) or not isinstance(docs[index], dict):
             continue
         doc = docs[index]
-        _ensure_list_slot(data, "video_url", index, str(doc.get("video_url", "")))
+        url = doc.get("video_url")
+        _ensure_list_slot(data, "video_url", index, url if isinstance(url, str) else "")
         _ensure_list_slot(data, "title", index, str(doc.get("title", "")))
         _ensure_list_slot(data, "filename", index, str(doc.get("filename", "")))
         _ensure_list_slot(

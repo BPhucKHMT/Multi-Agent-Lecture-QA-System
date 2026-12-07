@@ -87,6 +87,8 @@ def test_api_retries_and_recovers_a_saved_turn(chat_api, monkeypatch):
     assert success[-1] == "[DONE]"
     assert success[-2]["response"]["text"] == "Câu trả lời đã lưu"
     assert events(client.post("/chat/stream", json=payload)) == success
+    different = events(client.post("/chat/stream", json={**payload, "user_message": "Khác"}))
+    assert different[-2]["type"] == "error"
     assert workflow.inputs == [["Câu hỏi"], ["Câu hỏi"]]
     history = client.get("/chat/history", params={"session_id": "first"}).json()
     assert [(row["role"], row["content"]) for row in history] == [
@@ -164,29 +166,79 @@ def test_api_cache_hit_commit_failure_is_retriable(chat_api, monkeypatch):
     assert len(client.get("/chat/history").json()) == 2
 
 
-def test_api_generates_session_when_only_turn_id_is_supplied(chat_api, monkeypatch):
+@pytest.mark.parametrize("conversation", [{}, {"conversation_id": None}, {"conversation_id": ""}, {"conversation_id": "  "}])
+def test_api_rejects_turn_id_without_conversation(chat_api, monkeypatch, conversation):
+    client, engine, _ = chat_api
+    workflow = Workflow()
+    monkeypatch.setattr(service, "workflow", workflow)
+
+    result = client.post("/chat/stream", json={"turn_id": "one", "user_message": "Hỏi", **conversation})
+
+    assert result.status_code == 422
+    assert "Cần cung cấp conversation_id khi gửi turn_id." in result.json()["detail"][0]["msg"]
+    assert not workflow.inputs
+    with Session(engine) as db:
+        assert db.query(ChatHistory).count() == 0
+
+
+@pytest.mark.parametrize("conversation", [{}, {"conversation_id": "existing"}])
+def test_api_preserves_turnless_chat_requests(chat_api, monkeypatch, conversation):
     client, _, _ = chat_api
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)
-    turn_id = str(uuid.uuid4())
-    payload = {"turn_id": turn_id, "user_message": "Câu hỏi"}
-    first = events(client.post("/chat/stream", json=payload))
 
+    first = events(client.post("/chat/stream", json={"user_message": "Câu hỏi", **conversation}))
     session_id = first[-2]["conversation_id"]
-    assert str(uuid.UUID(session_id)) == session_id
-    assert session_id != turn_id
-    retry = {**payload, "conversation_id": session_id}
-    assert events(client.post("/chat/stream", json=retry)) == first
-    different = events(client.post("/chat/stream", json={**retry, "user_message": "Khác"}))
-    assert different[-2]["type"] == "error"
+    if conversation:
+        assert session_id == conversation["conversation_id"]
+    else:
+        assert str(uuid.UUID(session_id)) == session_id
+    assert first[-1] == "[DONE]"
     assert workflow.inputs == [["Câu hỏi"]]
+
+
+def math_response(content):
+    return {
+        "math_data": {
+            "goal": "Tìm x",
+            "steps": [{"title": "", "content": content}],
+            "verification": {"status": "warning", "details": "Chưa kiểm chứng."},
+        },
+    }
+
+
+def quiz_response(**fields):
+    return {
+        "quizzes": [{
+            "question": "Phép tính nào đúng?", "options": ["A", "B"],
+            "video_url": "", "timestamp": "", **fields,
+        }],
+    }
+
+
+def tutor_response(urls, text):
+    return {
+        "type": "rag", "text": text, "video_url": urls,
+        "title": [""] * len(urls), "filename": [""] * len(urls),
+        "start_timestamp": [""] * len(urls), "end_timestamp": [""] * len(urls),
+        "confidence": ["zero"] * len(urls),
+    }
 
 
 @pytest.mark.parametrize(("route", "metadata"), [
     ("math", {}),
     ("math", {"math_data": {"goal": {"bad": True}, "steps": []}}),
+    ("math", math_response(" \n ")),
     ("quiz", {"quizzes": [{"question": "Hỏi?", "options": [{"bad": True}]}]}),
+    ("quiz", quiz_response(question=" ")),
+    ("quiz", quiz_response(options=["", "B"])),
+    ("quiz", quiz_response(options=[])),
+    ("quiz", quiz_response(correct_answer="C")),
+    ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer=" ")),
     ("tutor", {"type": "rag", "video_url": ["https://example.test"]}),
+    ("tutor", tutor_response([], "Đọc bài giảng [2].")),
+    ("tutor", tutor_response([" "], "Đọc bài giảng [0].")),
+    ("tutor", tutor_response(["javascript:alert(1)"], "Đọc bài giảng [0].")),
 ])
 def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
@@ -202,6 +254,27 @@ def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, r
     retry = events(client.post("/chat/stream", json=payload))
     assert retry[-2]["response"]["text"] == "OK"
     assert events(client.post("/chat/stream", json=payload)) == retry
+
+
+@pytest.mark.parametrize(("route", "metadata"), [
+    ("math", math_response("$x=1$")),
+    ("quiz", quiz_response()),
+    ("quiz", quiz_response(correct_answer="B")),
+    ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="Phép cộng")),
+    ("tutor", tutor_response(["", "example.test/video"], "Đọc bài giảng [1].")),
+])
+def test_api_commits_and_replays_usable_answers(chat_api, monkeypatch, route, metadata):
+    client, _, _ = chat_api
+    response = {"type": route, "text": "Kết quả", **metadata}
+    workflow = Workflow(response, route=route)
+    monkeypatch.setattr(service, "workflow", workflow)
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+
+    frames = events(client.post("/chat/stream", json=payload))
+    assert frames[-2]["response"] == response
+    assert frames[-1] == "[DONE]"
+    assert events(client.post("/chat/stream", json=payload)) == frames
+    assert workflow.inputs == [["Hỏi"]]
 
 
 @pytest.mark.parametrize(("field", "expected_message"), [
@@ -233,7 +306,7 @@ def test_api_refuses_to_replay_unusable_saved_metadata(chat_api, monkeypatch):
     assert events(client.post("/chat/stream", json=payload))[-2]["type"] == "metadata"
     with Session(engine) as db:
         assistant = db.query(ChatHistory).filter_by(role="assistant").one()
-        assistant.metadata_json = {"type": "math", "text": "Kết quả lỗi"}
+        assistant.metadata_json = {"type": "math", "text": "Kết quả lỗi", **math_response("")}
         db.commit()
 
     frames = events(client.post("/chat/stream", json=payload))
@@ -249,7 +322,7 @@ def test_api_ignores_unusable_cached_metadata(chat_api, monkeypatch):
             pass
 
         async def get(self, _prompt, *, scope):
-            return {"type": "rag", "text": "Kết quả lỗi [0]", "video_url": [{}]}, None
+            return tutor_response([""], "Kết quả lỗi [0]"), None
 
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)

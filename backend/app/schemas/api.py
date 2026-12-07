@@ -115,6 +115,12 @@ class ChatRequest(BaseModel):
     conversation_id: Optional[str] = Field(default=None, max_length=100)
     turn_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
 
+    @model_validator(mode="after")
+    def turn_requires_conversation(self) -> "ChatRequest":
+        if self.turn_id is not None and not (self.conversation_id or "").strip():
+            raise ValueError("Cần cung cấp conversation_id khi gửi turn_id.")
+        return self
+
     @field_validator("user_message")
     @classmethod
     def message_not_empty(cls, v: str) -> str:
