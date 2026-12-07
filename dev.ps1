@@ -17,15 +17,86 @@ $ErrorActionPreference = 'Stop'
 $device = if ($Gpu) { 'gpu' } else { 'cpu' }
 $api = if ($Gpu) { 'api-gpu' } else { 'api-cpu' }
 
-function Test-WindowsExporter {
+function Write-WindowsExporterDiagnostics {
+    param([string[]]$ComposeOptions)
+
+    # Compose co the ghi canh bao ra stderr ngay ca khi config hop le.
+    $ErrorActionPreference = 'Continue'
     try {
-        $response = Invoke-WebRequest `
-            -Uri 'http://127.0.0.1:9182/health' `
-            -UseBasicParsing `
-            -TimeoutSec 2
-        return $response.StatusCode -eq 200
+        $json = & docker compose @ComposeOptions config --format json prometheus 2>$null
+        if ($LASTEXITCODE -ne 0) { throw 'Compose config failed' }
+        $prometheus = ($json -join "`n" | ConvertFrom-Json -ErrorAction Stop).services.prometheus
     } catch {
-        return $false
+        Write-Host '[WARN] Docker Compose config: chay .\dev.ps1 config de kiem tra cau hinh.' -ForegroundColor Yellow
+        return
+    }
+    $configMount = $prometheus.volumes | Where-Object { $_.target -eq '/etc/prometheus/prometheus.yml' }
+    if ($configMount.source -notmatch '(^|[\\/])prometheus-windows\.yml$') {
+        return
+    }
+
+    $httpOptions = @{ UseBasicParsing = $true; TimeoutSec = 2; MaximumRedirection = 0; ErrorAction = 'Stop' }
+    if ($PSVersionTable.PSVersion -ge [version]'7.4') {
+        $httpOptions.OperationTimeoutSeconds = 2
+    }
+    try {
+        $response = Invoke-WebRequest -Uri 'http://127.0.0.1:9182/health' @httpOptions
+        if ($response.StatusCode -ne 200) { throw 'Exporter health failed' }
+        Write-Host '[OK] windows_exporter HTTP: http://127.0.0.1:9182/health'
+    } catch {
+        Write-Host '[WARN] windows_exporter HTTP: kiem tra .\scripts\setup-windows-exporter.ps1 -Action Status.' -ForegroundColor Yellow
+    }
+
+    $address = & docker compose @ComposeOptions port prometheus 9090 2>$null
+    if ($LASTEXITCODE -ne 0 -or $address -notmatch '^127\.0\.0\.1:[0-9]+$') {
+        Write-Host '[WARN] Prometheus port: kiem tra .\dev.ps1 logs prometheus.' -ForegroundColor Yellow
+        return
+    }
+
+    $metricGroups = [ordered]@{
+        'CPU/RAM' = @('windows_cpu_time_total', 'windows_memory_committed_bytes', 'windows_memory_commit_limit')
+        'GPU' = @('windows_gpu_engine_time_seconds', 'windows_gpu_adapter_memory_dedicated_bytes')
+    }
+    $metricNames = ($metricGroups['CPU/RAM'] + $metricGroups['GPU']) -join '|'
+    $labels = 'job="windows",instance="host.docker.internal:9182"'
+    $query = @"
+up{$labels} or count by (__name__) ({$labels,__name__=~"$metricNames"})
+"@
+    try {
+        $result = Invoke-RestMethod -Uri "http://$address/api/v1/query" `
+            -Body @{ query = $query; timeout = '2s' } @httpOptions
+        if ($result.status -ne 'success' -or $result.data.resultType -ne 'vector') {
+            throw 'Prometheus query failed'
+        }
+    } catch {
+        Write-Host "[WARN] Prometheus API: kiem tra http://$address/-/ready." -ForegroundColor Yellow
+        return
+    }
+
+    $series = $result.data.result
+    $scrape = $series | Where-Object { $_.metric.__name__ -eq 'up' }
+    if (-not $scrape) {
+        Write-Host "[WARN] Prometheus scrape: chua co mau up; doi mot chu ky scrape (15s), kiem tra http://$address/targets va chay lai status." -ForegroundColor Yellow
+        return
+    }
+    if ($scrape.value[1] -eq '0') {
+        Write-Host "[WARN] Prometheus scrape: up=0; kiem tra http://$address/targets va ket noi host.docker.internal:9182." -ForegroundColor Yellow
+        return
+    }
+    if ($scrape.value[1] -ne '1') {
+        Write-Host "[WARN] Prometheus scrape: mau up khong hop le; kiem tra http://$address/targets." -ForegroundColor Yellow
+        return
+    }
+    Write-Host '[OK] Prometheus scrape: windows up=1'
+
+    $present = foreach ($sample in $series) { $sample.metric.__name__ }
+    foreach ($group in $metricGroups.Keys) {
+        $missing = $metricGroups[$group] | Where-Object { $_ -cnotin $present }
+        if ($missing) {
+            Write-Host "[WARN] Prometheus ${group}: thieu $($missing -join ', '); kiem tra collectors va bo dem Windows." -ForegroundColor Yellow
+        } else {
+            Write-Host "[OK] Prometheus ${group} metrics"
+        }
     }
 }
 
@@ -52,6 +123,7 @@ try {
         if (-not $NoMonitoring) {
             $composeArgs += @('--profile', 'monitoring')
         }
+        $composeOptions = $composeArgs
 
         switch ($Action) {
             'up' {
@@ -86,23 +158,8 @@ try {
     & docker compose @composeArgs
     $code = $LASTEXITCODE
 
-    $prometheusConfig = if ($env:PUQ_PROMETHEUS_CONFIG) {
-        $env:PUQ_PROMETHEUS_CONFIG
-    } else {
-        'prometheus.yml'
-    }
-    if (
-        $Action -in @('up', 'status') -and
-        -not $NoMonitoring -and
-        $prometheusConfig -ieq 'prometheus-windows.yml'
-    ) {
-        if (Test-WindowsExporter) {
-            Write-Host '[OK] windows_exporter: http://127.0.0.1:9182'
-        } else {
-            Write-Host '[WARN] windows_exporter is unavailable; Grafana CPU/RAM/GPU panels will be empty.' -ForegroundColor Yellow
-            Write-Host 'Run once from Administrator PowerShell:' -ForegroundColor Yellow
-            Write-Host '  .\scripts\setup-windows-exporter.ps1 -Action Install' -ForegroundColor Yellow
-        }
+    if ($code -eq 0 -and $Action -in @('up', 'status') -and -not $NoMonitoring) {
+        Write-WindowsExporterDiagnostics -ComposeOptions $composeOptions
     }
 } finally {
     Pop-Location

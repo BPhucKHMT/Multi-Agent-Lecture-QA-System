@@ -58,3 +58,15 @@ jobs:
         run: npm run test
       - name: Build frontend
         run: npm run build
+
+  windows-exporter:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run exporter fixtures in Windows PowerShell
+        shell: powershell
+        run: .\tests\dev-windows-exporter.Tests.ps1
+      - name: Run exporter fixtures in PowerShell
+        shell: pwsh
+        run: .\tests\dev-windows-exporter.Tests.ps1

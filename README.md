@@ -41,11 +41,10 @@ Copy-Item .env.example .env
 Then fill in `myAPIKey`, `DATABASE_URL`, `JWT_SECRET`, and `REDIS_URL`. For
 monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
 needed when using `-NoMonitoring`. The password stays local (`.env` is ignored
-by Git). On Windows, install native `windows_exporter` on port 9182 and set
-`PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` to collect host CPU/RAM
-metrics (GPU only if the exporter/driver exposes them); otherwise Prometheus
-only scrapes the API. Langfuse traces remain
-hosted in Langfuse Cloud and require their own keys.
+by Git). The default monitoring config scrapes the API and works without a
+host exporter. On Windows, use native `windows_exporter` on port 9182 and set
+`PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` in `.env` for host metrics.
+Langfuse traces are hosted in Langfuse Cloud and require their own keys.
 
 ### 2. Run the local CPU stack
 
@@ -61,6 +60,14 @@ From PowerShell, one entry point selects CPU + frontend + Redis + monitoring:
 
 Grafana: http://127.0.0.1:3001 (credentials from `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
+
+With the Windows config selected, `.\dev.ps1 up` and `.\dev.ps1 status`
+report the local exporter HTTP check, the Prometheus scrape, and the CPU/RAM
+and GPU series used by Grafana. The warnings are advisory. If the first scrape
+is pending after startup, wait one scrape interval (15 seconds) and rerun
+`.\dev.ps1 status`. Use `.\scripts\setup-windows-exporter.ps1 -Action Status`
+to check the Windows service and Prometheus `/targets` to inspect scrape
+errors. GPU series depend on the Windows performance counters and driver.
 
 To run only the app without Grafana or a Grafana password, run
 `.\dev.ps1 down` when changing modes, then add `-NoMonitoring` to `up`,
