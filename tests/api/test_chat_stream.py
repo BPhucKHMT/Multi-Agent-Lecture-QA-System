@@ -154,7 +154,7 @@ def test_semantic_cache_get_keeps_event_loop_responsive():
     started = threading.Event()
     release = threading.Event()
 
-    def blocking_get(_prompt):
+    def blocking_get(_prompt, _scope):
         started.set()
         release.wait(timeout=1)
         return {"text": "cached"}
@@ -162,7 +162,7 @@ def test_semantic_cache_get_keeps_event_loop_responsive():
     cache._get_sync = blocking_get
 
     async def exercise():
-        lookup = asyncio.create_task(cache.get("query"))
+        lookup = asyncio.create_task(cache.get("query", scope="fixture-scope"))
         await asyncio.sleep(0.01)
         assert started.is_set()
         assert not lookup.done()
@@ -454,9 +454,9 @@ def test_chat_stream_cache_hit_saves_user_and_assistant_to_db(monkeypatch):
     class FakeSemanticCache:
         def __init__(self, client):
             self.client = client
-        async def get(self, prompt):
+        async def get(self, prompt, *, scope):
             return cached_response
-        async def set(self, prompt, response):
+        async def set(self, prompt, response, *, scope):
             pass
 
     monkeypatch.setattr(chat_service, "SemanticCache", FakeSemanticCache)
@@ -565,7 +565,7 @@ def test_semantic_cache_decision_logic():
     candidate = {
         "quality_status": "ok",
         "cacheable": True,
-        "cache_scope": "global",
+        "cache_scope": "fixture-scope",
         "response_text": "RAG là viết tắt của Retrieval-Augmented Generation...",
         "response_json": {"text": "RAG là viết tắt của Retrieval-Augmented Generation..."},
         "prompt": "RAG là gì?",
@@ -573,13 +573,13 @@ def test_semantic_cache_decision_logic():
     }
 
     # Similarity cao vượt threshold -> Hit
-    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", candidate)
+    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", candidate, "fixture-scope")
     assert decision.hit is True
     assert decision.reason == "strong_semantic_hit"
 
     # Similarity thấp dưới threshold -> Miss
     low_sim_candidate = dict(candidate, similarity=0.80)
-    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", low_sim_candidate)
+    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", low_sim_candidate, "fixture-scope")
     assert decision.hit is False
     assert decision.reason == "below_vector_threshold"
 
@@ -592,9 +592,9 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
     class TrackingSemanticCache:
         def __init__(self, client):
             self.client = client
-        async def get(self, prompt):
+        async def get(self, prompt, *, scope):
             return None
-        async def set(self, prompt, response):
+        async def set(self, prompt, response, *, scope):
             nonlocal set_called
             set_called = True
 
@@ -632,13 +632,11 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
     assert set_called is True
 
     # Kiểm tra trực tiếp lớp SemanticCache với client Redis giả để chắc chắn nó không ghi xuống Redis
-    redis_hset_called = False
+    redis_write_called = False
     class FakeRedisClient:
-        def hset(self, *args, **kwargs):
-            nonlocal redis_hset_called
-            redis_hset_called = True
-        def get(self, *args, **kwargs):
-            return None
+        def eval(self, *args):
+            nonlocal redis_write_called
+            redis_write_called = True
         def ft(self, *args, **kwargs):
             class FakeFt:
                 def info(self):
@@ -647,8 +645,8 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
 
     cache = SemanticCache(FakeRedisClient())
     # Lưu câu ngắn -> Không ghi
-    cache.set_sync("RAG là gì?", {"text": "Ngắn.", "type": "rag"})
-    assert redis_hset_called is False
+    cache.set_sync("RAG là gì?", {"text": "Ngắn.", "type": "rag"}, scope="fixture-scope")
+    assert redis_write_called is False
 
     # Lưu câu tốt -> Ghi thành công
     # Mock embed để trả về numpy array thích hợp
@@ -656,8 +654,8 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
     cache.set_sync("Giải thích RAG chi tiết?", {
         "text": "RAG là viết tắt của Retrieval-Augmented Generation, một giải pháp kết hợp tìm kiếm ngữ cảnh ngoài để trả lời.",
         "type": "rag"
-    })
-    assert redis_hset_called is True
+    }, scope="fixture-scope")
+    assert redis_write_called is True
 
 
 def test_cancelled_stream_closes_request_without_done(monkeypatch):

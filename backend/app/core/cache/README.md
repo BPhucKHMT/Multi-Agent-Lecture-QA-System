@@ -16,8 +16,7 @@
 
 ```txt
 cache/
-├── semantic.py   # Exact hash + vector search + guard/filter
-└── prewarm.py    # Load N cặp Q/A gần nhất từ DB vào Redis khi startup
+└── semantic.py   # Exact hash + vector search + guard/filter
 ```
 
 ---
@@ -25,20 +24,18 @@ cache/
 ## Data model trong Redis
 
 ```txt
-semantic_cache:exact:{sha256(normalized_question)} -> semantic_cache:item:{uuid}
-semantic_cache:item:{uuid} -> HASH
-idx:semantic_cache -> RediSearch vector index
+semantic_cache:v2:item:{scope}:{sha256(normalized_question)} -> HASH có TTL
+idx:semantic_cache:v2 -> RediSearch vector index
 ```
 
 Một item hash chứa:
 
 - `prompt`: câu hỏi gốc;
-- `normalized_prompt`: câu hỏi đã normalize;
 - `response_json`: response đầy đủ;
 - `response_text`: text để kiểm tra quality;
 - `response_type`: `rag`, `direct`, `tutor`;
 - `quality_status`: thường là `ok`;
-- `cache_scope`: thường là `global`;
+- `cache_scope`: SHA-256 của ID người dùng, ID hội thoại và lịch sử (vai trò và nội dung) đưa vào workflow;
 - `embedding`: vector float32 binary.
 
 ---
@@ -46,15 +43,13 @@ Một item hash chứa:
 ## Lookup flow
 
 ```txt
-Question
+Question + scope đã xác thực
   ↓
-Normalize + SHA-256 exact key
+Kiểm tra điều kiện cache, tạo exact key
   ├─ Exact hit: dùng ngay
   └─ Exact miss:
       ↓
-    Check query cacheable?
-      ↓
-    KNN vector search top-k
+    KNN vector search top-k trong cùng scope
       ↓
     Với từng candidate:
       - similarity threshold
@@ -87,4 +82,5 @@ PostgreSQL vẫn lưu đầy đủ:
 user question + assistant response + session_id + metadata
 ```
 
-Redis chỉ là cache. Nếu Redis mất dữ liệu, backend có thể prewarm lại từ DB.
+Cache được tạo từ các lượt chat đủ điều kiện. Lịch sử đã lưu không được dùng
+để nạp cache lúc khởi động. Dữ liệu Redis đời cũ nằm ngoài namespace và index v2.
