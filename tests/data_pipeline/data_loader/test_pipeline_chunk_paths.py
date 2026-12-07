@@ -234,6 +234,14 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
         [combine_backup] = backup_root.glob(f"step7_combine_*/{output.name}")
         assert "ocr_content" not in json.loads(combine_backup.read_text(encoding="utf-8"))[0]["metadata"]
 
+    if strategy == "semantic" and output_strategy == "recursive":
+        local_pipeline.existing_metadata.update({id_: doc.metadata for id_, doc in local_pipeline.indexed})
+        write_chunks(chunk_dir / "chunks_semantic.json", "Nội dung semantic cũ.")
+        before = output.read_bytes()
+        assert run_cli(monkeypatch, "--skip-transcript") == 0
+        assert output.read_bytes() == before
+        assert len(local_pipeline.indexed) == 1
+
 
 @pytest.mark.parametrize("has_current_chunks", [True, False])
 def test_cli_reuses_existing_chunks_when_transcript_is_skipped(monkeypatch, refresh_corpus, has_current_chunks):
@@ -391,7 +399,7 @@ def test_cli_refreshes_shortened_transcript_and_rebuilds_bm25(monkeypatch, refre
     assert embeddings.calls == original_calls + 1
 
 
-@pytest.mark.parametrize("failure", ["embedding", "delete", "empty"])
+@pytest.mark.parametrize("failure", ["embedding", "delete", "empty", "malformed"])
 def test_cli_keeps_previous_index_and_artifact_if_refresh_fails(monkeypatch, refresh_corpus, failure):
     db = refresh_corpus.db
     embeddings = refresh_corpus.embeddings
@@ -414,8 +422,11 @@ def test_cli_keeps_previous_index_and_artifact_if_refresh_fails(monkeypatch, ref
 
             # Mọi instance của pipeline mở cùng bộ dữ liệu fixture.
             faults.setattr(db_class, "delete", fail_stale_delete)
-        else:
+        elif failure == "empty":
             transcript.write_text("", encoding="utf-8")
+        else:
+            with transcript.open("a", encoding="utf-8") as file:
+                file.write("Dòng tiếp theo có nội dung nhưng thiếu timestamp.\n")
         assert run_cli(monkeypatch) == 1
 
     assert refresh_corpus.artifact.read_bytes() == previous
@@ -494,16 +505,19 @@ def test_cli_rejects_artifact_without_canonical_owner(monkeypatch, refresh_corpu
     assert artifact.read_bytes() == before
 
 
-def test_cli_refuses_stale_shared_video_in_artifact(monkeypatch, refresh_corpus):
+@pytest.mark.parametrize("filename", ["video", "different"])
+def test_cli_refuses_foreign_playlist_rows_in_artifact(monkeypatch, refresh_corpus, filename):
     artifact = refresh_corpus.artifact
     chunks = json.loads(artifact.read_text(encoding="utf-8"))
     shared = next(chunk for chunk in chunks if chunk["page_content"] == "goc")
-    chunks.append({**shared, "metadata": {**shared["metadata"], "playlist": OTHER_PLAYLIST_ID}})
+    chunks.append({**shared, "metadata": {
+        **shared["metadata"], "playlist": OTHER_PLAYLIST_ID, "filename": filename,
+        "video_url": VIDEO_URL if filename == "video" else "https://www.youtube.com/watch?v=different",
+    }})
     write_json(artifact, chunks)
     before = artifact.read_bytes()
     db = refresh_corpus.db
     old_rows = db.get(include=["documents", "metadatas"])
-    write_transcript(refresh_corpus.data_root, "capnhat")
 
     assert run_cli(monkeypatch) == 1
     assert run_cli(monkeypatch, "--skip-transcript") == 1
@@ -674,6 +688,59 @@ def test_cli_refuses_to_drop_indexed_ocr_without_source_inputs(monkeypatch, tmp_
     monkeypatch.delenv("PUQ_DATA_EXTRACTION_DIR")
     assert run_cli(monkeypatch) == 0
     assert OCR_TEXT in [row.get("ocr_content") for row in db.get(include=["metadatas"])["metadatas"]]
+
+
+@pytest.mark.parametrize("replacement_file", ["video", "bai-hoc-10"])
+@pytest.mark.parametrize("replay", [False, True])
+def test_cli_refuses_partial_or_misattributed_ocr(monkeypatch, tmp_path, refresh_corpus, replacement_file, replay):
+    extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
+    complete = [{"timestamp_s": 1, "text": OCR_TEXT}, {"timestamp_s": 3, "text": "Công thức đạo hàm."}]
+    write_json(extraction / "video.json", complete)
+    assert run_cli(monkeypatch) == 0
+    artifact = refresh_corpus.artifact
+    before = artifact.read_bytes()
+    db = refresh_corpus.db
+    old_rows = db.get(include=["documents", "metadatas"])
+    assert f"{OCR_TEXT}\n---\nCông thức đạo hàm." in [row.get("ocr_content") for row in old_rows["metadatas"]]
+    (extraction / "video.json").unlink()
+    write_json(extraction / f"{replacement_file}.json", complete[:1])
+    if not replay:
+        write_transcript(refresh_corpus.data_root, "capnhat")
+
+    status = run_cli(monkeypatch, *(("--skip-transcript",) if replay else ()))
+    assert status == (0 if replay and replacement_file != "video" else 1)
+    assert artifact.read_bytes() == before
+    assert db.get(include=["documents", "metadatas"]) == old_rows
+
+    write_json(extraction / "01 - Bài học.json", complete)
+    if replacement_file == "video":
+        (extraction / "video.json").unlink()
+    assert run_cli(monkeypatch, *(("--skip-transcript",) if replay else ())) == 0
+
+
+def test_cli_rejects_ocr_from_artifact_with_wrong_video_url(monkeypatch, tmp_path, refresh_corpus):
+    artifact = refresh_corpus.artifact
+    chunks = json.loads(artifact.read_text(encoding="utf-8"))
+    row = next(chunk["metadata"] for chunk in chunks if chunk["page_content"] == "goc")
+    row.update(video_url=NEIGHBOR_URL, ocr_content=OCR_TEXT)
+    write_json(artifact, chunks)
+    extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
+    write_json(extraction / "video.json", [{"timestamp_s": 2, "text": OCR_TEXT}])
+    before = artifact.read_bytes()
+    old_rows = refresh_corpus.db.get(include=["documents", "metadatas"])
+
+    assert run_cli(monkeypatch) == 1
+    assert artifact.read_bytes() == before
+    assert refresh_corpus.db.get(include=["documents", "metadatas"]) == old_rows
+
+
+def test_cli_retains_transcript_blank_and_music_exclusions(monkeypatch, refresh_corpus):
+    transcript = write_transcript(refresh_corpus.data_root, "capnhat")
+    with transcript.open("a", encoding="utf-8") as file:
+        file.write("\n[Âm nhạc]\n")
+
+    assert run_cli(monkeypatch) == 0
+    assert set(refresh_corpus.db.get(include=["documents"])["documents"]) == {"capnhat", "khac", "cungdanhsach"}
 
 
 def test_cli_enriches_unedited_neighbors_during_refresh(monkeypatch, tmp_path, refresh_corpus):

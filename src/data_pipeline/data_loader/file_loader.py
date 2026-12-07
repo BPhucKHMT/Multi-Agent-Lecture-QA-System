@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 
 from src.storage.vectorstore import VectorDB # để kiểm tra các file đã chunk chưa
 from src.shared.config import get_path
-from src.retrieval.text_splitters.chunker import TranscriptChunker # để chunk transcript
+from src.retrieval.text_splitters.chunker import TranscriptChunker, timestamp_to_seconds
 
 # ==========================================================
 '''
@@ -46,34 +46,33 @@ def get_num_cpu() -> int:
     return multiprocessing.cpu_count()
 
 def parse_transcript(file_path: str) -> tuple[str, list[dict], str]:
-        """Đọc file transcript, tách từng dòng thành block có start-end-text"""
-        try: 
-            full_text = ""
-            position_map = []  # lưu vị trí start của mỗi đoạn text trong full_text
+    """Đọc transcript đã xử lý và từ chối dòng không đúng định dạng."""
+    filename = os.path.splitext(os.path.basename(file_path))[0]
+    full_text = ""
+    position_map = []
+    with open(file_path, "r", encoding="utf-8") as file:
+        for line_number, line in enumerate(file, start=1):
+            line = line.strip()
+            if not line or "[âm nhạc]" in line.lower():
+                continue
+            match = re.fullmatch(r"(\d+:[0-5]?\d:[0-5]?\d)\s*-\s*(\d+:[0-5]?\d:[0-5]?\d),\s*(\S.*)", line)
+            if not match:
+                raise ValueError(f"Transcript sai định dạng tại {file_path}:{line_number}")
+            start, end, text = match.groups()
+            if timestamp_to_seconds(end) < timestamp_to_seconds(start):
+                raise ValueError(f"Timestamp kết thúc trước timestamp bắt đầu tại {file_path}:{line_number}")
+            pos = len(full_text)
+            full_text += text + " "
+            position_map.append({
+                "start": start,
+                "end": end,
+                "text": text,
+                "pos_start": pos,
+                "pos_end": len(full_text),
+            })
 
-            with open(file_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or "[âm nhạc]" in line.lower():
-                        continue
-                    filename = os.path.basename(file_path).replace(".txt", "") # lấy file name
-                    match = re.match(r"(\d+:\d+:\d+)\s*-\s*(\d+:\d+:\d+),\s*(.+)", line)
-                    if match:
-                        start, end, text = match.groups()
-                        pos = len(full_text)
-                        full_text += text + " "
-                        position_map.append({
-                            "start": start,
-                            "end": end,
-                            "text": text,
-                            "pos_start": pos, # vị trí bắt đầu của đoạn text trong full_text
-                            "pos_end": len(full_text) # vị trí kết thúc của đoạn text trong full_text
-                        })
-        except Exception as e:
-            print(f"Lỗi khi phân tích file {file_path}: {e}")
-            return "", [], ""
+    return full_text.strip(), position_map, filename
 
-        return full_text.strip(), position_map, filename
 
 def map_metadata(metadata_path: str, filename: str) -> tuple[Union[str, None], Union[str, None]]:
     """Đọc file metadata và ánh xạ filename sang title và url."""

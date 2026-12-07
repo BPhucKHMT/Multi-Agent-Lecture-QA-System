@@ -37,7 +37,7 @@ try:
     from src.data_pipeline.combine_content import ContentCombiner
     from src.data_pipeline.data_loader.pipeline_state import PipelineState
     from src.data_pipeline.data_loader.utils import load_config, get_playlist_paths, slugify
-    from src.data_pipeline.data_loader.file_loader import Loader
+    from src.data_pipeline.data_loader.file_loader import Loader, parse_transcript
     from src.retrieval.text_splitters.chunker import chunk_output_path, load_chunk_config
     from src.storage.vectorstore import VectorDB
     from src.shared.config import get_path
@@ -136,7 +136,8 @@ class DataPipeline:
         return by_filename
 
     def step3_chunk(
-        self, folder_name: str, playlist_id: str, loader: Loader, changed: dict[Path, str], chunks_file: Path
+        self, folder_name: str, playlist_id: str, video_urls: dict[str, str],
+        loader: Loader, changed: dict[Path, str], chunks_file: Path,
     ) -> list[dict]:
         """Tạo chunks tạm cho transcript mới hoặc đã thay đổi."""
         print("\n✂️ BƯỚC 3: CHUNKING")
@@ -155,7 +156,7 @@ class DataPipeline:
             filename = chunk.metadata["filename"]
             if (
                 filename not in digests or chunk.metadata["playlist"] != playlist_id
-                or not chunk.metadata.get("video_url") or not chunk.page_content.strip()
+                or chunk.metadata.get("video_url") != video_urls[filename] or not chunk.page_content.strip()
             ):
                 raise ValueError(f"Chunk không hợp lệ cho transcript: {filename}")
             chunk.metadata["transcript_sha256"] = digests[filename]
@@ -166,9 +167,13 @@ class DataPipeline:
         return [{"page_content": chunk.page_content, "metadata": chunk.metadata} for chunk in chunks]
 
     @staticmethod
-    def _existing_chunks_file(chunks_dir: str) -> Path:
-        """Ưu tiên file của strategy đã cấu hình khi tái sử dụng chunks."""
+    def _existing_chunks_file(chunks_dir: Path, indexed: dict) -> Path:
+        """Chọn artifact của strategy đã dùng để tạo chỉ mục."""
         strategy, _ = load_chunk_config()
+        if strategy == "semantic" and {
+            row.get("chunk_strategy") for rows in indexed.values() for row in rows.values()
+        } == {"recursive"}:
+            strategy = "recursive"
         chunks_file = chunk_output_path(chunks_dir, strategy)
         legacy_file = chunks_file.with_name("semantic_chunks.json")
         if not chunks_file.exists() and legacy_file.is_file():
@@ -212,7 +217,7 @@ class DataPipeline:
         processor.process_playlist(Path(paths["keyframes_dir"]).parent, folder_name, video_info)
         self.state.set_status(folder_name, "ocr", "done")
 
-    def step7_combine(self, folder_name: str, chunks_file: Path, previous_ocr: list[dict]):
+    def step7_combine(self, folder_name: str, chunks_file: Path, protected_ocr: list[dict]):
         """Gộp OCR vào Chunk."""
         print("\n🔗 BƯỚC 7: COMBINE CONTENT")
         paths = get_playlist_paths(folder_name)
@@ -220,11 +225,11 @@ class DataPipeline:
             self.state.backup("step7_combine", folder_name, [str(chunks_file)])
             
         combiner = ContentCombiner()
-        combiner.combine_for_playlist(folder_name, paths["ocr_dir"], chunks_file, previous_ocr=previous_ocr)
+        combiner.combine_for_playlist(folder_name, paths["ocr_dir"], chunks_file, protected_ocr=protected_ocr)
         self.state.set_status(folder_name, "combine", "done")
 
     def step8_index(
-        self, folder_name: str, chunks_file: Path, target: Path, indexed: dict, untouched: list[dict],
+        self, folder_name: str, chunks_file: Path, target: Path, indexed: dict,
         transcript_dir: Path, digests: dict[str, str],
     ):
         """Đăng chunks mới, sau đó xóa chunk cũ của đúng nguồn."""
@@ -237,14 +242,17 @@ class DataPipeline:
         for chunk in chunks_data:
             chunk_id = self._chunk_id(chunk)
             replacement_ids.add(chunk_id)
-            if chunk_id not in indexed[chunk["metadata"]["filename"]]:
+            metadata = chunk["metadata"]
+            old = indexed[metadata["filename"]].get(chunk_id)
+            if old is None:
                 new_docs[chunk_id] = Document(**chunk)
+            elif old.get("ocr_content") != metadata.get("ocr_content"):
+                raise ValueError(f"OCR không khớp với chunk {chunk_id} trong Chroma. Hãy kiểm tra lại chỉ mục.")
         stale_ids = {chunk_id for rows in indexed.values() for chunk_id in rows} - replacement_ids
 
         previous = chunks_file.with_suffix(".previous")
         if target.is_file():
             shutil.copyfile(target, previous)
-        chunks_file.write_text(json.dumps(untouched + chunks_data, ensure_ascii=False, indent=4), encoding="utf-8")
 
         published = False
         try:
@@ -290,8 +298,9 @@ class DataPipeline:
         transcripts = {path.stem: path for path in transcript_dir.glob("*.txt")}
         digests = {name: sha256(path.read_bytes()).hexdigest() for name, path in transcripts.items()}
         names_by_url = {url: name for name, url in video_urls.items() if url}
+        indexed = self._indexed_chunks(playlist_id, digests, names_by_url)
         if skip_transcript:
-            target = self._existing_chunks_file(chunks_dir)
+            target = self._existing_chunks_file(chunks_dir, indexed)
             if not target.is_file():
                 raise FileNotFoundError(f"Không tìm thấy file chunks: {target}")
         else:
@@ -305,16 +314,11 @@ class DataPipeline:
             "Chạy lại pipeline không dùng --skip-transcript trước khi mở phục vụ."
         )
         sources = defaultdict(list)
-        untouched = []
         if target.is_file():
             for chunk in json.loads(target.read_text(encoding="utf-8")):
                 row = chunk["metadata"]
                 filename = row.get("filename")
                 playlist = row.get("playlist")
-                if playlist and playlist != playlist_id:
-                    self._check_shared_video(row, digests, names_by_url)
-                    untouched.append(chunk)
-                    continue
                 if playlist != playlist_id or not filename:
                     raise ValueError(
                         f"Không xác minh được nguồn của chunk trong {target}. "
@@ -323,7 +327,6 @@ class DataPipeline:
                     )
                 sources[filename].append(chunk)
 
-        indexed = self._indexed_chunks(playlist_id, digests, names_by_url)
         missing = (indexed.keys() | sources.keys()) - transcripts.keys()
         if missing:
             raise ValueError(
@@ -347,6 +350,9 @@ class DataPipeline:
                 and old_digests == {digest}
                 and old.keys() == ids
             ):
+                text, _, _ = parse_transcript(path)
+                if not text:
+                    raise ValueError(f"Transcript không có nội dung hợp lệ: {path}")
                 staged.extend(chunks)
             else:
                 changed[path] = digest
@@ -354,23 +360,26 @@ class DataPipeline:
         if skip_transcript and (changed or not transcripts):
             raise ValueError(replay_error)
 
-        previous_ocr = [
+        protected_ocr = [
             row for rows in indexed.values() for row in rows.values() if row.get("ocr_content")
         ] + [
             chunk["metadata"] for chunks in sources.values() for chunk in chunks
             if chunk["metadata"].get("ocr_content")
         ]
+        for row in protected_ocr:
+            if row.get("video_url") != video_urls[row["filename"]]:
+                raise ValueError(f"Không xác minh được URL của video có OCR: {row['filename']}")
         with TemporaryDirectory(dir=chunks_dir) as temp_dir:
             chunks_file = Path(temp_dir) / target.name
             if changed:
-                staged.extend(self.step3_chunk(folder_name, playlist_id, loader, changed, chunks_file))
+                staged.extend(self.step3_chunk(folder_name, playlist_id, video_urls, loader, changed, chunks_file))
             chunks_file.write_text(json.dumps(staged, ensure_ascii=False, indent=4), encoding="utf-8")
             if not skip_visual:
                 self.step4_download(url, folder_name)
                 self.step5_visual_extract(folder_name)
                 self.step6_ocr(folder_name)
-            self.step7_combine(folder_name, chunks_file, previous_ocr)
-            self.step8_index(folder_name, chunks_file, target, indexed, untouched, transcript_dir, digests)
+            self.step7_combine(folder_name, chunks_file, protected_ocr)
+            self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests)
 
     def run_from_config(self, skip_transcript=False, skip_visual=False, force_preprocess=False) -> int:
         """Chạy các playlist đã bật và trả về mã thoát cho CLI."""

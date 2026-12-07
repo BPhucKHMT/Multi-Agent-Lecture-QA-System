@@ -1,5 +1,8 @@
 import json
+import math
 import re
+import unicodedata
+from collections import Counter, defaultdict
 from pathlib import Path
 from difflib import SequenceMatcher
 from typing import List, Dict, Any
@@ -124,10 +127,13 @@ class ContentCombiner:
                     txt = fr.get("text") or fr.get("ocr_text", "")
                     ts = fr.get("timestamp_s")
                     if ts is None:
-                        ts = fr.get("timestamp_seconds", 0)
+                        ts = fr.get("timestamp_seconds")
+                    timestamp = float(ts)
+                    if not math.isfinite(timestamp) or timestamp < 0:
+                        raise ValueError(f"Timestamp OCR không hợp lệ: {ts}")
                     
                     normalized_frames.append({
-                        "timestamp_s": float(ts),
+                        "timestamp_s": timestamp,
                         "text": txt
                     })
                 
@@ -143,7 +149,7 @@ class ContentCombiner:
         return ocr_index
 
     def combine_for_playlist(
-        self, folder_name: str, ocr_dir: str, chunks_file: str | Path, *, previous_ocr: list[dict] | None = None
+        self, folder_name: str, ocr_dir: str, chunks_file: str | Path, *, protected_ocr: list[dict] | None = None
     ) -> int:
         """Gộp OCR vào transcript chunks cho 1 playlist."""
         chunks_path = Path(chunks_file)
@@ -153,7 +159,7 @@ class ContentCombiner:
         print(f"📦 Đang gộp nội dung OCR cho: {folder_name}")
         
         ocr_index = self.build_ocr_index(ocr_dir)
-        if not ocr_index and not previous_ocr:
+        if not ocr_index and not protected_ocr:
             print(f"⚠️ Không tìm thấy dữ liệu OCR tại: {ocr_dir}")
             return 0
 
@@ -174,49 +180,68 @@ class ContentCombiner:
 
         enriched_count = 0
         
-        # Utility để normalize title (bỏ dấu)
-        import unicodedata
         def norm_title(s):
-            if not s: return ""
             s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode('utf-8')
             return re.sub(r'[^\w]', '', s).lower()
 
+        titles = {video_id: norm_title(title) for video_id, title in video_mapping.items() if title}
+        title_counts = Counter(titles.values())
+        ocr_by_title = defaultdict(list)
+        for key, frames in ocr_index.items():
+            if key not in video_mapping:
+                title = norm_title(re.sub(r"^\d+\s+-\s+", "", key))
+                ocr_by_title[title].append(frames)
+
         def span(metadata):
             filename = metadata.get("filename")
-            return (
-                Path(filename).stem if filename else None,
-                timestamp_to_seconds(metadata.get("start_timestamp")),
-                timestamp_to_seconds(metadata.get("end_timestamp")),
-            )
+            start = metadata.get("start_timestamp")
+            end = metadata.get("end_timestamp")
+            if not filename or not all(re.fullmatch(r"\d+(?::\d+){0,2}(?:\.\d+)?", str(ts)) for ts in (start, end)):
+                return None
+            start, end = timestamp_to_seconds(start), timestamp_to_seconds(end)
+            if start <= end:
+                return filename, start, end
 
         def texts_in_span(video_id, start, end):
             frames = ocr_index.get(video_id)
-            if frames is None and video_mapping.get(video_id):
-                title = norm_title(video_mapping[video_id])
-                for key, candidate in ocr_index.items():
-                    ocr_title = norm_title(key)
-                    if title == ocr_title or title in ocr_title or ocr_title in title:
-                        frames = candidate
-                        break
+            if frames is None:
+                title = titles.get(video_id)
+                candidates = ocr_by_title.get(title, [])
+                if title and title_counts[title] == 1 and len(candidates) == 1:
+                    frames = candidates[0]
             return dedup_ocr_frames([frame for frame in frames or () if start <= frame["timestamp_s"] <= end])
 
-        enriched_spans = set()
+        output_texts = defaultdict(set)
         for chunk in chunks:
             metadata = chunk.get("metadata", {})
             key = span(metadata)
+            if key is None:
+                continue
             unique_texts = texts_in_span(*key)
             if unique_texts:
                 metadata["ocr_content"] = "\n---\n".join(unique_texts)
                 enriched_count += 1
-            if metadata.get("ocr_content"):
-                enriched_spans.add(key)
+            output_texts[key].update(filter(None, (metadata.get("ocr_content") or "").split("\n---\n")))
 
-        for key in {span(row) for row in previous_ocr or ()} - enriched_spans:
-            if not texts_in_span(*key):
-                raise ValueError(
-                    f"Thiếu dữ liệu OCR cho video {key[0]} ({key[1]}–{key[2]} giây). "
-                    "Khôi phục dữ liệu OCR hoặc chạy lại bước trích xuất trước khi thay chunks."
-                )
+        for row in protected_ocr or ():
+            key = span(row)
+            previous_texts = set(row["ocr_content"].split("\n---\n"))
+            if key is not None:
+                if previous_texts <= output_texts.get(key, set()):
+                    continue
+                video_id, start, end = key
+                if previous_texts <= set(texts_in_span(*key)):
+                    overlaps = [
+                        texts for (name, first, last), texts in output_texts.items()
+                        if name == video_id and first <= end and start <= last
+                    ]
+                    if not overlaps or previous_texts <= set().union(*overlaps):
+                        continue
+            raise ValueError(
+                f"Không xác minh được đầy đủ OCR cho video {row['filename']} "
+                f"({row.get('start_timestamp')}–{row.get('end_timestamp')}). "
+                "Khôi phục dữ liệu OCR trước khi thay chunks."
+            )
 
         if enriched_count > 0:
             with open(chunks_path, 'w', encoding='utf-8') as f:
