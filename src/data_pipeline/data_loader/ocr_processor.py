@@ -1,6 +1,8 @@
 import json
+import math
 import torch
 import re
+from collections.abc import Collection
 from pathlib import Path
 from typing import Dict, Any
 from .llm_utils import correct_ocr_text
@@ -69,7 +71,9 @@ class OCRProcessor:
             
         return cleaned_text
 
-    def process_playlist(self, keyframe_root: str, folder_name: str, video_info: Dict[str, Any]) -> Dict[str, Any]:
+    def process_playlist(
+        self, keyframe_root: str, folder_name: str, video_info: Dict[str, Any], video_ids: Collection[str],
+    ) -> Dict[str, Any]:
         """Process playlist."""
         keyframe_dir = Path(keyframe_root) / folder_name
         output_dir = self.output_root / folder_name
@@ -77,13 +81,15 @@ class OCRProcessor:
         
         results = {"total_ocr_files": 0, "processed_videos": 0}
         
-        # Duyệt qua từng folder video ID
-        for v_folder in keyframe_dir.iterdir():
-            if not v_folder.is_dir(): continue
-            
-            video_id = v_folder.name
+        for video_id in sorted(video_ids):
+            v_folder = keyframe_dir / video_id
+            if not v_folder.is_dir():
+                continue
             out_json = output_dir / f"{video_id}.json"
-            
+
+            fps = video_info.get(f"{video_id}.mp4", {}).get("fps")
+            if type(fps) not in (int, float) or not math.isfinite(fps) or fps <= 0:
+                raise ValueError(f"Thiếu FPS hợp lệ cho video {video_id}. Kiểm tra lại tệp video gốc.")
             if out_json.exists():
                 continue
                 
@@ -95,21 +101,10 @@ class OCRProcessor:
                 img_files.extend(list(v_folder.glob(ext)))
             img_files = sorted(img_files)
             
-            # Lấy FPS để tính timestamp
-            # Cần map video_id với video_name trong video_info.json
-            v_info = None
-            for v_name, info in video_info.items():
-                if video_id in v_name:
-                    v_info = info
-                    break
-            
-            fps = v_info["fps"] if v_info else 30.0 # fallback
-            
             for img in img_files:
-                try:
-                    frame_idx = int(img.stem)
-                except ValueError:
-                    frame_idx = 0
+                if not img.stem.isascii() or not img.stem.isdecimal():
+                    raise ValueError(f"Tên keyframe thiếu chỉ số hợp lệ: {img.name}")
+                frame_idx = int(img.stem)
                     
                 text = self.process_image(str(img))
                 if len(text) >= 2: # Giảm ngưỡng tối thiểu để không bỏ lỡ từ ngắn (ví dụ: Vũ Liz)

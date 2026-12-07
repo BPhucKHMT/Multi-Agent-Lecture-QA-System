@@ -19,6 +19,7 @@ import json
 import shutil
 import traceback
 from collections import defaultdict
+from collections.abc import Collection
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -201,7 +202,7 @@ class DataPipeline:
         extractor.process_playlist(paths["videos_dir"], scene_root, folder_name)
         self.state.set_status(folder_name, "visual_extract", "done")
 
-    def step6_ocr(self, folder_name: str):
+    def step6_ocr(self, folder_name: str, video_ids: Collection[str]):
         """OCR keyframes."""
         print("\n🔍 BƯỚC 6: OCR KEYFRAMES")
         paths = get_playlist_paths(folder_name)
@@ -214,7 +215,7 @@ class DataPipeline:
                 video_info = json.load(f)
                 
         processor = OCRProcessor(output_root=str(Path(paths["ocr_dir"]).parent))
-        processor.process_playlist(Path(paths["keyframes_dir"]).parent, folder_name, video_info)
+        processor.process_playlist(Path(paths["keyframes_dir"]).parent, folder_name, video_info, video_ids)
         self.state.set_status(folder_name, "ocr", "done")
 
     def step7_combine(self, folder_name: str, chunks_file: Path, protected_ocr: list[dict]):
@@ -242,12 +243,8 @@ class DataPipeline:
         for chunk in chunks_data:
             chunk_id = self._chunk_id(chunk)
             replacement_ids.add(chunk_id)
-            metadata = chunk["metadata"]
-            old = indexed[metadata["filename"]].get(chunk_id)
-            if old is None:
+            if chunk_id not in indexed[chunk["metadata"]["filename"]]:
                 new_docs[chunk_id] = Document(**chunk)
-            elif old.get("ocr_content") != metadata.get("ocr_content"):
-                raise ValueError(f"OCR không khớp với chunk {chunk_id} trong Chroma. Hãy kiểm tra lại chỉ mục.")
         stale_ids = {chunk_id for rows in indexed.values() for chunk_id in rows} - replacement_ids
 
         previous = chunks_file.with_suffix(".previous")
@@ -375,9 +372,9 @@ class DataPipeline:
                 staged.extend(self.step3_chunk(folder_name, playlist_id, video_urls, loader, changed, chunks_file))
             chunks_file.write_text(json.dumps(staged, ensure_ascii=False, indent=4), encoding="utf-8")
             if not skip_visual:
-                self.step4_download(url, folder_name)
+                self.step4_download(f"https://www.youtube.com/playlist?list={playlist_id}", folder_name)
                 self.step5_visual_extract(folder_name)
-                self.step6_ocr(folder_name)
+                self.step6_ocr(folder_name, digests.keys())
             self.step7_combine(folder_name, chunks_file, protected_ocr)
             self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests)
 

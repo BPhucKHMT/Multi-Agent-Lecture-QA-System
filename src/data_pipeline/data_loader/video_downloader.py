@@ -20,9 +20,7 @@ class VideoDownloader:
         
         archive_file = output_dir / "download_archive.txt"
         
-        # Build command yt-dlp
-        # Format: "idx - title.mp4"
-        template = str(output_dir / "%(playlist_index)s - %(title)s.%(ext)s")
+        template = str(output_dir / "%(id)s.%(ext)s")
         
         cmd = [
             "yt-dlp",

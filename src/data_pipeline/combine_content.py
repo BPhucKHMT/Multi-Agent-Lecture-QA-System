@@ -1,13 +1,10 @@
 import json
 import math
 import re
-import unicodedata
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from difflib import SequenceMatcher
 from typing import List, Dict, Any
-
-from src.shared.config import get_path
 
 # Constants
 SIMILARITY_THRESHOLD = 0.85
@@ -163,34 +160,10 @@ class ContentCombiner:
             print(f"⚠️ Không tìm thấy dữ liệu OCR tại: {ocr_dir}")
             return 0
 
-        # Load metadata mapping if available
-        meta_path = Path(get_path("data_dir")) / folder_name / "metadata.json"
-        video_mapping = {}
-        if meta_path.exists():
-            try:
-                with open(meta_path, 'r', encoding='utf-8') as f:
-                    meta = json.load(f)
-                    for v in meta.get("videos", []):
-                        video_mapping[v["video_id"]] = v["title"]
-            except Exception as e:
-                print(f"⚠️ Lỗi đọc metadata mapping: {e}")
-
         with open(chunks_path, 'r', encoding='utf-8') as f:
             chunks = json.load(f)
 
         enriched_count = 0
-        
-        def norm_title(s):
-            s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode('utf-8')
-            return re.sub(r'[^\w]', '', s).lower()
-
-        titles = {video_id: norm_title(title) for video_id, title in video_mapping.items() if title}
-        title_counts = Counter(titles.values())
-        ocr_by_title = defaultdict(list)
-        for key, frames in ocr_index.items():
-            if key not in video_mapping:
-                title = norm_title(re.sub(r"^\d+\s+-\s+", "", key))
-                ocr_by_title[title].append(frames)
 
         def span(metadata):
             filename = metadata.get("filename")
@@ -203,13 +176,9 @@ class ContentCombiner:
                 return filename, start, end
 
         def texts_in_span(video_id, start, end):
-            frames = ocr_index.get(video_id)
-            if frames is None:
-                title = titles.get(video_id)
-                candidates = ocr_by_title.get(title, [])
-                if title and title_counts[title] == 1 and len(candidates) == 1:
-                    frames = candidates[0]
-            return dedup_ocr_frames([frame for frame in frames or () if start <= frame["timestamp_s"] <= end])
+            return dedup_ocr_frames([
+                frame for frame in ocr_index.get(video_id, ()) if start <= frame["timestamp_s"] <= end
+            ])
 
         output_texts = defaultdict(set)
         for chunk in chunks:
@@ -230,13 +199,11 @@ class ContentCombiner:
                 if previous_texts <= output_texts.get(key, set()):
                     continue
                 video_id, start, end = key
-                if previous_texts <= set(texts_in_span(*key)):
-                    overlaps = [
-                        texts for (name, first, last), texts in output_texts.items()
-                        if name == video_id and first <= end and start <= last
-                    ]
-                    if not overlaps or previous_texts <= set().union(*overlaps):
-                        continue
+                if previous_texts <= set(texts_in_span(*key)) and any(
+                    name == video_id and first <= start and end <= last and previous_texts <= texts
+                    for (name, first, last), texts in output_texts.items()
+                ):
+                    continue
             raise ValueError(
                 f"Không xác minh được đầy đủ OCR cho video {row['filename']} "
                 f"({row.get('start_timestamp')}–{row.get('end_timestamp')}). "

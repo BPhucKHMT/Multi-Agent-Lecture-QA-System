@@ -66,9 +66,14 @@ python -m src.data_pipeline.data_loader.pipeline --status
 
 Lưu bản transcript đã chỉnh sửa trong `processed_transcripts/` trước khi chạy lại pipeline cho playlist
 tương ứng. Viết mỗi đoạn trên một dòng theo định dạng `H:MM:SS - H:MM:SS, nội dung`. Có thể dùng
-`--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế.
-Nếu pipeline báo thiếu OCR, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR cho video
-trước khi chạy lại.
+`--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế. File OCR phải mang tên
+`<video_id>.json` và dùng mốc thời gian tính từ FPS của chính video đó. Khi thay chunk đã có OCR,
+chạy pipeline với các khoảng thời gian bao phủ đầy đủ đoạn OCR cũ.
+
+Nếu thiếu dữ liệu OCR đã xác minh, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR trước
+khi thay chỉ mục. Với dữ liệu cũ chỉ có tên bài học, giữ các tệp cũ và chọn thư mục trống cho
+`PUQ_VIDEOS_DIR` và `PUQ_DATA_EXTRACTION_DIR`. Chạy lại pipeline không dùng `--skip-visual` để tải
+video theo ID, đọc FPS từ đúng tệp video và tạo lại keyframe cùng OCR.
 
 - Pipeline lấy ID playlist từ `metadata.json` do crawler ghi. Pipeline chỉ bỏ qua chia chunk khi
   SHA-256 của transcript khớp và artifact của strategy đang dùng chứa cùng tập ID chunk với Chroma.
