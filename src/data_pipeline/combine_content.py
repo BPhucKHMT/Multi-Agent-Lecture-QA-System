@@ -4,6 +4,8 @@ from pathlib import Path
 from difflib import SequenceMatcher
 from typing import List, Dict, Any
 
+from src.shared.config import get_path
+
 # Constants
 SIMILARITY_THRESHOLD = 0.85
 MIN_OCR_LENGTH = 2
@@ -140,12 +142,11 @@ class ContentCombiner:
             
         return ocr_index
 
-    def combine_for_playlist(self, folder_name: str, ocr_dir: str, chunks_file: str) -> int:
+    def combine_for_playlist(self, folder_name: str, ocr_dir: str, chunks_file: str | Path) -> int:
         """Gộp OCR vào transcript chunks cho 1 playlist."""
         chunks_path = Path(chunks_file)
-        if not chunks_path.exists():
-            print(f"❌ Không thấy file chunks: {chunks_file}")
-            return 0
+        if not chunks_path.is_file():
+            raise FileNotFoundError(f"Không tìm thấy file chunks: {chunks_path}")
 
         print(f"📦 Đang gộp nội dung OCR cho: {folder_name}")
         
@@ -155,7 +156,7 @@ class ContentCombiner:
             return 0
 
         # Load metadata mapping if available
-        meta_path = Path("artifacts/data") / folder_name / "metadata.json"
+        meta_path = Path(get_path("data_dir")) / folder_name / "metadata.json"
         video_mapping = {}
         if meta_path.exists():
             try:

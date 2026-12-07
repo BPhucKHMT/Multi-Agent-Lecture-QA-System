@@ -1,10 +1,36 @@
 import os
 import json
-import yaml
 from pathlib import Path
 from typing import List, Any
 from dotenv import load_dotenv
 from langchain.schema import Document
+
+from src.data_pipeline.data_loader.utils import load_config
+
+
+def load_chunk_config() -> tuple[str, dict]:
+    """Đọc cấu hình và chuẩn hóa tên strategy dùng cho file chunks."""
+    try:
+        config = load_config().get("pipeline", {})
+        strategy = config.get("chunk_strategy", "recursive")
+    except Exception as e:
+        print(f"[WARN] Không đọc được config.yaml, dùng recursive: {e}")
+        return "recursive", {}
+
+    if strategy.startswith("timestamp"):
+        parts = strategy.split("_")
+        window, overlap = (int(parts[1]), int(parts[2])) if len(parts) >= 3 else (150, 50)
+        strategy = f"timestamp_{window}_{overlap}"
+    elif strategy not in ("recursive", "semantic"):
+        print(f"[WARN] Unknown chunk strategy '{strategy}', falling back to recursive")
+        strategy = "recursive"
+    return strategy, config
+
+
+def chunk_output_path(output_dir: str, strategy: str) -> Path:
+    """Trả về đường dẫn chuẩn của file chunks cho strategy."""
+    return Path(output_dir) / f"chunks_{strategy}.json"
+
 
 # Import timestamp utility (copy từ experiments/src/time_utils.py)
 def timestamp_to_seconds(timestamp: Any) -> int:
@@ -39,22 +65,27 @@ def seconds_to_timestamp(value: int) -> str:
 class BaseChunker:
     """Base class for all chunking strategies."""
 
+    strategy: str
+
     def chunk(self, documents: List[dict], output_dir: str) -> List[dict]:
         """Chunk documents and return list of chunk dicts."""
         raise NotImplementedError
 
-    def _save_chunks(self, all_chunks: List[dict], output_dir: str, strategy_name: str):
-        """Save chunks to JSON file with strategy-specific filename."""
-        os.makedirs(output_dir, exist_ok=True)
-        output_path = os.path.join(output_dir, f"chunks_{strategy_name}.json")
+    def output_path(self, output_dir: str) -> Path:
+        return chunk_output_path(output_dir, self.strategy)
 
-        with open(output_path, "w", encoding="utf-8") as f:
+    def _save_chunks(self, all_chunks: List[dict], output_dir: str):
+        """Save chunks to JSON file with strategy-specific filename."""
+        output_path = self.output_path(output_dir)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        with output_path.open("w", encoding="utf-8") as f:
             json.dump([
                 {"page_content": chunk.page_content, "metadata": chunk.metadata}
                 for chunk in all_chunks
             ], f, ensure_ascii=False, indent=4)
 
-        print(f"Saved {len(all_chunks)} chunks to {output_path} (strategy: {strategy_name})")
+        print(f"Saved {len(all_chunks)} chunks to {output_path} (strategy: {self.strategy})")
 
 
 # ==========================================================
@@ -62,6 +93,8 @@ class BaseChunker:
 # ==========================================================
 class RecursiveChunker(BaseChunker):
     """RecursiveCharacterTextSplitter - baseline chunking."""
+
+    strategy = "recursive"
 
     def __init__(self, chunk_size: int = 700, chunk_overlap: int = 100):
         from langchain.text_splitter import RecursiveCharacterTextSplitter
@@ -104,7 +137,7 @@ class RecursiveChunker(BaseChunker):
                     "filename": filename,
                     "title": title,
                     "chunk_id": i,
-                    "chunk_strategy": "recursive",
+                    "chunk_strategy": self.strategy,
                     "start_timestamp": matched_ts[0]["start"] if matched_ts else None,
                     "end_timestamp": matched_ts[-1]["end"] if matched_ts else None
                 }
@@ -112,7 +145,7 @@ class RecursiveChunker(BaseChunker):
                 doc = Document(page_content=chunk_text, metadata=metadata)
                 all_chunks.append(doc)
 
-        self._save_chunks(all_chunks, output_dir, "recursive")
+        self._save_chunks(all_chunks, output_dir)
         return all_chunks
 
 
@@ -125,6 +158,7 @@ class TimestampChunker(BaseChunker):
     def __init__(self, window_seconds: int = 150, overlap_seconds: int = 50):
         self.window = window_seconds
         self.overlap = overlap_seconds
+        self.strategy = f"timestamp_{self.window}_{self.overlap}"
 
     def chunk(self, documents: List[dict], output_dir: str) -> List[dict]:
         all_chunks = []
@@ -188,7 +222,7 @@ class TimestampChunker(BaseChunker):
                         "filename": filename,
                         "title": title,
                         "chunk_id": chunk_id,
-                        "chunk_strategy": f"timestamp_{self.window}_{self.overlap}",
+                        "chunk_strategy": self.strategy,
                         "start_timestamp": window_segments[0]["start"],
                         "end_timestamp": window_segments[-1]["end"],
                         "start_seconds": window_segments[0]["start_sec"],
@@ -205,8 +239,7 @@ class TimestampChunker(BaseChunker):
 
             all_chunks.extend(window_chunks)
 
-        strategy_name = f"timestamp_{self.window}_{self.overlap}"
-        self._save_chunks(all_chunks, output_dir, strategy_name)
+        self._save_chunks(all_chunks, output_dir)
         return all_chunks
 
 
@@ -219,20 +252,22 @@ class SemanticChunker(BaseChunker):
     Splits text based on semantic similarity (embedding cosine distance).
     """
 
+    strategy = "semantic"
+
     def __init__(self, embedding_provider: str = "openai", bge_model_path: str = None):
         """
         Args:
             embedding_provider: "openai" hoặc "bge"
             bge_model_path: Path to finetuned BGE model (optional, only used when embedding_provider="bge")
         """
-        from langchain_experimental.text_splitter import SemanticChunker
-
         self.embedding_provider = embedding_provider
         self.bge_model_path = bge_model_path
         self.text_splitter = self._create_splitter()
 
     def _create_splitter(self):
         """Tạo SemanticChunker với embedding model phù hợp."""
+        from langchain_experimental.text_splitter import SemanticChunker
+
         load_dotenv()
 
         if self.embedding_provider == "openai":
@@ -338,14 +373,15 @@ class SemanticChunker(BaseChunker):
                 # Update metadata
                 chunk_metadata.update({
                     "chunk_id": i,
-                    "chunk_strategy": "semantic",
+                    "chunk_strategy": self.strategy,
                     "start_timestamp": matched_ts[0]["start"] if matched_ts else None,
                     "end_timestamp": matched_ts[-1]["end"] if matched_ts else None
                 })
 
+                chunk_doc.metadata = chunk_metadata
                 all_chunks.append(chunk_doc)
 
-        self._save_chunks(all_chunks, output_dir, "semantic")
+        self._save_chunks(all_chunks, output_dir)
         return all_chunks
 
 
@@ -363,34 +399,14 @@ class TranscriptChunker:
     """
 
     def __init__(self, open_api_key: str = None):
-        # Load config từ config.yaml
-        try:
-            with open('config.yaml', 'r', encoding='utf-8') as f:
-                config = yaml.safe_load(f)
-                pipeline_config = config.get('pipeline', {})
-                self.strategy = pipeline_config.get('chunk_strategy', 'recursive')
-                self.semantic_provider = pipeline_config.get('semantic_embedding_provider', 'openai')
-                self.bge_model_path = pipeline_config.get('bge_model_path')
-        except Exception as e:
-            print(f"[WARN] Không đọc được config.yaml, dùng recursive: {e}")
-            self.strategy = 'recursive'
-            self.semantic_provider = 'openai'
-            self.bge_model_path = None
+        self.strategy, pipeline_config = load_chunk_config()
+        self.semantic_provider = pipeline_config.get("semantic_embedding_provider", "openai")
+        self.bge_model_path = pipeline_config.get("bge_model_path")
 
         self.open_api_key = open_api_key
 
         if self.strategy == "recursive":
             self.chunker = RecursiveChunker()
-        elif self.strategy.startswith("timestamp"):
-            # Parse "timestamp_150_50" -> window=150, overlap=50
-            parts = self.strategy.split("_")
-            if len(parts) >= 3:
-                window = int(parts[1])
-                overlap = int(parts[2])
-            else:
-                # Default to 150/50 if just "timestamp"
-                window, overlap = 150, 50
-            self.chunker = TimestampChunker(window_seconds=window, overlap_seconds=overlap)
         elif self.strategy == "semantic":
             # Semantic chunker with embeddings
             print(f"[INFO] Using semantic chunking with {self.semantic_provider} embeddings")
@@ -401,8 +417,12 @@ class TranscriptChunker:
                 print(f"       Falling back to recursive chunker")
                 self.chunker = RecursiveChunker()
         else:
-            print(f"[WARN] Unknown chunk strategy '{self.strategy}', falling back to recursive")
-            self.chunker = RecursiveChunker()
+            _, window, overlap = self.strategy.split("_")
+            self.chunker = TimestampChunker(window_seconds=int(window), overlap_seconds=int(overlap))
+
+    def output_path(self, output_dir: str) -> Path:
+        """Trả về đường dẫn do chunker thực tế ghi."""
+        return self.chunker.output_path(output_dir)
 
     def __call__(self, documents: List[dict], output_dir: str) -> List[dict]:
         return self.chunker.chunk(documents, output_dir)
