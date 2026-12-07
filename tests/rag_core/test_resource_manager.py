@@ -5,6 +5,7 @@ import sys
 import threading
 from contextvars import ContextVar
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from prometheus_client import REGISTRY
@@ -13,6 +14,15 @@ sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
 from src.rag_core import resource_manager
 from src.generation import llm_model
+
+
+def _stub_local_retrievers(monkeypatch, rm, retriever, reranker):
+    monkeypatch.setattr(rm, "_build_vector_db", lambda: SimpleNamespace(
+        get_documents=list, get_retriever=lambda: retriever,
+    ))
+    monkeypatch.setattr(rm, "_build_bm25_retriever", lambda: retriever)
+    monkeypatch.setattr(rm, "_build_hybrid_retriever", lambda: retriever)
+    monkeypatch.setattr(rm, "_build_reranker", lambda: reranker)
 
 
 def test_get_rag_core_builds_once(monkeypatch):
@@ -157,9 +167,7 @@ def test_prewarm_runs_local_retrieval_and_reranker(monkeypatch):
     # Các client giả không hỗ trợ bất kỳ lệnh gọi provider nào.
     monkeypatch.setattr(llm_model, "get_llm", object)
     monkeypatch.setattr(llm_model, "get_internal_llm", object)
-    monkeypatch.setattr(rm, "get_hybrid_retriever", lambda: retriever)
-    monkeypatch.setattr(rm, "get_vector_retriever", lambda: retriever)
-    monkeypatch.setattr(rm, "get_reranker", lambda: reranker)
+    _stub_local_retrievers(monkeypatch, rm, retriever, reranker)
 
     rm.prewarm_all_resources()
 
@@ -184,6 +192,7 @@ def test_failed_prewarm_allows_lazy_retry_without_marking_warm(monkeypatch):
             raise RuntimeError("Không thể tải model")
         return marker
 
+    _stub_local_retrievers(monkeypatch, rm, object(), object())
     monkeypatch.setattr(rm, "_build_rag_core", build_rag_core)
     rm.RAG_PREWARM_READY.set(1)
 

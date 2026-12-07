@@ -94,6 +94,12 @@ class _FakeChatPromptTemplate:
         return _FakePrompt()
 
 
+@pytest.fixture(autouse=True)
+def _reset_quiz_resources(monkeypatch):
+    monkeypatch.setattr(quiz.resource_manager, "_vector_retriever", None)
+    monkeypatch.setattr(quiz.resource_manager, "_reranker", None)
+
+
 def _stub_quiz_output(monkeypatch, questions):
     class FixedChain:
         def __or__(self, _parser):
@@ -111,16 +117,16 @@ def _stub_quiz_output(monkeypatch, questions):
         def from_template(_template):
             return FixedPrompt()
 
-    monkeypatch.setattr(quiz.resource_manager, "get_vector_retriever", lambda: _FakeRetriever())
-    monkeypatch.setattr(quiz.resource_manager, "get_reranker", lambda: _FakeReranker())
+    monkeypatch.setattr(quiz.resource_manager, "_build_vector_retriever", _FakeRetriever)
+    monkeypatch.setattr(quiz.resource_manager, "_build_reranker", _FakeReranker)
     monkeypatch.setattr(quiz, "get_llm", lambda: object())
     monkeypatch.setattr(quiz, "JsonOutputParser", _FakeJsonOutputParser)
     monkeypatch.setattr(quiz, "ChatPromptTemplate", FixedChatPromptTemplate)
 
 
 def test_node_quiz_returns_structured_error_when_parser_and_fallback_fail(monkeypatch):
-    monkeypatch.setattr(quiz.resource_manager, "get_vector_retriever", lambda: _FakeRetriever())
-    monkeypatch.setattr(quiz.resource_manager, "get_reranker", lambda: _FakeReranker())
+    monkeypatch.setattr(quiz.resource_manager, "_build_vector_retriever", _FakeRetriever)
+    monkeypatch.setattr(quiz.resource_manager, "_build_reranker", _FakeReranker)
     monkeypatch.setattr(quiz, "get_llm", lambda: object())
     monkeypatch.setattr(quiz, "JsonOutputParser", _FakeJsonOutputParser)
     monkeypatch.setattr(quiz, "ChatPromptTemplate", _FakeChatPromptTemplate)
@@ -165,11 +171,11 @@ def test_node_quiz_honors_structured_settings_and_hides_excluded_fields(
 
     event_loop_thread = threading.get_ident()
 
-    def get_retriever():
+    def build_retriever():
         assert threading.get_ident() != event_loop_thread
         return CapturingRetriever()
 
-    def get_reranker():
+    def build_reranker():
         assert threading.get_ident() != event_loop_thread
         return CapturingReranker()
 
@@ -191,8 +197,8 @@ def test_node_quiz_honors_structured_settings_and_hides_excluded_fields(
         def from_template(_template):
             return FakePrompt()
 
-    monkeypatch.setattr(quiz.resource_manager, "get_vector_retriever", get_retriever)
-    monkeypatch.setattr(quiz.resource_manager, "get_reranker", get_reranker)
+    monkeypatch.setattr(quiz.resource_manager, "_build_vector_retriever", build_retriever)
+    monkeypatch.setattr(quiz.resource_manager, "_build_reranker", build_reranker)
     monkeypatch.setattr(quiz, "get_llm", lambda: object())
     monkeypatch.setattr(quiz, "JsonOutputParser", _FakeJsonOutputParser)
     monkeypatch.setattr(quiz, "ChatPromptTemplate", FakePromptTemplate)

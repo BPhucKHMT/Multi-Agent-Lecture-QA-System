@@ -5,6 +5,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -48,6 +49,7 @@ async def _wait_for_scrape(port: int) -> str:
 
 
 def _patch_lightweight_startup(monkeypatch) -> None:
+    monkeypatch.setattr(main.resource_manager, "_request_loads_stop", Event())
     monkeypatch.setattr(main.Base.metadata, "create_all", lambda *args, **kwargs: None)
     monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", False)
     monkeypatch.setattr(main, "initialize_langfuse", lambda: None)

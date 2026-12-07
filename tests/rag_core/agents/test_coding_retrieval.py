@@ -13,6 +13,14 @@ from src.rag_core.agents import coding as coding_agent
 from src.rag_core.agents import coding_retrieval
 
 
+def _stub_retrievers(monkeypatch, build_retriever, build_reranker=object):
+    rm = coding_retrieval.resource_manager
+    monkeypatch.setattr(rm, "_hybrid_retriever", None)
+    monkeypatch.setattr(rm, "_reranker", None)
+    monkeypatch.setattr(rm, "_build_hybrid_retriever", build_retriever)
+    monkeypatch.setattr(rm, "_build_reranker", build_reranker)
+
+
 class _FakeResponse:
     def __init__(self, content: str):
         self.content = content
@@ -51,8 +59,7 @@ def test_retrieve_lecture_context_returns_empty_on_no_docs(monkeypatch):
         def invoke(self, _query):
             return []
 
-    monkeypatch.setattr(coding_retrieval.resource_manager, "get_hybrid_retriever", lambda: _FakeRetriever())
-    monkeypatch.setattr(coding_retrieval.resource_manager, "get_reranker", lambda: object())
+    _stub_retrievers(monkeypatch, _FakeRetriever)
 
     assert asyncio.run(coding_retrieval.retrieve_lecture_context("query không khớp")) == ("", [])
 
@@ -61,7 +68,7 @@ def test_retrieve_lecture_context_returns_empty_on_exception(monkeypatch):
     def _raise_error():
         raise RuntimeError("retriever unavailable")
 
-    monkeypatch.setattr(coding_retrieval.resource_manager, "get_hybrid_retriever", _raise_error)
+    _stub_retrievers(monkeypatch, _raise_error)
 
     assert asyncio.run(coding_retrieval.retrieve_lecture_context("query bất kỳ")) == ("", [])
 
@@ -89,8 +96,7 @@ def test_generate_code_propagates_lecture_citations(monkeypatch):
 
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
     monkeypatch.setattr(coding_retrieval, "should_use_rag", lambda _query: True)
-    monkeypatch.setattr(coding_retrieval.resource_manager, "get_hybrid_retriever", Retriever)
-    monkeypatch.setattr(coding_retrieval.resource_manager, "get_reranker", Reranker)
+    _stub_retrievers(monkeypatch, Retriever, Reranker)
 
     result = asyncio.run(
         coding_agent.generate_code({"query": "Viết code linear regression"})

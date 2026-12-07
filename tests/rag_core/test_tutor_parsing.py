@@ -3,12 +3,18 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
 from src.rag_core.agents import tutor
+
+
+@pytest.fixture(autouse=True)
+def _reset_rag_core(monkeypatch):
+    monkeypatch.setattr(tutor.resource_manager, "_rag_core", None)
 
 
 class _EmptyOutputChain:
@@ -35,7 +41,7 @@ class _FakeRagCore:
 
 
 def test_node_tutor_handles_empty_output_with_clear_error(monkeypatch):
-    monkeypatch.setattr(tutor.resource_manager, "get_rag_core", _FakeRagCore)
+    monkeypatch.setattr(tutor.resource_manager, "_build_rag_core", _FakeRagCore)
 
     result = asyncio.run(tutor.node_tutor({
         "messages": [HumanMessage(content="resnet là gì")]
@@ -47,7 +53,7 @@ def test_node_tutor_handles_empty_output_with_clear_error(monkeypatch):
 
 def test_node_tutor_passes_expansion_decision_to_rag_core(monkeypatch):
     rag_core = _FakeRagCore()
-    monkeypatch.setattr(tutor.resource_manager, "get_rag_core", lambda: rag_core)
+    monkeypatch.setattr(tutor.resource_manager, "_build_rag_core", lambda: rag_core)
 
     asyncio.run(tutor.node_tutor({
         "messages": [HumanMessage(content="decision tree là gì")],
@@ -70,7 +76,7 @@ def test_node_tutor_does_not_expose_internal_exception_details(monkeypatch):
 
     monkeypatch.setattr(
         tutor.resource_manager,
-        "get_rag_core",
+        "_build_rag_core",
         lambda: FailingRagCore(),
     )
 

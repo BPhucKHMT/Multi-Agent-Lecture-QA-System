@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableLambda
 from prometheus_client import REGISTRY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +23,7 @@ from src.shared.metrics import RAG_PREWARM_READY
 
 @pytest.fixture(autouse=True)
 def _patch_lightweight_startup(monkeypatch):
+    monkeypatch.setattr(resource_manager, "_request_loads_stop", threading.Event())
     monkeypatch.setattr(main, "initialize_langfuse", lambda: None)
     monkeypatch.setattr(main, "shutdown_langfuse", lambda: None)
     monkeypatch.delenv("PUQ_METRICS_ENABLED", raising=False)
@@ -30,12 +32,14 @@ def _patch_lightweight_startup(monkeypatch):
 
 
 @pytest.mark.parametrize("cancel_lifespan", [False, True])
-@pytest.mark.parametrize("blocked_rag_phase", ["build", "retrieve"])
+@pytest.mark.parametrize("blocked_rag_phase", ["vector_db", "bm25", "retrieve"])
 def test_lifespan_stops_prewarm_after_active_operations(
     monkeypatch, cancel_lifespan, blocked_rag_phase
 ):
     from backend.app.core.cache import semantic
     from backend.app.db import redis, session
+    from src.generation import llm_model
+    from src.retrieval import keyword_search
 
     async def exercise():
         rag_started = asyncio.Event()
@@ -72,8 +76,28 @@ def test_lifespan_stops_prewarm_after_active_operations(
                 loop.call_soon_threadsafe(rag_started.set)
                 assert finish_prewarm.wait(timeout=5)
 
-        def build_rag_core():
-            run_rag_phase("build")
+        class VectorDB:
+            def __init__(self):
+                run_rag_phase("vector_db")
+
+            def get_retriever(self):
+                run_rag_phase("vector_retriever")
+                return RunnableLambda(lambda _query: run_rag_phase("retrieve"))
+
+            def get_documents(self):
+                run_rag_phase("documents")
+                return []
+
+        def build_bm25(_documents):
+            run_rag_phase("bm25")
+            return SimpleNamespace(get_retriever=lambda: RunnableLambda(lambda _query: []))
+
+        def build_reranker():
+            run_rag_phase("reranker")
+            return SimpleNamespace(score_pairs=lambda *_args: run_rag_phase("score"))
+
+        def build_llm():
+            run_rag_phase("rag_core")
             return object()
 
         def embed(*, input, model):
@@ -91,18 +115,21 @@ def test_lifespan_stops_prewarm_after_active_operations(
             finally:
                 loop.call_soon_threadsafe(rag_finished.set)
 
-        monkeypatch.setattr(resource_manager, "_rag_core", None)
-        monkeypatch.setattr(resource_manager, "_build_rag_core", build_rag_core)
-        monkeypatch.setattr(resource_manager, "_vector_retriever", SimpleNamespace(
-            invoke=lambda _query: run_rag_phase("retrieve"),
-        ))
-        monkeypatch.setattr(resource_manager, "_reranker", SimpleNamespace(
-            score_pairs=lambda *_args: run_rag_phase("rerank"),
-        ))
+        for name in (
+            "_vector_db", "_vector_retriever", "_documents", "_bm25_retriever",
+            "_hybrid_retriever", "_reranker", "_rag_core",
+        ):
+            monkeypatch.setattr(resource_manager, name, None)
+        monkeypatch.setattr(resource_manager, "_build_vector_db", VectorDB)
+        monkeypatch.setattr(resource_manager, "_build_reranker", build_reranker)
+        monkeypatch.setattr(keyword_search, "BM25KeywordSearch", build_bm25)
+        monkeypatch.setattr(llm_model, "get_llm", build_llm)
+        monkeypatch.setattr(llm_model, "get_internal_llm", object)
         monkeypatch.setattr(resource_manager, "prewarm_all_resources", observe_prewarm)
         monkeypatch.setattr(main, "shutdown_langfuse", teardown.set)
         monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", True)
         monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_PREWARM_ENABLED", True)
+        monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_PREWARM_LIMIT", 2)
         monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_EMBEDDING_MODEL", model)
         monkeypatch.setattr(semantic, "_get_openai_embeddings", lambda *_args: SimpleNamespace(
             client=SimpleNamespace(create=embed),
@@ -137,7 +164,8 @@ def test_lifespan_stops_prewarm_after_active_operations(
             if cache_started.is_set():
                 await asyncio.wait_for(db_closed.wait(), timeout=2)
 
-        assert rag_phases == (["build"] if blocked_rag_phase == "build" else ["build", "retrieve"])
+        phases = ["vector_db", "vector_retriever", "documents", "bm25", "reranker", "rag_core", "retrieve"]
+        assert rag_phases == phases[:phases.index(blocked_rag_phase) + 1]
         assert prompts == [first_question]
         redis_client.hset.assert_called_once()
         assert redis_client.hset.call_args.kwargs["mapping"]["prompt"] == first_question
@@ -150,12 +178,10 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
     async def exercise():
         loop = asyncio.get_running_loop()
         loop.set_default_executor(ThreadPoolExecutor(max_workers=2))
-        lookup_started = asyncio.Event()
         load_started = asyncio.Event()
         release_load = threading.Event()
         builds = []
         contexts = []
-        lookups = []
 
         class RagCore:
             async def get_context(self, *_args, **_kwargs):
@@ -174,25 +200,17 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
             assert release_load.wait(timeout=5)
             return RagCore()
 
-        get_rag_core = resource_manager.get_rag_core
-
-        def observe_lookup():
-            lookups.append(threading.get_ident())
-            loop.call_soon_threadsafe(lookup_started.set)
-            return get_rag_core()
-
         monkeypatch.setattr(resource_manager, "_rag_core", None)
         monkeypatch.setattr(resource_manager, "_build_rag_core", build_rag_core)
-        monkeypatch.setattr(resource_manager, "get_rag_core", observe_lookup)
         # Giữ đường lấy singleton của startup và bỏ qua inference trong bài kiểm tra này.
-        monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda _stop: get_rag_core())
+        monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda _stop: resource_manager.get_rag_core())
 
         async with main.lifespan(main.app):
             await asyncio.wait_for(load_started.wait(), timeout=2)
             state = {"messages": [HumanMessage(content="Cây quyết định là gì?")]}
             requests = [asyncio.create_task(tutor.node_tutor(state)) for _ in range(4)]
             try:
-                await asyncio.wait_for(lookup_started.wait(), timeout=2)
+                await asyncio.sleep(0)
                 requests[0].cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await requests[0]
@@ -205,10 +223,68 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
 
             for request in requests[1:]:
                 assert request.result()["response"]["text"] == "Câu trả lời thử nghiệm."
-            assert contexts == [get_rag_core()] * 3
-            assert len(lookups) == 1
+            assert contexts == [resource_manager.get_rag_core()] * 3
             assert len(builds) == 1
             assert builds[0] != threading.get_ident()
+
+    asyncio.run(exercise())
+
+
+def test_lifespan_cancels_queued_resource_loads_and_allows_restart(monkeypatch):
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        vector_started = asyncio.Event()
+        finish_vector = threading.Event()
+        vector_retriever = object()
+        hybrid_retriever = object()
+        hybrid_loads = []
+
+        def build_vector():
+            loop.call_soon_threadsafe(vector_started.set)
+            assert finish_vector.wait(timeout=5)
+            return vector_retriever
+
+        def build_hybrid():
+            hybrid_loads.append(1)
+            return hybrid_retriever
+
+        monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda _stop: None)
+        monkeypatch.setattr(resource_manager, "_vector_retriever", None)
+        monkeypatch.setattr(resource_manager, "_hybrid_retriever", None)
+        monkeypatch.setattr(resource_manager, "_build_vector_retriever", build_vector)
+        monkeypatch.setattr(resource_manager, "_build_hybrid_retriever", build_hybrid)
+
+        loads = []
+        try:
+            async with main.lifespan(main.app):
+                active = asyncio.create_task(resource_manager.acquire_resource(resource_manager.get_vector_retriever))
+                loads.append(active)
+                await asyncio.wait_for(vector_started.wait(), timeout=2)
+                abandoned, queued = [
+                    asyncio.create_task(resource_manager.acquire_resource(resource_manager.get_hybrid_retriever))
+                    for _ in range(2)
+                ]
+                loads.extend((abandoned, queued))
+                await asyncio.sleep(0)
+                abandoned.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await abandoned
+                assert not queued.done()
+
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.shield(queued), timeout=2)
+            with pytest.raises(asyncio.CancelledError):
+                await resource_manager.acquire_resource(resource_manager.get_hybrid_retriever)
+            assert not active.done()
+        finally:
+            finish_vector.set()
+            await asyncio.gather(*loads, return_exceptions=True)
+
+        assert active.result() is vector_retriever
+        assert hybrid_loads == []
+        async with main.lifespan(main.app):
+            assert await resource_manager.acquire_resource(resource_manager.get_hybrid_retriever) is hybrid_retriever
+        assert hybrid_loads == [1]
 
     asyncio.run(exercise())
 

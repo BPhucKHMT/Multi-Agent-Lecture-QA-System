@@ -9,9 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 from src.shared.metrics import RAG_PREWARM_READY
 
 _LOCK = threading.RLock()
-_INITIALIZATION_LOCK = threading.Lock()
+_INITIALIZATION_LOCK = threading.RLock()
 _INITIALIZATION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rag-init")
 _initializations = {}
+_request_loads_stop = threading.Event()
 
 _vector_db = None
 _vector_retriever = None
@@ -25,32 +26,58 @@ _rag_core = None
 logger = logging.getLogger(__name__)
 
 
-def _initialize(getter):
-    try:
-        return getter()
-    finally:
-        with _INITIALIZATION_LOCK:
+def start_request_loads(stop: threading.Event):
+    global _request_loads_stop
+    with _INITIALIZATION_LOCK:
+        _request_loads_stop = stop
+
+
+def stop_request_loads():
+    with _INITIALIZATION_LOCK:
+        _request_loads_stop.set()
+        pending = tuple(_initializations.values())
+        _initializations.clear()
+    for job in pending:
+        job.cancel()
+
+
+def _clear_initialization(getter, completed):
+    with _INITIALIZATION_LOCK:
+        if _initializations.get(getter) is completed:
             del _initializations[getter]
 
 
+def _initialize(getter, stop):
+    if stop.is_set():
+        raise asyncio.CancelledError
+    ready = _ready_resources[getter]()
+    if ready is not None:
+        return ready
+    with _LOCK:
+        if stop.is_set():
+            raise asyncio.CancelledError
+        return getter()
+
+
 async def acquire_resource(getter):
-    get_ready = _ready_resources.get(getter)
-    if get_ready is not None:
-        ready = get_ready()
-        if ready is not None:
-            return ready
+    ready = _ready_resources[getter]()
+    if ready is not None:
+        return ready
 
     with _INITIALIZATION_LOCK:
+        if _request_loads_stop.is_set():
+            raise asyncio.CancelledError
         pending = _initializations.get(getter)
-        if pending is None:
-            pending = _INITIALIZATION_EXECUTOR.submit(_initialize, getter)
+        if pending is None or pending.done():
+            pending = _INITIALIZATION_EXECUTOR.submit(_initialize, getter, _request_loads_stop)
             _initializations[getter] = pending
+            pending.add_done_callback(lambda completed: _clear_initialization(getter, completed))
 
     result = asyncio.wrap_future(pending)
     try:
         return await asyncio.shield(result)
     except asyncio.CancelledError:
-        result.add_done_callback(lambda finished: finished.exception())
+        result.add_done_callback(lambda finished: None if finished.cancelled() else finished.exception())
         raise
 
 
@@ -179,10 +206,7 @@ def get_rag_core():
 
 
 _ready_resources = {
-    get_vector_db: lambda: _vector_db,
     get_vector_retriever: lambda: _vector_retriever,
-    get_documents: lambda: _documents,
-    get_bm25_retriever: lambda: _bm25_retriever,
     get_hybrid_retriever: lambda: _hybrid_retriever,
     get_reranker: lambda: _reranker,
     get_rag_core: lambda: _rag_core,
@@ -196,7 +220,18 @@ def prewarm_all_resources(should_stop: Callable[[], bool] = lambda: False):
                 return
             RAG_PREWARM_READY.set(0)
             logger.info("[prewarm] Step 1/2: build RAG core")
-            get_rag_core()
+            for load in (
+                get_vector_db,
+                get_vector_retriever,
+                get_documents,
+                get_bm25_retriever,
+                get_hybrid_retriever,
+                get_reranker,
+                get_rag_core,
+            ):
+                if should_stop():
+                    return
+                load()
         if should_stop():
             return
         logger.info("[prewarm] Step 2/2: run vector retrieval & reranking")
