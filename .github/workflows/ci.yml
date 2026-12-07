@@ -64,6 +64,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /dev.ps1
+            /tests/dev-windows-exporter.Tests.ps1
+          sparse-checkout-cone-mode: false
       - name: Run exporter fixtures in Windows PowerShell
         shell: powershell
         run: .\tests\dev-windows-exporter.Tests.ps1
