@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import pytest
 from pathlib import Path
 
@@ -162,6 +163,16 @@ def test_node_quiz_honors_structured_settings_and_hides_excluded_fields(
         def rerank(self, docs, query):
             return docs
 
+    event_loop_thread = threading.get_ident()
+
+    def get_retriever():
+        assert threading.get_ident() != event_loop_thread
+        return CapturingRetriever()
+
+    def get_reranker():
+        assert threading.get_ident() != event_loop_thread
+        return CapturingReranker()
+
     class CapturingChain:
         async def ainvoke(self, inputs, config=None):
             observed["generation_inputs"] = inputs
@@ -180,8 +191,8 @@ def test_node_quiz_honors_structured_settings_and_hides_excluded_fields(
         def from_template(_template):
             return FakePrompt()
 
-    monkeypatch.setattr(quiz.resource_manager, "get_vector_retriever", lambda: CapturingRetriever())
-    monkeypatch.setattr(quiz.resource_manager, "get_reranker", lambda: CapturingReranker())
+    monkeypatch.setattr(quiz.resource_manager, "get_vector_retriever", get_retriever)
+    monkeypatch.setattr(quiz.resource_manager, "get_reranker", get_reranker)
     monkeypatch.setattr(quiz, "get_llm", lambda: object())
     monkeypatch.setattr(quiz, "JsonOutputParser", _FakeJsonOutputParser)
     monkeypatch.setattr(quiz, "ChatPromptTemplate", FakePromptTemplate)

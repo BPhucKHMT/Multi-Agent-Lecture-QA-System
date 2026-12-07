@@ -9,6 +9,7 @@ Response của agent phải giữ contract chung: `text`, các mảng citation
 thống nhất.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -154,7 +155,7 @@ async def node_tutor(state: State):
             query = last_message.content
     try:
         # BƯỚC 1: RETRIEVAL (Có truyền history_str để rewrite query)
-        rag_core = resource_manager.get_rag_core()
+        rag_core = await asyncio.to_thread(resource_manager.get_rag_core)
         from langchain_core.runnables import RunnableLambda
 
         async def fetch_context(params: dict) -> str:

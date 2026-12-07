@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import os
 import sys
 from pathlib import Path
@@ -72,12 +73,18 @@ def test_generate_code_propagates_lecture_citations(monkeypatch):
         "start_timestamp": "00:01",
         "end_timestamp": "00:03",
     }]
+    event_loop_thread = threading.get_ident()
+
+    def retrieve_context(_query):
+        assert threading.get_ident() != event_loop_thread
+        return "Nội dung bài giảng", references
+
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
     monkeypatch.setattr(coding_retrieval, "should_use_rag", lambda _query: True)
     monkeypatch.setattr(
         coding_retrieval,
         "retrieve_lecture_context",
-        lambda _query, top_k=3: ("Nội dung bài giảng", references),
+        retrieve_context,
     )
 
     result = asyncio.run(

@@ -34,6 +34,12 @@ from src.shared.observability import get_langfuse_client
 
 logger = logging.getLogger(__name__)
 
+
+def uses_openai_embeddings(model_name: str) -> bool:
+    """Xác định backend embedding dựa trên tên model đã cấu hình."""
+    return "text-embedding" in model_name or "openai" in model_name.lower()
+
+
 @lru_cache(maxsize=4)
 def _get_openai_embeddings(model_name: str, api_key: str):
     return OpenAIEmbeddings(model=model_name, openai_api_key=api_key)
@@ -133,10 +139,7 @@ class SemanticCache:
     def __init__(self, redis_client: redis.Redis):
         self.redis = redis_client
         self.model_name = settings.SEMANTIC_CACHE_EMBEDDING_MODEL
-        self._uses_openai_embeddings = (
-            "text-embedding" in self.model_name
-            or "openai" in self.model_name.lower()
-        )
+        self._uses_openai_embeddings = uses_openai_embeddings(self.model_name)
 
         if self._uses_openai_embeddings:
             self.embeddings = _get_openai_embeddings(

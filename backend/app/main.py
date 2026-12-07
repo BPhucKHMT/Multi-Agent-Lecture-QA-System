@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 import logging
 import os
 
+import anyio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import start_http_server
@@ -66,6 +67,7 @@ async def lifespan(app: FastAPI):
     close_jev_http_client = None
 
     try:
+        _metrics.RAG_PREWARM_READY.set(0)
         metrics_server, metrics_thread = _start_metrics_exporter()
         initialize_langfuse()
 
@@ -73,9 +75,6 @@ async def lifespan(app: FastAPI):
         logger.info(" ============== Backend starting up...")
         Base.metadata.create_all(bind=engine)
         logger.info("✅ Database tables ready.")
-
-        # Prewarm RAG resources trong background để không block FastAPI startup.
-        import anyio
 
         async def _prewarm():
             try:
@@ -85,14 +84,8 @@ async def lifespan(app: FastAPI):
                 # Chạy hàm đồng bộ trong threadpool để không block event loop
                 await anyio.to_thread.run_sync(prewarm_all_resources)
                 logger.info("✅ RAG resources ready.")
-            except Exception as e:
-                logger.error(f"❌ Failed to prewarm RAG resources: {e}")
-                logger.exception("❌ Prewarm traceback")
-
-        # Không await để prewarm chạy nền; request vẫn có thể vào backend ngay.
-        import asyncio
-
-        asyncio.create_task(_prewarm())
+            except Exception:
+                logger.exception("❌ Failed to prewarm RAG resources")
 
         async def _prewarm_semantic_cache():
             """Load các cặp Q/A gần nhất từ PostgreSQL sang Redis semantic cache."""
@@ -100,9 +93,16 @@ async def lifespan(app: FastAPI):
                 return
             try:
                 from backend.app.core.cache.prewarm import prewarm_semantic_cache
-                from backend.app.core.cache.semantic import SemanticCache
+                from backend.app.core.cache.semantic import (
+                    SemanticCache,
+                    uses_openai_embeddings,
+                )
                 from backend.app.db.redis import get_redis_binary
                 from backend.app.db.session import SessionLocal
+
+                if uses_openai_embeddings(settings.SEMANTIC_CACHE_EMBEDDING_MODEL):
+                    logger.info("Semantic cache prewarm skipped for OpenAI embeddings")
+                    return
 
                 def _run_prewarm() -> int:
                     db = SessionLocal()
@@ -121,8 +121,6 @@ async def lifespan(app: FastAPI):
             except Exception as e:
                 logger.warning("⚠️ Redis semantic cache prewarm skipped: %s", e)
 
-        asyncio.create_task(_prewarm_semantic_cache())
-
         from src.generation.jev_router import (
             close_jev_http_client as close_jev_client,
             open_jev_http_client,
@@ -130,8 +128,16 @@ async def lifespan(app: FastAPI):
 
         close_jev_http_client = close_jev_client
         open_jev_http_client()
-        yield
+        async with anyio.create_task_group() as prewarm_tasks:
+            prewarm_tasks.start_soon(_prewarm)
+            prewarm_tasks.start_soon(_prewarm_semantic_cache)
+            try:
+                yield
+            finally:
+                # Hủy việc chưa bắt đầu và chờ các worker đồng bộ đang chạy.
+                prewarm_tasks.cancel_scope.cancel()
     finally:
+        _metrics.RAG_PREWARM_READY.set(0)
         try:
             _stop_metrics_exporter(metrics_server, metrics_thread)
         finally:

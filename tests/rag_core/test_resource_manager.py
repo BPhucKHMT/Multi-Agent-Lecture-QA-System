@@ -3,11 +3,13 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
 from prometheus_client import REGISTRY
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
 from src.rag_core import resource_manager
+from src.generation import llm_model
 
 
 def test_get_rag_core_builds_once(monkeypatch):
@@ -61,7 +63,10 @@ def test_prewarm_runs_local_retrieval_and_reranker(monkeypatch):
 
     retriever = Retriever()
     reranker = Reranker()
-    monkeypatch.setattr(rm, "get_rag_core", lambda: object())
+    # Các client giả không hỗ trợ bất kỳ lệnh gọi provider nào.
+    monkeypatch.setattr(llm_model, "get_llm", object)
+    monkeypatch.setattr(llm_model, "get_internal_llm", object)
+    monkeypatch.setattr(rm, "get_hybrid_retriever", lambda: retriever)
     monkeypatch.setattr(rm, "get_vector_retriever", lambda: retriever)
     monkeypatch.setattr(rm, "get_reranker", lambda: reranker)
 
@@ -76,3 +81,25 @@ def test_prewarm_runs_local_retrieval_and_reranker(monkeypatch):
     ]
     assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 1.0
 
+
+def test_failed_prewarm_allows_lazy_retry_without_marking_warm(monkeypatch):
+    rm = importlib.reload(resource_manager)
+    marker = object()
+    calls = []
+
+    def build_rag_core():
+        calls.append("build")
+        if len(calls) == 1:
+            raise RuntimeError("Không thể tải model")
+        return marker
+
+    monkeypatch.setattr(rm, "_build_rag_core", build_rag_core)
+    rm.RAG_PREWARM_READY.set(1)
+
+    with pytest.raises(RuntimeError, match="Không thể tải model"):
+        rm.prewarm_all_resources()
+    assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 0
+    assert rm.get_rag_core() is marker
+    assert rm.get_rag_core() is marker
+    assert len(calls) == 2
+    assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 0
