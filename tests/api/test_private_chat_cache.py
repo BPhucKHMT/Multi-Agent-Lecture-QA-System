@@ -3,9 +3,11 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lupa.lua51 import LuaRuntime
 from redis import Redis
-from redis.exceptions import ResponseError
+from redis.exceptions import ConnectionError as RedisConnectionError, OutOfMemoryError, ResponseError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -41,6 +43,7 @@ class CacheRedis:
         self.fail_read = False
         self.fail_write = False
         self.denied_command = None
+        self.memory_full = False
 
     def get(self, key):
         return self.pointers.get(key)
@@ -62,23 +65,41 @@ class CacheRedis:
         lua.globals()[b"ARGV"] = lua.table_from([
             arg if isinstance(arg, bytes) else str(arg).encode() for arg in args
         ])
+        write_seen = False
+
+        def call(command, key, *args):
+            nonlocal write_seen
+            if command == self.denied_command:
+                raise ResponseError(f"NOPERM {command.decode()}")
+            if command == b"HSET" and self.memory_full and not write_seen:
+                raise OutOfMemoryError("OOM command not allowed when used memory > 'maxmemory'.")
+            write_seen |= command in (b"HSET", b"EXPIRE")
+            return self._command(command, key, *args)
+
+        def pcall(*args):
+            try:
+                return call(*args)
+            except ResponseError as exc:
+                return lua.table_from({b"err": str(exc).encode()})
+
         lua.globals()[b"redis"] = lua.table_from({
             b"replicate_commands": lambda: True,
-            b"call": lambda *args: self._command(lua, *args),
+            b"call": call,
+            b"pcall": pcall,
         })
-        return lua.execute(script)
+        result = lua.execute(script)
+        if not isinstance(result, int):
+            raise ResponseError(result[b"err"].decode())
+        return result
 
-    def _command(self, lua, command, key, *args):
-        if command == self.denied_command:
-            raise ResponseError(f"NOPERM {command.decode()}")
+    def _command(self, command, key, *args):
         key = key.decode()
-        if command == b"HGETALL":
-            return lua.table_from([
-                part if isinstance(part, bytes) else part.encode()
-                for pair in self.hgetall(key).items()
-                for part in pair
-            ])
+        if command == b"HGET":
+            value = self.hgetall(key).get(args[0].decode())
+            return value.encode() if value is not None else False
         if command == b"HSET":
+            if len(args) % 2:
+                raise ResponseError("ERR wrong number of arguments for 'hset' command")
             fields = {
                 field.decode(): value if field == b"embedding" else value.decode()
                 for field, value in zip(args[::2], args[1::2], strict=True)
@@ -352,6 +373,75 @@ def test_denied_cache_write_preserves_record_and_expiry(command, existing):
     key, = cache.redis.hashes
     assert cache.redis.hashes[key]["response_text"] == replacement["text"]
     assert cache.redis.expires_at == {key: 20}
+
+
+@pytest.fixture
+def isolated_redis():
+    executable = os.getenv("TEST_REDIS_SERVER")
+    if not executable:
+        pytest.skip("Chưa đặt TEST_REDIS_SERVER cho Redis kiểm thử giới hạn bộ nhớ")
+
+    with TemporaryDirectory(prefix="puq-redis-", dir=".") as directory:
+        socket_path = os.path.join(os.path.relpath(directory), "redis.sock")
+        with subprocess.Popen(
+            [
+                os.path.abspath(executable), "--port", "0", "--unixsocket", "redis.sock",
+                "--unixsocketperm", "700", "--save", "", "--appendonly", "no",
+                "--maxmemory-policy", "noeviction",
+            ],
+            cwd=directory,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as process, Redis(unix_socket_path=socket_path, socket_timeout=1) as client:
+            try:
+                for _ in range(100):
+                    try:
+                        client.ping()
+                    except RedisConnectionError:
+                        if process.poll() is not None:
+                            pytest.fail("Tiến trình Redis kiểm thử đã dừng trước khi sẵn sàng")
+                        time.sleep(0.02)
+                    else:
+                        break
+                else:
+                    pytest.fail("Hết thời gian chờ Redis kiểm thử")
+
+                yield client
+            finally:
+                process.kill()
+
+
+@pytest.mark.parametrize("backend", ["fake", "redis-server"])
+def test_cache_writer_honors_maxmemory(request, monkeypatch, backend):
+    cache = SemanticCache.__new__(SemanticCache)
+    cache.redis = CacheRedis() if backend == "fake" else request.getfixturevalue("isolated_redis")
+    monkeypatch.setattr(cache, "ensure_index", lambda: None)
+    scope = uuid.uuid4().hex
+    new_scope = uuid.uuid4().hex
+    key = cache._exact_key(PROMPT.lower(), scope)
+    new_key = cache._exact_key(PROMPT.lower(), new_scope)
+    original = {"text": "Câu trả lời cũ từ dữ liệu kiểm thử giới hạn bộ nhớ.", "type": "rag"}
+    replacement = {"text": "Câu trả lời mới từ dữ liệu kiểm thử giới hạn bộ nhớ.", "type": "rag"}
+    cache.set_sync(PROMPT, original, scope=scope, query_vector=VECTOR, expire=60)
+    stored = cache.redis.hgetall(key).copy()
+    assert stored
+
+    if backend == "fake":
+        cache.redis.memory_full = True
+    else:
+        assert cache.redis.config_set("maxmemory", 1)
+        with pytest.raises(OutOfMemoryError):
+            cache.redis.hset(new_key, "quality_status", "ok")
+
+    cache.set_sync(PROMPT, replacement, scope=new_scope, query_vector=VECTOR, expire=120)
+    cache.set_sync(PROMPT, replacement, scope=scope, query_vector=VECTOR, expire=120)
+
+    assert not cache.redis.hgetall(new_key)
+    assert cache.redis.hgetall(key) == stored
+    if backend == "fake":
+        assert cache.redis.expires_at == {key: 60}
+    else:
+        assert 0 < cache.redis.ttl(key) <= 60
 
 
 @pytest.mark.parametrize("prompt", [PROMPT, PARAPHRASE], ids=["exact", "vector"])
