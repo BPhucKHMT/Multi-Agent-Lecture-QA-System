@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
 import sys
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -90,6 +91,7 @@ def chat_quota(monkeypatch):
 
 def test_chat_quota_is_per_account_across_addresses_and_sessions(chat_quota):
     quota = chat_quota
+    started_at = monotonic()
     for _ in range(10):
         assert quota.send(quota.alice).status_code == 200
 
@@ -99,7 +101,9 @@ def test_chat_quota_is_per_account_across_addresses_and_sessions(chat_quota):
     keys = quota.redis.keys()
     assert len(keys) == 2
     for key in keys:
-        assert 0 < quota.redis.ttl(key) <= 600
+        ttl = quota.redis.ttl(key)
+        elapsed = monotonic() - started_at
+        assert 600 - elapsed - 1 <= ttl <= 600
         members = quota.redis.zrange(key, 0, -1, withscores=True)
         stored_quota = str((key, members))
         for account_id in (quota.alice_id, quota.bob_id):
