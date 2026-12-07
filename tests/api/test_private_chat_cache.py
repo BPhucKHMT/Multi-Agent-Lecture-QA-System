@@ -16,7 +16,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lupa.lua51 import LuaRuntime
 from redis import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError, OutOfMemoryError, ResponseError
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import NoPermissionError, OutOfMemoryError, ResponseError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -94,9 +95,6 @@ class CacheRedis:
 
     def _command(self, command, key, *args):
         key = key.decode()
-        if command == b"HGET":
-            value = self.hgetall(key).get(args[0].decode())
-            return value.encode() if value is not None else False
         if command == b"HSET":
             if len(args) % 2:
                 raise ResponseError("ERR wrong number of arguments for 'hset' command")
@@ -379,7 +377,7 @@ def test_denied_cache_write_preserves_record_and_expiry(command, existing):
 def isolated_redis():
     executable = os.getenv("TEST_REDIS_SERVER")
     if not executable:
-        pytest.skip("Chưa đặt TEST_REDIS_SERVER cho Redis kiểm thử giới hạn bộ nhớ")
+        pytest.skip("Chưa đặt TEST_REDIS_SERVER cho Redis kiểm thử cục bộ")
 
     with TemporaryDirectory(prefix="puq-redis-", dir=".") as directory:
         socket_path = os.path.join(os.path.relpath(directory), "redis.sock")
@@ -409,6 +407,45 @@ def isolated_redis():
                 yield client
             finally:
                 process.kill()
+
+
+def test_cache_insert_and_refresh_without_hget(isolated_redis, monkeypatch):
+    cache = SemanticCache.__new__(SemanticCache)
+    monkeypatch.setattr(cache, "ensure_index", lambda: None)
+    username = "cache-writer"
+    password = uuid.uuid4().hex
+    scope = uuid.uuid4().hex
+    key = cache._exact_key(PROMPT.lower(), scope)
+    assert isolated_redis.acl_setuser(
+        username,
+        enabled=True,
+        passwords=[f"+{password}"],
+        keys=[f"{cache.item_prefix}*"],
+        commands=["+eval", "+hgetall", "+hset", "+expire", "-hget"],
+    )
+
+    with Redis(
+        unix_socket_path=isolated_redis.connection_pool.connection_kwargs["path"],
+        username=username,
+        password=password,
+        socket_timeout=1,
+    ) as client:
+        cache.redis = client
+        with pytest.raises(NoPermissionError):
+            client.hget(key, "quality_status")
+
+        for answer, min_ttl, ttl in [
+            ("Câu trả lời lúc tạo mới từ dữ liệu kiểm thử quyền Redis.", 0, 30),
+            ("Câu trả lời lúc làm mới từ dữ liệu kiểm thử quyền Redis.", 30, 120),
+        ]:
+            response = {"text": answer, "type": "rag"}
+            cache.set_sync(PROMPT, response, scope=scope, query_vector=VECTOR, expire=ttl)
+
+            cached, _ = asyncio.run(cache.get(PROMPT, scope=scope))
+            assert cached is not None
+            assert cached["text"] == answer
+            assert cached["metadata"]["cache_hit_type"] == "exact"
+            assert min_ttl < isolated_redis.ttl(key) <= ttl
 
 
 @pytest.mark.parametrize("backend", ["fake", "redis-server"])

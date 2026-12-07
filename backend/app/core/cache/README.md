@@ -92,7 +92,7 @@ kiểm tra cả hai cách tra cứu trước và sau khi cache hết hạn. Ca k
 chạy cục bộ. Đặt `TEST_REDIS_URL` trỏ tới Redis Stack dành riêng cho kiểm thử
 để chạy thêm các ca tích hợp.
 
-Chạy `python -m pytest -q tests/api/test_private_chat_cache.py -k maxmemory` để
-kiểm tra giới hạn bộ nhớ khi ghi cache. Đặt `TEST_REDIS_SERVER` là đường dẫn
-đến tệp thực thi `redis-server` 6.2 để chạy thêm ca kiểm thử với một tiến trình
-Redis riêng qua Unix socket.
+Chạy `python -m pytest -q tests/api/test_private_chat_cache.py -k 'maxmemory or without_hget'`
+để kiểm tra giới hạn bộ nhớ và quyền ghi cache. Đặt `TEST_REDIS_SERVER` là
+đường dẫn đến tệp thực thi `redis-server` 6.2 để chạy các ca tích hợp với một
+tiến trình Redis riêng qua Unix socket.

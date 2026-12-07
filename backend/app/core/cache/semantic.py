@@ -41,14 +41,9 @@ if redis.replicate_commands then
     redis.replicate_commands()
 end
 local key = KEYS[1]
-local status = redis.call('HGET', key, 'quality_status')
-if status then
-    redis.call('HSET', key, 'quality_status', status)
-else
-    local probe = redis.pcall('HSET', key, 'quality_status', '', 'quality_status')
-    if probe.err ~= "ERR wrong number of arguments for 'hset' command" then
-        return probe
-    end
+local probe = redis.pcall('HSET', key, 'quality_status', '', 'quality_status')
+if probe.err ~= "ERR wrong number of arguments for 'hset' command" then
+    return probe
 end
 local was_present = redis.call('EXPIRE', key, ARGV[1])
 redis.call('HSET', key, unpack(ARGV, 2))
