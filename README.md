@@ -451,6 +451,7 @@ python -m compileall backend/app src
 
 - PostgreSQL is the **source of truth** for users, sessions, and chat history.
 - [Chat cache recovery and Redis permissions](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
+- See [how the backend uses Redis](backend/app/db/README.md#redis).
 - `artifacts/` stores large runtime data and is usually not fully committed.
 - Backend startup prewarms RAG resources in the background.
 - Prompts, responses, and UI prioritize Vietnamese.

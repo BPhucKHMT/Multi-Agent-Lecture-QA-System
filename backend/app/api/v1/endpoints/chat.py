@@ -21,7 +21,7 @@ async def chat_stream(
     current_user: User = Depends(get_current_user), # Bạn cần login để lấy token
     db: Session = Depends(get_db),
     redis_client: redis.Redis = Depends(get_redis_binary),
-    _rate_limit: None = Depends(limit_chat_rate), # Giới hạn 10 request / 10 phút theo IP
+    _rate_limit: None = Depends(limit_chat_rate),
 ):
     """
     Endpoint streaming hội thoại AI (SSE).
