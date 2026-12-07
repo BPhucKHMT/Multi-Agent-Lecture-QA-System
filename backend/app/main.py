@@ -12,6 +12,7 @@ warnings.filterwarnings("ignore")
 from contextlib import asynccontextmanager
 import logging
 import os
+from threading import Event
 
 import anyio
 from fastapi import FastAPI
@@ -64,6 +65,7 @@ async def lifespan(app: FastAPI):
     """
     metrics_server = metrics_thread = None
     close_jev_http_client = None
+    stop_prewarm = Event()
 
     try:
         metrics_server, metrics_thread = _start_metrics_exporter()
@@ -80,7 +82,9 @@ async def lifespan(app: FastAPI):
 
                 logger.info("🧠 Prewarming RAG resources in background...")
                 # Chạy hàm đồng bộ trong threadpool để không block event loop
-                await anyio.to_thread.run_sync(prewarm_all_resources, abandon_on_cancel=True)
+                await anyio.to_thread.run_sync(
+                    prewarm_all_resources, stop_prewarm.is_set, cancellable=True
+                )
                 logger.info("✅ RAG resources ready.")
             except Exception:
                 logger.exception("❌ Failed to prewarm RAG resources")
@@ -96,18 +100,23 @@ async def lifespan(app: FastAPI):
                 from backend.app.db.session import SessionLocal
 
                 def _run_prewarm() -> int:
+                    if stop_prewarm.is_set():
+                        return 0
                     db = SessionLocal()
                     try:
+                        if stop_prewarm.is_set():
+                            return 0
                         cache = SemanticCache(get_redis_binary())
                         return prewarm_semantic_cache(
                             db,
                             cache,
                             settings.SEMANTIC_CACHE_PREWARM_LIMIT,
+                            should_stop=stop_prewarm.is_set,
                         )
                     finally:
                         db.close()
 
-                indexed = await anyio.to_thread.run_sync(_run_prewarm, abandon_on_cancel=True)
+                indexed = await anyio.to_thread.run_sync(_run_prewarm, cancellable=True)
                 logger.info("✅ Redis semantic cache prewarmed: %s items.", indexed)
             except Exception as e:
                 logger.warning("⚠️ Redis semantic cache prewarm skipped: %s", e)
@@ -125,7 +134,8 @@ async def lifespan(app: FastAPI):
             try:
                 yield
             finally:
-                prewarm_tasks.cancel_scope.cancel()
+                stop_prewarm.set()
+            prewarm_tasks.cancel_scope.cancel()
     finally:
         try:
             _stop_metrics_exporter(metrics_server, metrics_thread)

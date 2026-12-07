@@ -3,8 +3,8 @@
 import asyncio
 import logging
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
 
 from src.shared.metrics import RAG_PREWARM_READY
 
@@ -34,10 +34,16 @@ def _initialize(getter):
 
 
 async def acquire_resource(getter):
+    get_ready = _ready_resources.get(getter)
+    if get_ready is not None:
+        ready = get_ready()
+        if ready is not None:
+            return ready
+
     with _INITIALIZATION_LOCK:
         pending = _initializations.get(getter)
         if pending is None:
-            pending = _INITIALIZATION_EXECUTOR.submit(copy_context().run, _initialize, getter)
+            pending = _INITIALIZATION_EXECUTOR.submit(_initialize, getter)
             _initializations[getter] = pending
 
     result = asyncio.wrap_future(pending)
@@ -172,15 +178,37 @@ def get_rag_core():
     return _rag_core
 
 
-def prewarm_all_resources():
-    RAG_PREWARM_READY.set(0)
+_ready_resources = {
+    get_vector_db: lambda: _vector_db,
+    get_vector_retriever: lambda: _vector_retriever,
+    get_documents: lambda: _documents,
+    get_bm25_retriever: lambda: _bm25_retriever,
+    get_hybrid_retriever: lambda: _hybrid_retriever,
+    get_reranker: lambda: _reranker,
+    get_rag_core: lambda: _rag_core,
+}
+
+
+def prewarm_all_resources(should_stop: Callable[[], bool] = lambda: False):
     try:
-        logger.info("[prewarm] Step 1/2: build RAG core")
-        get_rag_core()
-        logger.info("[prewarm] Step 2/2: build vector retriever & reranker")
+        with _LOCK:
+            if should_stop():
+                return
+            RAG_PREWARM_READY.set(0)
+            logger.info("[prewarm] Step 1/2: build RAG core")
+            get_rag_core()
+        if should_stop():
+            return
+        logger.info("[prewarm] Step 2/2: run vector retrieval & reranking")
         retriever = get_vector_retriever()
-        reranker = get_reranker()
+        if should_stop():
+            return
         retriever.invoke("khởi động hệ thống")
+        if should_stop():
+            return
+        reranker = get_reranker()
+        if should_stop():
+            return
         reranker.score_pairs(
             "khởi động hệ thống",
             ["Tài liệu khởi động cho bộ tái xếp hạng."],

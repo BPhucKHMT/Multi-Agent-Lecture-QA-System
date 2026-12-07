@@ -3,6 +3,7 @@ import importlib
 import os
 import sys
 import threading
+from contextvars import ContextVar
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,64 @@ def test_async_waiters_share_initialization_failure_and_can_retry(monkeypatch):
 
     asyncio.run(exercise())
     assert len(attempts) == 2
+
+
+def test_ready_retrievers_and_reranker_bypass_blocked_cold_load(monkeypatch):
+    rm = resource_manager
+    ready_resources = (
+        (rm.get_vector_retriever, "_vector_retriever", "_build_vector_retriever"),
+        (rm.get_hybrid_retriever, "_hybrid_retriever", "_build_hybrid_retriever"),
+        (rm.get_reranker, "_reranker", "_build_reranker"),
+    )
+    ready = {}
+    for getter, resource_name, builder_name in ready_resources:
+        monkeypatch.setattr(rm, resource_name, None)
+        monkeypatch.setattr(rm, builder_name, object)
+        ready[getter] = getter()
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        build_started = asyncio.Event()
+        finish_build = threading.Event()
+
+        def build_rag_core():
+            loop.call_soon_threadsafe(build_started.set)
+            assert finish_build.wait(timeout=5)
+            return object()
+
+        monkeypatch.setattr(rm, "_rag_core", None)
+        monkeypatch.setattr(rm, "_build_rag_core", build_rag_core)
+        tutor_load = asyncio.create_task(rm.acquire_resource(rm.get_rag_core))
+        try:
+            await asyncio.wait_for(build_started.wait(), timeout=2)
+            for getter, resource in ready.items():
+                assert await asyncio.wait_for(rm.acquire_resource(getter), timeout=2) is resource
+            assert not tutor_load.done()
+        finally:
+            finish_build.set()
+            await tutor_load
+
+    asyncio.run(exercise())
+
+
+def test_async_initialization_does_not_inherit_request_context(monkeypatch):
+    request_id = ContextVar("request_id", default=None)
+    observed = []
+
+    def build_rag_core():
+        observed.append(request_id.get())
+        return object()
+
+    monkeypatch.setattr(resource_manager, "_rag_core", None)
+    monkeypatch.setattr(resource_manager, "_build_rag_core", build_rag_core)
+
+    async def exercise():
+        request_id.set("request-1")
+        await resource_manager.acquire_resource(resource_manager.get_rag_core)
+        assert request_id.get() == "request-1"
+
+    asyncio.run(exercise())
+    assert observed == [None]
 
 
 def test_prewarm_runs_local_retrieval_and_reranker(monkeypatch):

@@ -53,7 +53,7 @@ def _patch_lightweight_startup(monkeypatch) -> None:
     monkeypatch.setattr(main, "initialize_langfuse", lambda: None)
     monkeypatch.setattr(
         "src.rag_core.resource_manager.prewarm_all_resources",
-        lambda: None,
+        lambda _stop: None,
     )
 
 

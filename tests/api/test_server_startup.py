@@ -5,6 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
@@ -29,8 +30,11 @@ def _patch_lightweight_startup(monkeypatch):
 
 
 @pytest.mark.parametrize("cancel_lifespan", [False, True])
-def test_lifespan_tears_down_while_prewarm_workers_are_running(monkeypatch, cancel_lifespan):
-    from backend.app.core.cache import prewarm, semantic
+@pytest.mark.parametrize("blocked_rag_phase", ["build", "retrieve"])
+def test_lifespan_stops_prewarm_after_active_operations(
+    monkeypatch, cancel_lifespan, blocked_rag_phase
+):
+    from backend.app.core.cache import semantic
     from backend.app.db import redis, session
 
     async def exercise():
@@ -43,31 +47,68 @@ def test_lifespan_tears_down_while_prewarm_workers_are_running(monkeypatch, canc
         teardown = asyncio.Event()
         loop = asyncio.get_running_loop()
         model = "text-embedding-3-small"
-        embeddings = object()
-        db = SimpleNamespace(close=lambda: loop.call_soon_threadsafe(db_closed.set))
+        rag_phases = []
+        prompts = []
+        first_question = "Cây quyết định là gì?"
+        answer = "Cây quyết định phân chia dữ liệu theo điều kiện tại mỗi nút."
+        redis_client = Mock()
+        db = Mock()
+        db.close.side_effect = lambda: loop.call_soon_threadsafe(db_closed.set)
+        history = [
+            ("user", first_question), ("assistant", answer),
+            ("user", "Tập huấn luyện là gì?"), ("assistant", answer),
+        ]
+        db.query.return_value.order_by.return_value.limit.return_value.all.return_value = [
+            SimpleNamespace(
+                user_id=1, session_id=1, created_at=position, role=role,
+                content=content, metadata_json=None, agent_type="tutor",
+            )
+            for position, (role, content) in enumerate(history)
+        ][::-1]
 
-        def fake_prewarm():
-            loop.call_soon_threadsafe(rag_started.set)
-            finish_prewarm.wait(timeout=5)
-            loop.call_soon_threadsafe(rag_finished.set)
+        def run_rag_phase(phase):
+            rag_phases.append(phase)
+            if phase == blocked_rag_phase:
+                loop.call_soon_threadsafe(rag_started.set)
+                assert finish_prewarm.wait(timeout=5)
 
-        def fake_cache_prewarm(db_session, cache, limit):
-            assert db_session is db
-            assert cache.model_name == model
-            assert cache.embeddings is embeddings
-            assert limit == main.settings.SEMANTIC_CACHE_PREWARM_LIMIT
+        def build_rag_core():
+            run_rag_phase("build")
+            return object()
+
+        def embed(*, input, model):
+            assert model == "text-embedding-3-small"
+            prompts.extend(input)
             loop.call_soon_threadsafe(cache_started.set)
-            finish_prewarm.wait(timeout=5)
-            return 1
+            assert finish_prewarm.wait(timeout=5)
+            return SimpleNamespace(data=[SimpleNamespace(embedding=[0.1])])
 
-        monkeypatch.setattr(resource_manager, "prewarm_all_resources", fake_prewarm)
+        prewarm = resource_manager.prewarm_all_resources
+
+        def observe_prewarm(should_stop):
+            try:
+                prewarm(should_stop)
+            finally:
+                loop.call_soon_threadsafe(rag_finished.set)
+
+        monkeypatch.setattr(resource_manager, "_rag_core", None)
+        monkeypatch.setattr(resource_manager, "_build_rag_core", build_rag_core)
+        monkeypatch.setattr(resource_manager, "_vector_retriever", SimpleNamespace(
+            invoke=lambda _query: run_rag_phase("retrieve"),
+        ))
+        monkeypatch.setattr(resource_manager, "_reranker", SimpleNamespace(
+            score_pairs=lambda *_args: run_rag_phase("rerank"),
+        ))
+        monkeypatch.setattr(resource_manager, "prewarm_all_resources", observe_prewarm)
         monkeypatch.setattr(main, "shutdown_langfuse", teardown.set)
         monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", True)
         monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_PREWARM_ENABLED", True)
         monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_EMBEDDING_MODEL", model)
-        monkeypatch.setattr(semantic, "_get_openai_embeddings", lambda *_args: embeddings)
-        monkeypatch.setattr(prewarm, "prewarm_semantic_cache", fake_cache_prewarm)
-        monkeypatch.setattr(redis, "get_redis_binary", object)
+        monkeypatch.setattr(semantic, "_get_openai_embeddings", lambda *_args: SimpleNamespace(
+            client=SimpleNamespace(create=embed),
+        ))
+        monkeypatch.setattr(semantic, "get_langfuse_client", lambda: None)
+        monkeypatch.setattr(redis, "get_redis_binary", lambda: redis_client)
         monkeypatch.setattr(session, "SessionLocal", lambda: db)
 
         async def serve():
@@ -95,6 +136,12 @@ def test_lifespan_tears_down_while_prewarm_workers_are_running(monkeypatch, canc
                 await asyncio.wait_for(rag_finished.wait(), timeout=2)
             if cache_started.is_set():
                 await asyncio.wait_for(db_closed.wait(), timeout=2)
+
+        assert rag_phases == (["build"] if blocked_rag_phase == "build" else ["build", "retrieve"])
+        assert prompts == [first_question]
+        redis_client.hset.assert_called_once()
+        assert redis_client.hset.call_args.kwargs["mapping"]["prompt"] == first_question
+        db.close.assert_called_once()
 
     asyncio.run(exercise())
 
@@ -138,7 +185,7 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
         monkeypatch.setattr(resource_manager, "_build_rag_core", build_rag_core)
         monkeypatch.setattr(resource_manager, "get_rag_core", observe_lookup)
         # Giữ đường lấy singleton của startup và bỏ qua inference trong bài kiểm tra này.
-        monkeypatch.setattr(resource_manager, "prewarm_all_resources", get_rag_core)
+        monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda _stop: get_rag_core())
 
         async with main.lifespan(main.app):
             await asyncio.wait_for(load_started.wait(), timeout=2)
@@ -167,7 +214,7 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
 
 
 def test_lifespan_preserves_resource_manager_readiness(monkeypatch):
-    monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda: None)
+    monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda _stop: None)
 
     async def exercise():
         async with main.lifespan(main.app):
@@ -196,7 +243,7 @@ def test_lifespan_closes_managed_jev_client(monkeypatch):
     monkeypatch.setattr(jev_router.httpx, "AsyncClient", build_client)
     monkeypatch.setattr(
         "src.rag_core.resource_manager.prewarm_all_resources",
-        lambda: None,
+        lambda _stop: None,
     )
 
     async def exercise_lifespan():

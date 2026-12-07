@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from typing import Iterable
+from collections.abc import Callable, Iterable
 
 from sqlalchemy.orm import Session
 
@@ -18,19 +18,29 @@ def prewarm_semantic_cache(
     db: Session,
     cache: SemanticCache,
     limit: int,
+    *,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> int:
     """Index N cặp user/assistant gần nhất vào Redis nếu đủ điều kiện cache."""
+    if should_stop():
+        return 0
     cache.ensure_index()
+    if should_stop():
+        return 0
     messages = (
         db.query(ChatHistory)
         .order_by(ChatHistory.created_at.desc())
         .limit(limit * 2)
         .all()
     )
+    if should_stop():
+        return 0
     pairs = list(iter_chat_pairs(reversed(messages)))
     indexed = 0
 
     for question, answer in pairs[-limit:]:
+        if should_stop():
+            break
         response = build_response(answer)
         if not is_response_cacheable(question.content, response):
             continue
