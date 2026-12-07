@@ -4,7 +4,8 @@ import asyncio
 import logging
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 
 from src.shared.metrics import RAG_PREWARM_READY
 
@@ -26,6 +27,12 @@ _rag_core = None
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class _Initialization:
+    future: Future
+    waiters: int = 0
+
+
 def start_request_loads(stop: threading.Event):
     global _request_loads_stop
     with _INITIALIZATION_LOCK:
@@ -35,7 +42,7 @@ def start_request_loads(stop: threading.Event):
 def stop_request_loads():
     with _INITIALIZATION_LOCK:
         _request_loads_stop.set()
-        pending = tuple(_initializations.values())
+        pending = tuple(load.future for load in _initializations.values())
         _initializations.clear()
     for job in pending:
         job.cancel()
@@ -43,7 +50,8 @@ def stop_request_loads():
 
 def _clear_initialization(getter, completed):
     with _INITIALIZATION_LOCK:
-        if _initializations.get(getter) is completed:
+        load = _initializations.get(getter)
+        if load is not None and load.future is completed:
             del _initializations[getter]
 
 
@@ -67,18 +75,25 @@ async def acquire_resource(getter):
     with _INITIALIZATION_LOCK:
         if _request_loads_stop.is_set():
             raise asyncio.CancelledError
-        pending = _initializations.get(getter)
-        if pending is None or pending.done():
-            pending = _INITIALIZATION_EXECUTOR.submit(_initialize, getter, _request_loads_stop)
-            _initializations[getter] = pending
-            pending.add_done_callback(lambda completed: _clear_initialization(getter, completed))
+        load = _initializations.get(getter)
+        if load is None or load.future.done():
+            future = _INITIALIZATION_EXECUTOR.submit(_initialize, getter, _request_loads_stop)
+            load = _Initialization(future)
+            _initializations[getter] = load
+            future.add_done_callback(lambda completed: _clear_initialization(getter, completed))
+        load.waiters += 1
 
-    result = asyncio.wrap_future(pending)
+    result = asyncio.wrap_future(load.future)
     try:
         return await asyncio.shield(result)
     except asyncio.CancelledError:
         result.add_done_callback(lambda finished: None if finished.cancelled() else finished.exception())
         raise
+    finally:
+        with _INITIALIZATION_LOCK:
+            load.waiters -= 1
+            if load.waiters == 0:
+                load.future.cancel()
 
 
 def _get_device() -> str:
