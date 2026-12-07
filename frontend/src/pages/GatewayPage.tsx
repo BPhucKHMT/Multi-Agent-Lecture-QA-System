@@ -2,6 +2,7 @@ import React, { useState, useCallback, memo } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChatBubbleIcon, SummaryIcon } from "../components/shared/Icons";
+import { useConversationStore } from "../store/conversationStore";
 
 type AppSection = "chatspace" | "summaryhub";
 
@@ -131,6 +132,7 @@ const GatewayCard = memo(({
 export default function GatewayPage() {
   const [hoveredCard, setHoveredCard] = useState<AppSection | null>(null);
   const navigate = useNavigate();
+  const { logout } = useConversationStore();
 
   const getFlexClass = (section: AppSection) => {
     if (!hoveredCard) return "flex-1";
@@ -138,8 +140,9 @@ export default function GatewayPage() {
   };
 
   const handleLogout = useCallback(() => {
-    navigate("/login");
-  }, [navigate]);
+    logout();
+    navigate("/login", { replace: true });
+  }, [logout, navigate]);
 
   const handleHover = useCallback((section: AppSection | null) => {
     setHoveredCard(section);
