@@ -2,10 +2,11 @@ import os
 import sys
 import asyncio
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from fastapi.testclient import TestClient
 from pathlib import Path
 
@@ -42,10 +43,29 @@ def test_api_startup_rejects_invalid_jwt_secret(monkeypatch, algorithm, value):
     _assert_startup_rejects_jwt(monkeypatch, algorithm, value)
 
 
-def test_api_startup_rejects_public_sample_fingerprint(monkeypatch, jwt_secret):
-    fingerprint = sha256(jwt_secret.casefold().encode("utf-8")).hexdigest()
-    monkeypatch.setattr(config, "_JWT_PUBLIC_SAMPLE_SHA256", {fingerprint})
-    _assert_startup_rejects_jwt(monkeypatch, "HS256", f" {jwt_secret.swapcase()} ")
+@pytest.mark.parametrize(
+    "fingerprint",
+    [
+        "5756b8ddadae1b86b934e5c1bc6c483ff0c723ddf746ee94afc155a9b99ea855",
+        "570dad43de1af4c925f92c16a68a50936da42b7dd6fdeb24850507a1199aac89",
+    ],
+    ids=["e194232", "05997c5"],
+)
+def test_api_startup_rejects_exact_public_sample_fingerprint(monkeypatch, jwt_secret, fingerprint):
+    stand_in = f"sample-{jwt_secret.lower()}"
+    stand_in_bytes = stand_in.encode("utf-8")
+
+    def sample_hash(value):
+        if value == stand_in_bytes:
+            return SimpleNamespace(hexdigest=lambda: fingerprint)
+        return sha256(value)
+
+    monkeypatch.setattr(config, "sha256", sample_hash)
+    _assert_startup_rejects_jwt(monkeypatch, "HS256", stand_in)
+
+    for variant in (stand_in.upper(), f" {stand_in} "):
+        configured = Settings(JWT_SECRET=variant, JWT_ALGORITHM="HS256", _env_file=None)
+        configured.validate_jwt_signing_key()
 
 
 @pytest.mark.parametrize("algorithm", ["HS256", "RS256"])
@@ -55,6 +75,22 @@ def test_api_startup_rejects_public_pem(monkeypatch, algorithm):
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     ).decode("utf-8")
     _assert_startup_rejects_jwt(monkeypatch, algorithm, pem)
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "generate_key", "prefix"),
+    [
+        ("HS256", lambda: ec.generate_private_key(ec.SECP256R1()), ""),
+        ("HS384", ed25519.Ed25519PrivateKey.generate, "restrict "),
+        ("HS512", ed25519.Ed25519PrivateKey.generate, "example.test "),
+    ],
+    ids=["ecdsa", "authorized-key", "known-host"],
+)
+def test_api_startup_rejects_openssh_public_key(monkeypatch, algorithm, generate_key, prefix):
+    public_key = generate_key().public_key().public_bytes(
+        serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+    ).decode("utf-8")
+    _assert_startup_rejects_jwt(monkeypatch, algorithm, f"{prefix}{public_key} fixture")
 
 
 def _assert_startup_rejects_jwt(monkeypatch, algorithm, value):

@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import TypeDecorator
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from backend.app import main
 from backend.app.api.v1.endpoints import auth
 from backend.app.core.config import Settings

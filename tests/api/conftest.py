@@ -9,5 +9,8 @@ def jwt_secret(monkeypatch):
 
     secret = secrets.token_urlsafe(32)
     monkeypatch.setenv("JWT_SECRET", secret)
-    monkeypatch.setattr(settings, "JWT_SECRET", Settings(_env_file=None).JWT_SECRET)
+    monkeypatch.setenv("JWT_ALGORITHM", "HS256")
+    configured = Settings(_env_file=None)
+    monkeypatch.setattr(settings, "JWT_SECRET", configured.JWT_SECRET)
+    monkeypatch.setattr(settings, "JWT_ALGORITHM", configured.JWT_ALGORITHM)
     return secret
