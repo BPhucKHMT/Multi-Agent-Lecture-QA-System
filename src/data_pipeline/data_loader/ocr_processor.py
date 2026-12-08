@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Dict, Any
 from .llm_utils import correct_ocr_text
-from .utils import keyframe_images
+from .utils import keyframe_path, read_keyframe
 
 class OCRProcessor:
     """OCR keyframes bằng EasyOCR + advanced cleaning."""
@@ -42,20 +42,10 @@ class OCRProcessor:
             
         return text.strip()
 
-    def process_image(self, img_path: str) -> str:
+    def process_image(self, img) -> str:
         """OCR một ảnh."""
         self._load_reader()
-        # OCR with Unicode path support
-        import numpy as np
-        import cv2
-        with open(img_path, "rb") as f:
-            img_array = np.frombuffer(f.read(), np.uint8)
-            img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-        
-        if img is not None:
-            results = self.reader.readtext(img)
-        else:
-            results = []
+        results = self.reader.readtext(img)
         texts = [res[1] for res in results if res[2] > 0.4]
         full_text = " ".join(texts)
         cleaned_text = self.clean_ocr_text(full_text)
@@ -84,20 +74,17 @@ class OCRProcessor:
             v_folder = keyframe_dir / video_id
             out_json = output_dir / f"{video_id}.json"
 
-            if out_json.exists():
+            if out_json.exists() or not timestamps:
                 continue
                 
             print(f"📖 Đang OCR video: {video_id}")
             ocr_data = []
-            # Tìm tất cả định dạng ảnh phổ biến
-            img_files = keyframe_images(v_folder)
-            if not timestamps or not timestamps.keys() <= img_files.keys():
-                print(f"⚠️ Thiếu keyframe đã xác minh cho video {video_id}.")
-                continue
-            
             for frame_idx in sorted(timestamps):
-                img = img_files[frame_idx]
-                text = self.process_image(str(img))
+                img = read_keyframe(keyframe_path(v_folder, frame_idx))
+                if img is None:
+                    print(f"⚠️ Không đọc được keyframe {frame_idx} của video {video_id}.")
+                    break
+                text = self.process_image(img)
                 if len(text) >= 2: # Giảm ngưỡng tối thiểu để không bỏ lỡ từ ngắn (ví dụ: Vũ Liz)
                     timestamp_sec = timestamps[frame_idx]
                     ocr_data.append({
@@ -106,12 +93,12 @@ class OCRProcessor:
                         "timestamp_s": timestamp_sec,
                         "text": text
                     })
-            
-            with open(out_json, "w", encoding="utf-8") as f:
-                json.dump(ocr_data, f, indent=2, ensure_ascii=False)
-            
-            results["total_ocr_files"] += 1
-            results["processed_videos"] += 1
+            else:
+                with open(out_json, "w", encoding="utf-8") as f:
+                    json.dump(ocr_data, f, indent=2, ensure_ascii=False)
+
+                results["total_ocr_files"] += 1
+                results["processed_videos"] += 1
             
         return results
 

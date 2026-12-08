@@ -1,8 +1,9 @@
 import cv2
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import List
-from .utils import keyframe_images
+from .utils import keyframe_path, read_keyframe
 from .video_downloader import VideoDownloader
 
 class KeyframeExtractor:
@@ -41,13 +42,19 @@ class KeyframeExtractor:
                 continue
             ret, frame = cap.read()
             if ret and cap.get(cv2.CAP_PROP_POS_FRAMES) == f_idx + 1:
-                out_path = output_dir / f"{f_idx:06d}.webp"
+                out_path = keyframe_path(output_dir, f_idx)
                 # OpenCV imwrite has issues with Unicode paths on Windows
                 # Workaround: imencode then write to file
                 ret_enc, buffer = cv2.imencode(".webp", frame, [cv2.IMWRITE_WEBP_QUALITY, 80])
                 if ret_enc:
-                    with open(out_path, "wb") as f:
-                        f.write(buffer)
+                    with NamedTemporaryFile(dir=output_dir, delete=False) as stream:
+                        temp = Path(stream.name)
+                        try:
+                            stream.write(buffer)
+                            stream.close()
+                            temp.replace(out_path)
+                        finally:
+                            temp.unlink(missing_ok=True)
                     count += 1
         
         cap.release()
@@ -80,11 +87,11 @@ class KeyframeExtractor:
             verified = downloader.get_frame_times(folder_name, {video_id: indices}, require_constant_spacing=True)
             if video_id not in verified:
                 continue
-            missing = indices - keyframe_images(v_output_dir).keys()
+            missing = {index for index in indices if read_keyframe(keyframe_path(v_output_dir, index)) is None}
             if missing:
                 print(f"🖼️ Đang trích xuất keyframes: {v_path.name}")
                 self.extract_keyframes(str(v_path), missing, v_output_dir)
-                if not indices <= keyframe_images(v_output_dir).keys():
+                if any(read_keyframe(keyframe_path(v_output_dir, index)) is None for index in missing):
                     continue
             frame_times.update(verified)
             

@@ -73,8 +73,9 @@ Nếu transcript không đổi, lệnh chạy đầy đủ vẫn có thể bổ 
 nhưng chưa có OCR. Với `--skip-visual`, video không đổi giữ nguyên chunk mà không đọc video. Pipeline có
 thể tiếp tục lần chạy gián đoạn nếu xác minh được đúng các chunk thay thế đã index. Nếu lần chạy
 cần xóa chunk đã có OCR, bản thay thế phải tái tạo đúng nội dung OCR đã xác minh cho cùng video và
-khoảng thời gian. Nếu thiếu bằng chứng đối chiếu, pipeline giữ corpus cũ và yêu cầu tạo lại OCR
-trong chỉ mục mới.
+cùng khoảng thời gian. Chunk đã xuất bản chỉ lưu nội dung OCR đã gộp. Nếu thay đổi mốc thời gian,
+nội dung trùng nhau không xác nhận đủ các frame gốc. Khi không xác minh được bản thay thế, pipeline
+giữ corpus cũ và yêu cầu tạo lại OCR trong chỉ mục mới.
 
 Nếu thiếu dữ liệu OCR đã xác minh, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR trước
 khi thay chỉ mục. Với dữ liệu cũ chỉ có tên bài học, giữ các tệp cũ và chọn thư mục trống cho

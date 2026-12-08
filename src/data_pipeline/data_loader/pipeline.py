@@ -249,18 +249,28 @@ class DataPipeline:
             def ocr_signature(row):
                 return row.get("playlist"), row.get("video_url"), ocr_span(row), row.get("ocr_content")
 
-            regenerated = {
-                ocr_signature(row) for chunk in chunks_data if
-                (row := chunk["metadata"])["filename"] in affected and row.get("ocr_content")
+            retiring_names = {published_ocr[chunk_id] for chunk_id in retiring_ocr}
+            retained = defaultdict(set)
+            for chunk in chunks_data:
+                name = chunk["metadata"]["filename"]
+                if name not in affected and name in retiring_names:
+                    retained[name].add(self._chunk_id(chunk))
+            check_ids = retiring_ocr | set().union(*retained.values())
+            stored = self.vector_db.get(ids=sorted(check_ids), include=["documents", "metadatas"])
+            verified = {
+                chunk_id: row
+                for chunk_id, text, row in zip(stored["ids"], stored["documents"], stored["metadatas"], strict=True)
+                if row and self._chunk_id({"page_content": text, "metadata": row}) == chunk_id
             }
-            if regenerated:
-                old = self.vector_db.get(ids=sorted(retiring_ocr), include=["documents", "metadatas"])
-                for chunk_id, text, row in zip(old["ids"], old["documents"], old["metadatas"], strict=True):
-                    if (
-                        chunk_id in stale_ids and row and ocr_signature(row) in regenerated
-                        and self._chunk_id({"page_content": text, "metadata": row}) == chunk_id
-                    ):
-                        protected.remove(chunk_id)
+            eligible = affected | {name for name, ids in retained.items() if ids <= verified.keys()}
+            replacements = {
+                ocr_signature(row) for chunk in chunks_data if
+                (row := chunk["metadata"])["filename"] in eligible and row.get("ocr_content")
+            }
+            protected -= {
+                chunk_id for chunk_id in retiring_ocr & stale_ids & verified.keys()
+                if ocr_signature(verified[chunk_id]) in replacements
+            }
         if protected:
             names = ", ".join(sorted({published_ocr[chunk_id] for chunk_id in protected}))
             raise ValueError(

@@ -608,11 +608,15 @@ def test_cli_requires_full_refresh_after_interrupted_retirement(monkeypatch, ref
 
 
 @pytest.mark.parametrize("published", [False, True])
-def test_cli_recovers_interrupted_ocr_refresh(monkeypatch, tmp_path, refresh_corpus, published):
+@pytest.mark.parametrize("previously_enriched", [False, True])
+def test_cli_recovers_interrupted_ocr_refresh(monkeypatch, tmp_path, refresh_corpus, published, previously_enriched):
     db = refresh_corpus.db
     artifact = refresh_corpus.artifact
     extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
     write_json(extraction / "video.json", [ocr_frame(2)])
+    if previously_enriched:
+        write_transcript(refresh_corpus.data_root, "goc")
+        assert run_cli(monkeypatch) == 0
     write_transcript(refresh_corpus.data_root, "capnhat")
 
     def interrupt(*args, **kwargs):
@@ -635,6 +639,10 @@ def test_cli_recovers_interrupted_ocr_refresh(monkeypatch, tmp_path, refresh_cor
 
     mixed = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
     assert "goc" in mixed["documents"] and "capnhat" in mixed["documents"]
+    if previously_enriched:
+        assert mixed["metadatas"][mixed["documents"].index("goc")]["ocr_content"] == OCR_TEXT
+    if published:
+        (extraction / "video.json").unlink()
     current_id = mixed["ids"][mixed["documents"].index("capnhat")]
     assert run_cli(monkeypatch) == 0
     current = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
@@ -822,19 +830,26 @@ def test_cli_refuses_to_copy_legacy_ocr_on_exact_span_edit(monkeypatch, tmp_path
     (True, "000120.webp", True),
     (True, "000121.webp", False),
     (True, "invalid.webp", False),
+    (True, "120.jpg", False),
+    (True, "unreadable", False),
     (True, "partial", False),
     (True, None, False),
 ])
 def test_ocr_processor_uses_only_verified_frame_times(monkeypatch, tmp_path, timed, frame_name, expect_ocr):
     from src.data_pipeline.data_loader.ocr_processor import OCRProcessor
 
+    fake_keyframe_decoder(monkeypatch)
     root = tmp_path / "keyframes"
     video = root / FOLDER / "video"
     video.mkdir(parents=True)
-    if frame_name and frame_name != "partial":
-        (video / frame_name).touch()
+    if frame_name not in (None, "partial", "unreadable"):
+        (video / frame_name).write_bytes(b"webp")
+    if frame_name == "000120.webp":
+        (video / "120.jpg").write_bytes(b"other")
+    if frame_name == "unreadable":
+        (video / "000120.webp").write_bytes(b"truncated")
     if frame_name == "partial":
-        (video / "000120.webp").touch()
+        (video / "000120.webp").write_bytes(b"webp")
     unscoped = video.with_name("01 - Bài học")
     unscoped.mkdir()
     (unscoped / "000120.webp").touch()
@@ -843,7 +858,11 @@ def test_ocr_processor_uses_only_verified_frame_times(monkeypatch, tmp_path, tim
         frame_times["video"][240] = 10.0
     output = tmp_path / "ocr"
     processor = OCRProcessor(output_root=str(output), use_llm=False)
-    monkeypatch.setattr(processor, "process_image", lambda path: OCR_TEXT)
+    def recognize(image):
+        assert image == b"webp"
+        return OCR_TEXT
+
+    monkeypatch.setattr(processor, "process_image", recognize)
 
     processor.process_playlist(root, FOLDER, frame_times)
     if expect_ocr:
@@ -854,8 +873,17 @@ def test_ocr_processor_uses_only_verified_frame_times(monkeypatch, tmp_path, tim
         assert not list((output / FOLDER).glob("*.json"))
 
 
+def fake_keyframe_decoder(monkeypatch):
+    cv2 = ModuleType("cv2")
+    cv2.error = RuntimeError
+    cv2.IMREAD_COLOR = 1
+    cv2.imdecode = lambda data, mode: b"webp" if data.tobytes() == b"webp" else None
+    monkeypatch.setitem(sys.modules, "cv2", cv2)
+    return cv2
+
+
 def test_keyframe_extraction_retries_only_missing_scene_samples(monkeypatch, tmp_path):
-    monkeypatch.setitem(sys.modules, "cv2", ModuleType("cv2"))
+    cv2 = fake_keyframe_decoder(monkeypatch)
     extractor_module = runpy.run_module("src.data_pipeline.data_loader.keyframe_extractor")
 
     videos = tmp_path / "videos"
@@ -866,25 +894,41 @@ def test_keyframe_extraction_retries_only_missing_scene_samples(monkeypatch, tmp
     extractor = extractor_module["KeyframeExtractor"](output_root=str(tmp_path / "keyframes"))
     timestamps = {"video": {20: 1.0, 60: 3.0}}
     calls = []
+    output_dir = tmp_path / "keyframes" / FOLDER / "video"
+    output_dir.mkdir(parents=True)
+    (output_dir / "000020.webp").write_bytes(b"truncated")
+    (output_dir / "60.jpg").write_bytes(b"webp")
 
     def probe(folder, requested, *, require_constant_spacing):
         assert requested == {"video": {20, 60}}
         assert require_constant_spacing
         return timestamps
 
-    def extract(video_path, indices, output_dir):
-        calls.append(indices)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        index = min(indices)
-        (output_dir / f"{index:06d}.webp").touch()
-        return 1
+    def seek(prop, index):
+        calls.append(index)
+        return index == 20 or calls.count(60) == 2
 
-    monkeypatch.setattr(extractor, "extract_keyframes", extract)
+    cv2.CAP_PROP_POS_FRAMES = 1
+    cv2.IMWRITE_WEBP_QUALITY = 1
+    cv2.VideoCapture = lambda path: SimpleNamespace(
+        set=seek, read=lambda: (True, object()), get=lambda prop: calls[-1] + 1, release=lambda: None,
+    )
+    cv2.imencode = lambda *args: (True, b"webp")
+    original_replace = Path.replace
+
+    def publish(source, target):
+        if target.parent == output_dir:
+            assert source.read_bytes() == b"webp"
+            assert not target.exists() or target.read_bytes() == b"truncated"
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", publish)
     args = (videos, scenes, FOLDER, {"video"}, SimpleNamespace(get_frame_times=probe))
     assert extractor.process_playlist(*args) == {}
     assert extractor.process_playlist(*args) == timestamps
     assert extractor.process_playlist(*args) == timestamps
-    assert calls == [{20, 60}, {60}]
+    assert calls == [20, 60, 60]
+    assert {path.name for path in output_dir.iterdir()} == {"000020.webp", "000060.webp", "60.jpg"}
 
 
 @pytest.mark.parametrize("damage", ["omitted", "reordered", "malformed"])

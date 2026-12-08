@@ -35,13 +35,20 @@ def get_playlist_paths(folder_name: str) -> Dict[str, str]:
     
     return paths
 
-def keyframe_images(folder: Path) -> dict[int, Path]:
-    return {
-        int(path.stem): path
-        for ext in ("jpeg", "png", "jpg", "webp")
-        for path in sorted(folder.glob(f"*.{ext}"))
-        if path.stem.isascii() and path.stem.isdecimal() and path.is_file()
-    }
+def keyframe_path(folder: Path, index: int) -> Path:
+    return folder / f"{index:06d}.webp"
+
+
+def read_keyframe(path: Path):
+    import cv2
+    import numpy as np
+
+    try:
+        data = path.read_bytes()
+        if data:
+            return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    except (OSError, cv2.error):
+        return None
 
 
 def slugify(text: str) -> str:
