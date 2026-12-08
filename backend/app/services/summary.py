@@ -26,7 +26,7 @@ _TIME_PART = r"[0-5][0-9]"
 _TIME = rf"{_HOUR}:{_TIME_PART}:{_TIME_PART}"
 _TIME_PREFIX = rf"{_HOUR}:(?:{_TIME_PART}:)?(?:[0-5][0-9]?)?"
 _TIMESTAMP_ONLY_RANGE = re.compile(
-    rf"^[ \t]*{_TIME}[ \t]*-(?:[ \t]*(?:{_HOUR}|{_TIME_PREFIX}|{_TIME}[ \t]*,))?[ \t]*$",
+    rf"^[ \t]*{_TIME} -(?: (?:{_HOUR}|{_TIME_PREFIX}|{_TIME},))?[ \t]*$",
     re.MULTILINE,
 )
 
