@@ -1,19 +1,41 @@
-import yaml
+import os
 from pathlib import Path
+from time import sleep
 from typing import Dict, Any
 from uuid import uuid4
 
+import yaml
+
 from src.shared.config import get_path
 
-def write_transcript(path: Path, content: str) -> None:
+
+def write_transcript(path: Path, content: str, *, replace_existing: bool = True) -> bool:
     temporary = path.with_name(f".{uuid4().hex}.tmp")
     stream = temporary.open("x", encoding="utf-8")
     try:
         with stream:
             stream.write(content)
-        temporary.replace(path)
+        if not replace_existing:
+            try:
+                if os.name == "nt":
+                    temporary.rename(path)
+                else:
+                    path.hardlink_to(temporary)
+            except FileExistsError:
+                return False
+            return True
+
+        for attempt in range(3):
+            try:
+                temporary.replace(path)
+                return True
+            except OSError as error:
+                if getattr(error, "winerror", None) != 32 or attempt == 2:
+                    raise
+                sleep(0.05)
     finally:
         temporary.unlink(missing_ok=True)
+
 
 def load_config(config_path: str = "config.yaml") -> Dict[str, Any]:
     """Load config.yaml file."""

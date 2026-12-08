@@ -182,14 +182,12 @@ class LLMSpellChecker:
     def __init__(self):
         print("[OK] LLM spell checker (OpenAI) da san sang")
 
-    def correct_text(self, text: str, language: str = "vi") -> Optional[str]:
-        """Sửa chính tả theo từng batch để tránh bị LLM cắt cụt văn bản."""
-        if not text:
-            return text
-
+    def correct_text(self, text: str) -> tuple[str, bool]:
+        """Trả về văn bản và trạng thái sửa thành công mọi batch."""
         lines = text.split('\n')
         batch_size = 20  # Sửa 20 dòng một lần
         corrected_lines = []
+        all_batches_corrected = True
 
         print(f"   (Batching: {len(lines)} dòng -> {len(lines)//batch_size + 1} đợt)")
 
@@ -199,13 +197,14 @@ class LLMSpellChecker:
                 continue
 
             corrected_batch = correct_transcript_spelling(batch)
-            if corrected_batch:
+            if corrected_batch and corrected_batch.strip():
                 corrected_lines.append(corrected_batch)
             else:
                 # Nếu API lỗi, lấy lại bản gốc của batch đó để không mất dữ liệu
                 corrected_lines.append(batch)
+                all_batches_corrected = False
 
-        return "\n".join(corrected_lines)
+        return "\n".join(corrected_lines), all_batches_corrected
 
 
 # =====================================================================
@@ -340,10 +339,11 @@ class TranscriptPreprocessor:
             # 2. File OK - Sửa chính tả bằng LLM
             print(f"[OK] File OK")
             final_text = text
+            correction_succeeded = True
 
             if self.spell_checker:
                 print(f"[EDIT] Đang sửa chính tả với LLM...")
-                corrected = self.spell_checker.correct_text(text)
+                corrected, correction_succeeded = self.spell_checker.correct_text(text)
 
                 if corrected:
                     # Validate lại sau khi sửa
@@ -352,8 +352,8 @@ class TranscriptPreprocessor:
                     )
 
                     if is_corrupted_after:
-                        print(f"[WARN] LLM sửa bị lỗi ({reason_after}), dùng bản gốc")
-                        final_text = text
+                        print(f"[WARN] LLM sửa bị lỗi ({reason_after})")
+                        correction_succeeded = False
                     else:
                         if corrected != text:
                             print(f"[OK] Đã sửa chính tả")
@@ -361,13 +361,16 @@ class TranscriptPreprocessor:
                             print(f"[SKIP] Không cần sửa")
                         final_text = corrected
                 else:
-                    print(f"[WARN] LLM lỗi, dùng bản gốc")
-                    final_text = text
+                    print(f"[WARN] LLM lỗi")
+                    correction_succeeded = False
             else:
                 print(f"[SKIP] Bỏ qua sửa chính tả (không có OpenAI API key)")
 
             # 3. Lưu vào processed_transcripts
-            write_transcript(output_file, final_text)
+            if not write_transcript(output_file, final_text, replace_existing=correction_succeeded):
+                print("[SKIP] Giữ bản transcript đã xử lý")
+                skipped_count += 1
+                continue
             print(f"💾 Saved: {output_file.resolve()}")
             processed_count += 1
 

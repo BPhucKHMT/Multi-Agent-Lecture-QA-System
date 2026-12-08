@@ -57,6 +57,16 @@ Trả về đúng cấu trúc Markdown sau (dùng ## cho heading, - cho bullet, 
 """
 
 
+def _has_exact_name(candidate: Path) -> bool:
+    if not os.path.lexists(candidate):
+        return False
+    try:
+        with os.scandir(candidate.parent) as siblings:
+            return any(entry.name == candidate.name for entry in siblings)
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return False
+
+
 def _find_transcript(video_id: str) -> Path | None:
     filename = f"{video_id}.txt"
     if Path(filename).name != filename:
@@ -72,11 +82,11 @@ def _find_transcript(video_id: str) -> Path | None:
         if not course_dir.is_dir():
             continue
         candidate = course_dir / "processed_transcripts" / filename
-        if os.path.lexists(candidate):
+        if _has_exact_name(candidate):
             processed = candidate
         if processed is None and raw is None:
             candidate = course_dir / "transcripts" / filename
-            if os.path.lexists(candidate):
+            if _has_exact_name(candidate):
                 raw = candidate
     return processed or raw
 

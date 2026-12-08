@@ -208,6 +208,37 @@ def test_summary_rejects_paths_outside_transcript_directory(summary_endpoint, tm
     factory.assert_not_called()
 
 
+def test_summary_checks_stored_case_before_precedence(summary_endpoint, tmp_path, monkeypatch):
+    request, _, provider, _ = summary_endpoint
+    course = tmp_path / "CS101"
+    processed = course / "processed_transcripts" / "LeCtUrE.txt"
+    processed.with_name("lecture.txt").unlink()
+    processed.write_text(TRANSCRIPT, encoding="utf-8")
+    raw = course / "transcripts" / "lecture.txt"
+    raw.parent.mkdir()
+    raw.write_text("Nội dung bản gốc", encoding="utf-8")
+
+    lexists = os.path.lexists
+    read_bytes = Path.read_bytes
+
+    def stored_path(path):
+        path = Path(path)
+        for stored in (processed, raw):
+            if path.parent == stored.parent and path.name.casefold() == stored.name.casefold():
+                return stored
+        return path
+
+    monkeypatch.setattr(os.path, "lexists", lambda path: lexists(stored_path(path)))
+    monkeypatch.setattr(Path, "read_bytes", lambda path: read_bytes(stored_path(path)))
+
+    assert request("lecture").status_code == 200
+    assert "Nội dung bản gốc" in provider.ainvoke.await_args.args[0][0].content
+    assert request("LeCtUrE").status_code == 200
+    assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
+    assert request("LECTURE").status_code == 404
+    assert provider.ainvoke.await_count == 2
+
+
 @pytest.mark.parametrize("kind", ["processed_transcripts", "transcripts"])
 def test_summary_reads_complete_transcript_during_publication(
     summary_endpoint, tmp_path, monkeypatch, kind
