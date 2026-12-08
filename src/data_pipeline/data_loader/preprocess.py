@@ -39,6 +39,7 @@ from .youtube_fetchers import (
     save_json,
 )
 from .llm_utils import correct_transcript_spelling
+from .utils import write_transcript
 
 # =====================================================================
 # Đường dẫn
@@ -325,8 +326,7 @@ class TranscriptPreprocessor:
 
                     if refetched_text:
                         # Lưu vào processed
-                        output_file = processed_dir / f"{video_id}.txt"
-                        output_file.write_text(refetched_text, encoding="utf-8")
+                        write_transcript(output_file, refetched_text)
                         print(f"💾 Saved: {output_file.resolve()}")
                         processed_count += 1
                     else:
@@ -367,8 +367,7 @@ class TranscriptPreprocessor:
                 print(f"[SKIP] Bỏ qua sửa chính tả (không có OpenAI API key)")
 
             # 3. Lưu vào processed_transcripts
-            output_file = processed_dir / f"{video_id}.txt"
-            output_file.write_text(final_text, encoding="utf-8")
+            write_transcript(output_file, final_text)
             print(f"💾 Saved: {output_file.resolve()}")
             processed_count += 1
 

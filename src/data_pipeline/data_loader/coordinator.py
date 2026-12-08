@@ -36,6 +36,8 @@ import yaml
 
 from src.shared.config import get_path
 
+from .utils import write_transcript
+
 # ================================================================
 # Import từ youtube_fetchers.py
 #   LƯU Ý: file này nằm cùng thư mục với coordinator.py
@@ -138,7 +140,7 @@ def save_txt(content: str, path: str | Path) -> str:
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    write_transcript(path, content)
     print(f"💾 Đã lưu transcript TXT: {path}")
     return str(path)
 

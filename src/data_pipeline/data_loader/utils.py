@@ -1,8 +1,19 @@
 import yaml
 from pathlib import Path
 from typing import Dict, Any
+from uuid import uuid4
 
 from src.shared.config import get_path
+
+def write_transcript(path: Path, content: str) -> None:
+    temporary = path.with_name(f".{uuid4().hex}.tmp")
+    stream = temporary.open("x", encoding="utf-8")
+    try:
+        with stream:
+            stream.write(content)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 def load_config(config_path: str = "config.yaml") -> Dict[str, Any]:
     """Load config.yaml file."""

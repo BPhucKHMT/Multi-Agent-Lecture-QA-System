@@ -57,39 +57,37 @@ Trả về đúng cấu trúc Markdown sau (dùng ## cho heading, - cho bullet, 
 """
 
 
-def _build_transcript_index() -> dict[str, str]:
-    """Map video_id -> đường dẫn transcript từ artifacts/data."""
-    # Lấy path từ ENV hoặc default
-    data_dir = os.getenv("PUQ_DATA_DIR", "artifacts/data")
-    data_root = Path(data_dir)
-    index: dict[str, str] = {}
-    
-    if not data_root.exists() or not data_root.is_dir():
-        logger.warning(f"Data root không tồn tại: {data_root}")
-        return index
+def _find_transcript(video_id: str) -> Path | None:
+    filename = f"{video_id}.txt"
+    if Path(filename).name != filename:
+        return None
 
+    data_root = Path(os.getenv("PUQ_DATA_DIR", "artifacts/data"))
+    if not data_root.is_dir():
+        logger.warning(f"Data root không tồn tại: {data_root}")
+        return None
+
+    processed = raw = None
     for course_dir in data_root.iterdir():
         if not course_dir.is_dir():
             continue
-        for sub_dir_name in ("processed_transcripts", "transcripts"):
-            transcript_dir = course_dir / sub_dir_name
-            if not transcript_dir.exists() or not transcript_dir.is_dir():
-                continue
-            for transcript_file in transcript_dir.glob("*.txt"):
-                video_id = transcript_file.stem
-                if video_id not in index or sub_dir_name == "processed_transcripts":
-                    index[video_id] = str(transcript_file)
-    return index
+        candidate = course_dir / "processed_transcripts" / filename
+        if os.path.lexists(candidate):
+            processed = candidate
+        if processed is None and raw is None:
+            candidate = course_dir / "transcripts" / filename
+            if os.path.lexists(candidate):
+                raw = candidate
+    return processed or raw
 
 
 def _load_transcript(video_id: str) -> tuple[str, str] | None:
     """Đọc văn bản và tính mã phiên bản từ cùng nội dung tệp."""
-    transcript_map = _build_transcript_index()
-    transcript_path = transcript_map.get(video_id)
-    if not transcript_path:
+    transcript_path = _find_transcript(video_id)
+    if transcript_path is None:
         return None
     try:
-        transcript_bytes = Path(transcript_path).read_bytes()
+        transcript_bytes = transcript_path.read_bytes()
     except OSError as e:
         logger.warning(f"Không đọc được transcript cho video_id={video_id}: {e}")
         return None

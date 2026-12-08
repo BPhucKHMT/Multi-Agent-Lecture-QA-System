@@ -1,5 +1,6 @@
 import os
 from collections import OrderedDict
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,6 +12,7 @@ from redis.exceptions import ConnectionError
 
 from backend.app.api.v1.endpoints import videos
 from backend.app.services import summary
+from src.data_pipeline.data_loader.utils import write_transcript
 
 SUMMARY = "Đồ thị gồm các đỉnh và các cạnh."
 TRANSCRIPT = "Bài giảng thử nghiệm về đồ thị."
@@ -148,6 +150,12 @@ def test_summary_refreshes_after_same_size_transcript_replacement(
     assert request("lecture").json()["summary"] == "Bản tóm tắt mới"
     assert provider.ainvoke.await_count == 2
 
+    if not redis_available:
+        cache.get.side_effect = ConnectionError()
+    transcript.write_text(TRANSCRIPT, encoding="utf-8")
+    fetch(SUMMARY)
+    assert provider.ainvoke.await_count == 2
+
 
 def test_summary_selects_processed_then_raw_and_reports_missing(summary_endpoint, tmp_path):
     request, _, provider, cache = summary_endpoint
@@ -172,6 +180,72 @@ def test_summary_selects_processed_then_raw_and_reports_missing(summary_endpoint
     raw.unlink()
     assert request("lecture").status_code == 404
     assert provider.ainvoke.await_count == 2
+
+
+def test_summary_preserves_duplicate_match_order(summary_endpoint, tmp_path):
+    request, _, provider, _ = summary_endpoint
+    (tmp_path / "CS102").mkdir()
+    first, last = list(tmp_path.iterdir())
+    for course, marker in ((first, "đầu tiên"), (last, "cuối cùng")):
+        for kind in ("processed_transcripts", "transcripts"):
+            folder = course / kind
+            folder.mkdir(exist_ok=True)
+            (folder / "duplicate.txt").write_text(f"{kind} {marker}", encoding="utf-8")
+
+    assert request("duplicate").status_code == 200
+    assert "processed_transcripts cuối cùng" in provider.ainvoke.await_args.args[0][0].content
+    for course in (first, last):
+        (course / "processed_transcripts" / "duplicate.txt").unlink()
+    assert request("duplicate").status_code == 200
+    assert "transcripts đầu tiên" in provider.ainvoke.await_args.args[0][0].content
+
+
+def test_summary_rejects_paths_outside_transcript_directory(summary_endpoint, tmp_path):
+    request, factory, _, _ = summary_endpoint
+    (tmp_path / "CS101" / "private.txt").write_text(TRANSCRIPT, encoding="utf-8")
+
+    assert request("../private").status_code == 404
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["processed_transcripts", "transcripts"])
+def test_summary_reads_complete_transcript_during_publication(
+    summary_endpoint, tmp_path, monkeypatch, kind
+):
+    request, _, provider, _ = summary_endpoint
+    folder = tmp_path / "CS101" / kind
+    folder.mkdir(exist_ok=True)
+    transcript = folder / "replacement.txt"
+    transcript.write_text(TRANSCRIPT, encoding="utf-8")
+    replacement = "Nội dung thay thế hoàn chỉnh"
+    replace = Path.replace
+    observed = []
+
+    def observe_then_replace(source, destination):
+        assert source.parent == transcript.parent
+        assert destination == transcript
+        assert transcript.read_bytes() == TRANSCRIPT.encode("utf-8")
+        response = request("replacement")
+        assert response.status_code == 200
+        observed.append(response.json()["summary"])
+        assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
+        return replace(source, destination)
+
+    with monkeypatch.context() as publication:
+        publication.setattr(Path, "replace", observe_then_replace)
+        write_transcript(transcript, replacement)
+
+    assert observed == [SUMMARY]
+    assert transcript.read_bytes() == replacement.encode("utf-8")
+    provider.ainvoke.return_value = AIMessage(content="Tóm tắt thay thế")
+    assert request("replacement").json()["summary"] == "Tóm tắt thay thế"
+    assert replacement in provider.ainvoke.await_args.args[0][0].content
+
+    files = set(folder.iterdir())
+    with pytest.raises(UnicodeEncodeError):
+        write_transcript(transcript, "\ud800")
+    assert transcript.read_bytes() == replacement.encode("utf-8")
+    assert set(folder.iterdir()) == files
 
 
 def test_summary_keeps_lecture_ids_isolated_for_identical_bytes(summary_endpoint, tmp_path):
