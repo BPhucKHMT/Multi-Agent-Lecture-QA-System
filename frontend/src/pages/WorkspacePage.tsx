@@ -9,6 +9,7 @@ import { useConversationStore } from "../store/conversationStore";
 import { getVideos, summarizeVideo } from "../lib/api/videos";
 import type { VideoItem } from "../types/api";
 import type { AppSection, DiscussionContext } from "../types/app";
+import "katex/dist/katex.min.css";
 
 const SummaryLoading = () => (
   <div className="space-y-6 p-2 animate-in fade-in duration-700">

@@ -3,7 +3,7 @@ import MainLayout from "./layouts/MainLayout";
 import LoginPage from "../pages/LoginPage";
 import RegisterPage from "../pages/RegisterPage";
 import GatewayPage from "../pages/GatewayPage";
-import WorkspacePage from "../pages/WorkspacePage";
+import WorkspacePage from "../pages/WorkspaceRoute";
 
 export function AppRouter() {
   return (
