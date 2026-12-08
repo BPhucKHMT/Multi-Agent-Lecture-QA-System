@@ -31,10 +31,16 @@ def get_internal_llm():
     return ChatOpenAI(**kwargs)
 
 
-
 def get_supervisor_llm():
     """LLM Supervisor trực tiếp từ OpenAI (GPT-6 Luna fallback)."""
+    import httpx
     from langchain_openai import ChatOpenAI
+    from openai import (
+        DEFAULT_CONNECTION_LIMITS,
+        DefaultAsyncHttpxClient,
+        DefaultHttpxClient,
+    )
+
     max_tokens = int(os.getenv("OPENAI_SUPERVISOR_MAX_TOKENS", "1024"))
     kwargs = {
         "api_key": os.getenv("myAPIKey", "placeholder"),
@@ -46,11 +52,24 @@ def get_supervisor_llm():
         "streaming": False,
         "max_tokens": max_tokens,
     }
-    # Bypass proxy for OpenAI
-    old_http = os.environ.pop("HTTP_PROXY", None)
-    old_https = os.environ.pop("HTTPS_PROXY", None)
-    try:
+    openai_proxy = os.getenv("OPENAI_PROXY")
+    if openai_proxy:
         return ChatOpenAI(**kwargs)
-    finally:
-        if old_http: os.environ["HTTP_PROXY"] = old_http
-        if old_https: os.environ["HTTPS_PROXY"] = old_https
+
+    # Transport riêng bỏ qua proxy hệ thống và vẫn đọc chứng chỉ CA từ môi trường.
+    kwargs["http_client"] = DefaultHttpxClient(
+        transport=httpx.HTTPTransport(limits=DEFAULT_CONNECTION_LIMITS),
+        timeout=None,
+    )
+    kwargs["http_async_client"] = DefaultAsyncHttpxClient(
+        transport=httpx.AsyncHTTPTransport(limits=DEFAULT_CONNECTION_LIMITS),
+        timeout=None,
+    )
+    # Giữ mặc định stream_usage của SDK khi dùng endpoint mặc định.
+    if (
+        openai_proxy is None
+        and not os.getenv("OPENAI_API_BASE")
+        and "OPENAI_BASE_URL" not in os.environ
+    ):
+        kwargs["stream_usage"] = True
+    return ChatOpenAI(**kwargs)
