@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { MailIcon, LockIcon, EyeIcon, SparkIcon, UserIcon } from "../components/shared/Icons";
 import { authFieldHints, readAuthFormErrors, type AuthFormErrors } from "../lib/api/authFormErrors";
+import { resolveApiUrl } from "../lib/api/client";
 
 const registrationFailure = "Đăng ký thất bại. Vui lòng thử lại.";
 
@@ -29,7 +30,7 @@ export default function RegisterPage() {
 
     setLoading(true);
     try {
-      const response = await fetch("/api/v1/auth/register", {
+      const response = await fetch(resolveApiUrl("/api/v1/auth/register"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
