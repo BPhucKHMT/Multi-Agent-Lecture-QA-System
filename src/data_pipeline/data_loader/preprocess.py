@@ -46,6 +46,9 @@ from .utils import write_transcript
 # =====================================================================
 ROOT_DIR = Path(__file__).resolve().parents[3]
 DATA_ROOT = ROOT_DIR / "data"
+_TIMESTAMPED_LINE = re.compile(
+    r"^[ \t]*(\d+:\d+:\d+)[ \t]*-[ \t]*(\d+:\d+:\d+),[ \t]*\S", re.MULTILINE
+)
 
 # Load env
 load_dotenv()
@@ -197,7 +200,11 @@ class LLMSpellChecker:
                 continue
 
             corrected_batch = correct_transcript_spelling(batch)
-            if corrected_batch and corrected_batch.strip():
+            if (
+                corrected_batch
+                and corrected_batch.strip()
+                and _TIMESTAMPED_LINE.findall(corrected_batch) == _TIMESTAMPED_LINE.findall(batch)
+            ):
                 corrected_lines.append(corrected_batch)
             else:
                 # Nếu API lỗi, lấy lại bản gốc của batch đó để không mất dữ liệu
@@ -315,7 +322,7 @@ class TranscriptPreprocessor:
                         "video_index": info["index"],
                         "title": info["title"],
                         "reason": reason,
-                        "source_path": str(txt_file.relative_to(DATA_ROOT)),
+                        "source_path": str(txt_file.relative_to(playlist_folder.parent)),
                     }
                 )
 

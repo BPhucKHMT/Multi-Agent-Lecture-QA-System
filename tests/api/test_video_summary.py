@@ -157,9 +157,13 @@ def test_summary_refreshes_after_same_size_transcript_replacement(
     assert provider.ainvoke.await_count == 2
 
 
-def test_summary_selects_processed_then_raw_and_reports_missing(summary_endpoint, tmp_path):
+@pytest.mark.parametrize("invalid_processed", [None, b"", b" \n", b"legacy \xff"])
+def test_summary_selects_processed_then_raw_and_reports_missing(
+    summary_endpoint, tmp_path, invalid_processed
+):
     request, _, provider, cache = summary_endpoint
     course = tmp_path / "CS101"
+    processed = course / "processed_transcripts" / "lecture.txt"
     raw_dir = course / "transcripts"
     raw_dir.mkdir()
     raw = raw_dir / "lecture.txt"
@@ -172,13 +176,20 @@ def test_summary_selects_processed_then_raw_and_reports_missing(summary_endpoint
     assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
     raw.write_text("Bản chép lời gốc đã sửa", encoding="utf-8")
     assert request("lecture").json()["summary"] == SUMMARY
-    (course / "processed_transcripts" / "lecture.txt").unlink()
+    if invalid_processed is None:
+        processed.unlink()
+    else:
+        processed.write_bytes(invalid_processed)
     provider.ainvoke.return_value = AIMessage(content="Tóm tắt bản gốc")
     assert request("lecture").json()["summary"] == "Tóm tắt bản gốc"
     assert "Bản chép lời gốc đã sửa" in provider.ainvoke.await_args.args[0][0].content
+    assert request("lecture").json()["summary"] == "Tóm tắt bản gốc"
 
     raw.unlink()
     assert request("lecture").status_code == 404
+    assert provider.ainvoke.await_count == 2
+    processed.write_text(TRANSCRIPT, encoding="utf-8")
+    assert request("lecture").json()["summary"] == SUMMARY
     assert provider.ainvoke.await_count == 2
 
 
@@ -194,10 +205,15 @@ def test_summary_preserves_duplicate_match_order(summary_endpoint, tmp_path):
 
     assert request("duplicate").status_code == 200
     assert "processed_transcripts cuối cùng" in provider.ainvoke.await_args.args[0][0].content
-    for course in (first, last):
-        (course / "processed_transcripts" / "duplicate.txt").unlink()
+    (last / "processed_transcripts" / "duplicate.txt").write_bytes(b"")
+    assert request("duplicate").status_code == 200
+    assert "processed_transcripts đầu tiên" in provider.ainvoke.await_args.args[0][0].content
+    (first / "processed_transcripts" / "duplicate.txt").unlink()
     assert request("duplicate").status_code == 200
     assert "transcripts đầu tiên" in provider.ainvoke.await_args.args[0][0].content
+    (first / "transcripts" / "duplicate.txt").write_bytes(b"")
+    assert request("duplicate").status_code == 200
+    assert "transcripts cuối cùng" in provider.ainvoke.await_args.args[0][0].content
 
 
 def test_summary_rejects_paths_outside_transcript_directory(summary_endpoint, tmp_path):

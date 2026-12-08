@@ -67,7 +67,8 @@ def _has_exact_name(candidate: Path) -> bool:
         return False
 
 
-def _find_transcript(video_id: str) -> Path | None:
+def _load_transcript(video_id: str) -> tuple[str, str] | None:
+    """Đọc văn bản và tính mã phiên bản từ cùng nội dung tệp."""
     filename = f"{video_id}.txt"
     if Path(filename).name != filename:
         return None
@@ -77,34 +78,27 @@ def _find_transcript(video_id: str) -> Path | None:
         logger.warning(f"Data root không tồn tại: {data_root}")
         return None
 
-    processed = raw = None
-    for course_dir in data_root.iterdir():
-        if not course_dir.is_dir():
-            continue
-        candidate = course_dir / "processed_transcripts" / filename
-        if _has_exact_name(candidate):
-            processed = candidate
-        if processed is None and raw is None:
-            candidate = course_dir / "transcripts" / filename
-            if _has_exact_name(candidate):
-                raw = candidate
-    return processed or raw
-
-
-def _load_transcript(video_id: str) -> tuple[str, str] | None:
-    """Đọc văn bản và tính mã phiên bản từ cùng nội dung tệp."""
-    transcript_path = _find_transcript(video_id)
-    if transcript_path is None:
-        return None
-    try:
-        transcript_bytes = transcript_path.read_bytes()
-    except OSError as e:
-        logger.warning(f"Không đọc được transcript cho video_id={video_id}: {e}")
-        return None
-
-    transcript_text = transcript_bytes.decode("utf-8", errors="ignore")
-    transcript_text = transcript_text.replace("\r\n", "\n").replace("\r", "\n")
-    return transcript_text, hashlib.sha256(transcript_bytes).hexdigest()
+    course_dirs = [path for path in data_root.iterdir() if path.is_dir()]
+    for folder, courses in (
+        ("processed_transcripts", reversed(course_dirs)),
+        ("transcripts", course_dirs),
+    ):
+        for course_dir in courses:
+            candidate = course_dir / folder / filename
+            if not _has_exact_name(candidate):
+                continue
+            try:
+                transcript_bytes = candidate.read_bytes()
+                transcript_text = transcript_bytes.decode("utf-8")
+            except (OSError, UnicodeDecodeError) as error:
+                logger.warning(
+                    "Không đọc được transcript cho video_id=%s (%s).", video_id, type(error).__name__
+                )
+                continue
+            if transcript_text.strip():
+                transcript_text = transcript_text.replace("\r\n", "\n").replace("\r", "\n")
+                return transcript_text, hashlib.sha256(transcript_bytes).hexdigest()
+    return None
 
 
 async def summarize_video(video_id: str, redis_client=None) -> dict[str, str]:
@@ -113,8 +107,6 @@ async def summarize_video(video_id: str, redis_client=None) -> dict[str, str]:
     if transcript is None:
         raise TranscriptNotFoundError
     transcript_text, revision = transcript
-    if not transcript_text.strip():
-        raise TranscriptNotFoundError
 
     cache_key = f"summary:{video_id}:{revision}"
     if redis_client is not None:

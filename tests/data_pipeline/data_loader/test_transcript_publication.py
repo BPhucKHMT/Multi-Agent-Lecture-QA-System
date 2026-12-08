@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from src.data_pipeline.data_loader import utils
+from src.shared.config import get_path
 
 LOADER = "src.data_pipeline.data_loader"
 OLD = "Bản chép lời đầy đủ đã được xuất bản trước đó."
@@ -35,30 +36,76 @@ def youtube(monkeypatch):
     return fetchers
 
 
-@pytest.mark.parametrize("replies", [[NEW, None], [NEW, " "], ["ngắn", "ngắn"]])
+@pytest.mark.parametrize("failure", [None, " ", "truncated", "reordered", "empty-segment"])
 def test_failed_correction_keeps_processed_transcript_and_allows_first_publish(
-    tmp_path, youtube, replies
+    tmp_path, youtube, failure
 ):
     module = runpy.run_module(f"{LOADER}.preprocess")
-    correct = Mock(side_effect=replies * 2 + [NEW, NEW])
-    module["correct_transcript_spelling"] = correct
     preprocessor = module["TranscriptPreprocessor"]()
     raw_folder = tmp_path / "transcripts"
     raw_folder.mkdir()
-    raw = "\n".join(f"{index} {NEW}" for index in range(21))
+    lines = [f"0:00:{index:02d} - 0:00:{index + 1:02d}, {NEW} Ví dụ {index}." for index in range(21)]
+    raw = "\n".join(lines)
     (raw_folder / "lecture.txt").write_text(raw, encoding="utf-8")
     output = tmp_path / "processed_transcripts" / "lecture.txt"
+    corrected = raw.replace("biểu diễn", "mô tả")
+    corrected_lines = corrected.splitlines()
+    first_batch = "\n".join(corrected_lines[:20])
+    if failure == "truncated":
+        replies = (corrected_lines[0], corrected_lines[20])
+    elif failure == "reordered":
+        replies = ("\n".join(reversed(corrected_lines[:20])), corrected_lines[20])
+    elif failure == "empty-segment":
+        replies = (first_batch.rsplit(",", 1)[0] + ",", corrected_lines[20])
+    else:
+        replies = (first_batch, failure)
+    correct = Mock(side_effect=replies)
+    module["correct_transcript_spelling"] = correct
 
     preprocessor.process_playlist(tmp_path, force_refetch=True)
-    expected = f"{NEW}\n20 {NEW}" if replies[0] == NEW else raw
-    assert output.read_text(encoding="utf-8") == expected
+    expected_first = first_batch if failure in (None, " ") else "\n".join(lines[:20])
+    expected_last = lines[20] if failure in (None, " ") else corrected_lines[20]
+    assert output.read_text(encoding="utf-8") == f"{expected_first}\n{expected_last}"
 
-    output.write_text(OLD, encoding="utf-8")
+    output.unlink()
+
+    def publish_peer(batch):
+        if batch == lines[20]:
+            utils.write_transcript(output, OLD)
+            return replies[1]
+        return replies[0]
+
+    correct.side_effect = publish_peer
     preprocessor.process_playlist(tmp_path, force_refetch=True)
     assert output.read_text(encoding="utf-8") == OLD
 
+    correct.side_effect = [first_batch, corrected_lines[20]]
     preprocessor.process_playlist(tmp_path, force_refetch=True)
-    assert output.read_text(encoding="utf-8") == f"{NEW}\n{NEW}"
+    assert output.read_text(encoding="utf-8") == corrected
+
+
+def test_force_refetch_publishes_from_configured_artifact_root(tmp_path, monkeypatch, youtube):
+    monkeypatch.setenv("PUQ_DATA_DIR", str(tmp_path / "custom-data"))
+    playlist = Path(get_path("data_dir")) / "course"
+    raw = playlist / "transcripts" / "lecture.txt"
+    raw.parent.mkdir(parents=True)
+    raw.write_text("", encoding="utf-8")
+    output = playlist / "processed_transcripts" / "lecture.txt"
+    output.parent.mkdir()
+    output.write_text(OLD, encoding="utf-8")
+    whisper = youtube.TranscriptWhisperFetcher.return_value
+    whisper.fetch_transcript_from.return_value = {"segments": [NEW]}
+    module = runpy.run_module(f"{LOADER}.preprocess")
+    preprocessor = module["TranscriptPreprocessor"]()
+
+    preprocessor.process_playlist(playlist, force_refetch=True)
+
+    whisper.fetch_transcript_from.assert_called_once_with("lecture", cleanup=False, show_segments=False)
+    assert output.read_text(encoding="utf-8") == NEW
+    assert raw.read_bytes() == b""
+    error_log, destination = youtube.save_json.call_args.args
+    assert destination == playlist / "corrupted_transcripts.json"
+    assert Path(error_log["corrupted_files"][0]["source_path"]) == Path("course/transcripts/lecture.txt")
 
 
 @pytest.mark.parametrize("whisper_segments", [[" "], [NEW]])
