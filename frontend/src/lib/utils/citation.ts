@@ -1,19 +1,33 @@
+import type { Nodes } from "mdast";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { timestampToSeconds } from "./timestamp";
 
-const CITATION_TOKENS = new RegExp([
-  String.raw`^(?: {0,3}>[ \t]?)* {0,3}(?<fence>(?<mark>[\x60~])\k<mark>{2,})`
-    + String.raw`(?!\k<mark>)[^\r\n]*(?:\r?\n|$)[\s\S]*?`
-    + String.raw`(?:^(?: {0,3}>[ \t]?)* {0,3}\k<fence>\k<mark>*[ \t]*(?=\r?$)|(?![\s\S]))`,
-  String.raw`(?:(?<![\s\S])|^[ \t]*\r?\n)(?:^(?: {4}|\t)[^\r\n]*(?:\r?\n|$))+`,
-  String.raw`\\[\\\[\]\x60]`,
-  String.raw`(?<!\x60)(?<ticks>\x60+)(?!\x60)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!\x60)\k<ticks>(?!\x60)`,
-  String.raw`\[(?<citation>[0-9]+)\]`,
-].join("|"), "gm");
+const citationMarkdown = unified().use(remarkParse).use(remarkGfm);
+const CITATION_TOKENS = /\\[\\\[\]]|\[([0-9]+)\]/g;
+type CitationMarker = { index: number; marker: string; offset: number };
 
-export function findCitationMarkers(text: string) {
-  return Array.from(text.matchAll(CITATION_TOKENS))
-    .filter((match) => match.groups?.citation !== undefined)
-    .map((match) => ({ index: Number(match.groups!.citation), marker: match[0], offset: match.index }));
+export function findCitationMarkers(text: string): CitationMarker[] {
+  const root = citationMarkdown.parse(text);
+  const matches: CitationMarker[] = [];
+  function visit(node: Nodes): void {
+    if (node.type === "link" || node.type === "linkReference") return;
+    if (node.type === "text") {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start === undefined || end === undefined) return;
+      for (const match of text.slice(start, end).matchAll(CITATION_TOKENS)) {
+        if (match[1] !== undefined) {
+          matches.push({ index: Number(match[1]), marker: match[0], offset: start + match.index });
+        }
+      }
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  }
+  visit(root);
+  return matches;
 }
 
 function uniqueCitationMarkers(text: string) {

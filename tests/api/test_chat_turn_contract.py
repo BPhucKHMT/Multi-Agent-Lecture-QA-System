@@ -245,6 +245,9 @@ def tutor_response(urls, text):
     ("tutor", tutor_response(["example.test/video"], "Đọc bài giảng [0].")),
     ("tutor", tutor_response(["//example.test/video"], "Đọc bài giảng [0].")),
     ("tutor", tutor_response(["https://example.test/video"], "Dùng `a[42]` [100].")),
+    ("tutor", tutor_response([], "- Bước 1:\n\n    Đọc [2].")),
+    ("quiz", quiz_response(options=["\ufeffA", "A", "B", "C"])),
+    ("quiz", quiz_response(question="\ufeff\u0085")),
 ])
 def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
@@ -269,6 +272,7 @@ def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, r
     ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="Phép cộng")),
     ("quiz", quiz_response(options=[" A ", "B"], correct_answer="A ", video_url="https://example.test/video")),
     ("tutor", tutor_response(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n")),
+    ("tutor", tutor_response(["https://example.test/video"], "- ```js\n  a[42]\n  ```\n\n> - ~~~js\n>   a[43]\n>   ~~~\n\nĐọc [0].")),
 ])
 def test_api_commits_and_replays_usable_answers(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api

@@ -86,7 +86,11 @@ def test_node_tutor_does_not_expose_internal_exception_details(monkeypatch):
 
 def test_sync_citation_metadata_backfills_missing_entries_from_context():
     response = {
-        "text": "Attention dùng Query, Key, Value [0][3]. Xem `a[1]`.\n\n```python\na[2]\n```",
+        "text": (
+            "Attention dùng Query, Key, Value [0]. Xem `a[1]`.\n\n"
+            "> - ```python\n>   a[2]\n>   ```\n\n"
+            "- Bước 1:\n\n    Đọc [3]."
+        ),
         "video_url": ["https://youtube.com/watch?v=a"],
         "title": ["Part 1"],
         "filename": ["a.json"],

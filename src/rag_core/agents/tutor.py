@@ -14,6 +14,8 @@ import logging
 import re
 import time
 
+from markdown_it import MarkdownIt
+
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
@@ -73,26 +75,25 @@ def _extract_tutor_json_payload(raw):
     return None
 
 
-_CITATION_TOKENS = re.compile(
-    r"^(?: {0,3}>[ \t]?)* {0,3}(?P<fence>(?P<mark>[\x60~])(?P=mark){2,})"
-    r"(?!(?P=mark))[^\r\n]*(?:\r?\n|$)[\s\S]*?"
-    r"(?:^(?: {0,3}>[ \t]?)* {0,3}(?P=fence)(?P=mark)*[ \t]*(?=\r?$)|(?![\s\S]))"
-    r"|(?:(?<![\s\S])|^[ \t]*\r?\n)(?:^(?: {4}|\t)[^\r\n]*(?:\r?\n|$))+"
-    r"|\\[\\\[\]\x60]"
-    r"|(?<!\x60)(?P<ticks>\x60+)(?!\x60)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?"
-    r"(?<!\x60)(?P=ticks)(?!\x60)"
-    r"|\[(?P<citation>[0-9]+)\]",
-    re.MULTILINE,
-)
+_CITATION_PATTERN = re.compile(r"\[([0-9]+)\]")
+# Giữ token escape/entity riêng để chỉ nhận marker viết trực tiếp trong Markdown.
+_CITATION_MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"]).disable("text_join")
 
 
 def extract_cited_indices(text: str) -> list[int]:
     """Lấy danh sách chỉ số citation `[n]` đang xuất hiện trong câu trả lời."""
-    return sorted({
-        int(index.lstrip("0") or "0")
-        for match in _CITATION_TOKENS.finditer(text)
-        if (index := match["citation"]) is not None
-    })
+    indices: set[int] = set()
+    for block in _CITATION_MARKDOWN.parse(text):
+        in_link = False
+        for token in block.children or ():
+            if token.type in ("link_open", "link_close"):
+                in_link = token.type == "link_open"
+            if token.type == "text" and not in_link:
+                for marker in _CITATION_PATTERN.findall(token.content):
+                    digits = marker.lstrip("0") or "0"
+                    # Chỉ số vượt kích thước mảng hỗ trợ luôn là citation chưa resolve.
+                    indices.add(int(digits) if len(digits) <= 16 else 10**16)
+    return sorted(indices)
 
 
 def _ensure_list_slot(data: dict, key: str, index: int, value: str) -> None:

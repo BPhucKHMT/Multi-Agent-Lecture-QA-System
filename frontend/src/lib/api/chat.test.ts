@@ -67,8 +67,13 @@ describe("normalizeRagResponse", () => {
   });
 
   it("normalizes visible choices and keeps unsafe legacy quizzes in Markdown", () => {
-    expect(normalizeRagResponse(quizResponse({ options: ["  Đúng ", "Sai"], correct_answer: "Đúng " })).quizzes)
-      .toMatchObject([{ options: ["Đúng", "Sai"], correct_answer: "Đúng" }]);
+    expect(normalizeRagResponse(quizResponse({
+      question: "\uFEFFĐáp án\u0085nào đúng?",
+      options: ["\uFEFFĐúng ", "Sai"],
+      correct_answer: "Đúng ",
+    })).quizzes).toMatchObject([{
+      question: "Đáp án nào đúng?", options: ["Đúng", "Sai"], correct_answer: "Đúng",
+    }]);
     const invalid = quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" });
     expect(normalizeRagResponse(invalid)).toMatchObject({ text: invalid.text, quizzes: undefined });
   });
@@ -88,6 +93,8 @@ it.each([
   quizResponse({ options: [] }),
   quizResponse({ correct_answer: "C" }),
   quizResponse({ options: ["Đúng", " Đúng ", "Sai"], correct_answer: "Đúng" }),
+  quizResponse({ options: ["\uFEFFA", "A", "B", "C"] }),
+  quizResponse({ question: "\uFEFF\u0085" }),
   quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "01:70" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: " " }),
@@ -98,6 +105,7 @@ it.each([
   tutorResponse(["example.test/video"], "Đọc bài giảng [0]."),
   tutorResponse(["//example.test/video"], "Đọc bài giảng [0]."),
   tutorResponse(["https://example.test/video"], "Dùng `a[42]` [100]."),
+  tutorResponse([], "- Bước 1:\n\n    Đọc [2]."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };

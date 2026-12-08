@@ -82,8 +82,14 @@ def _quiz_error_response(message: str) -> dict:
 
 
 
-def _visible_option(value: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", value).split())
+_VISIBLE_WHITESPACE = re.compile(
+    r"[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a"
+    r"\u2028\u2029\u202f\u205f\u3000\ufeff]+"
+)
+
+
+def _visible_text(value: str) -> str:
+    return _VISIBLE_WHITESPACE.sub(" ", unicodedata.normalize("NFC", value)).strip(" ")
 
 
 def normalize_quiz_question(question: object) -> dict | None:
@@ -92,21 +98,21 @@ def normalize_quiz_question(question: object) -> dict | None:
     prompt = question.get("question")
     kind = question.get("question_type", "multiple_choice")
     options = question.get("options")
-    if not isinstance(prompt, str) or not prompt.strip():
+    if not isinstance(prompt, str) or not (prompt := _visible_text(prompt)):
         return None
     if kind not in ("multiple_choice", "true_false", "short_answer"):
         return None
     if not isinstance(options, list) or not all(isinstance(option, str) for option in options):
         return None
-    options = [_visible_option(option) for option in options]
+    options = [_visible_text(option) for option in options]
     if kind != "short_answer" and (not options or not all(options) or len(set(options)) != len(options)):
         return None
-    normalized = {**question, "options": options}
+    normalized = {**question, "question": prompt, "options": options}
     if "correct_answer" in question:
         answer = question["correct_answer"]
         if not isinstance(answer, str):
             return None
-        answer = _visible_option(answer)
+        answer = _visible_text(answer)
         if not answer or (kind != "short_answer" and answer not in options):
             return None
         normalized["correct_answer"] = answer
@@ -126,7 +132,7 @@ def normalize_quiz_question(question: object) -> dict | None:
 def _canonical_correct_answer(options: list[str], answer: object) -> Optional[str]:
     if not isinstance(answer, str):
         return None
-    answer = _visible_option(answer)
+    answer = _visible_text(answer)
     if answer in options:
         return answer
 
@@ -412,7 +418,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             if question_type != "short_answer":
                 if not all(isinstance(option, str) for option in options):
                     raise ValueError("Lựa chọn phải có nội dung văn bản")
-                options = [_visible_option(option) for option in options]
+                options = [_visible_text(option) for option in options]
                 correct_answer = _canonical_correct_answer(
                     options, question.get("correct_answer")
                 )

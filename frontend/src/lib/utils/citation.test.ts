@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCitationItems, buildCitationItemsFromContext } from "./citation";
+import { buildCitationItems, buildCitationItemsFromContext, findCitationMarkers } from "./citation";
 
 describe("buildCitationItems", () => {
   it("parses [n] citations and replaces existing t query param", () => {
@@ -160,4 +160,9 @@ it("renders only prose citations and keeps legacy shorthand URLs usable", () => 
   expect(buildCitationItems(text, metadata).map(({ video_url }) => video_url)).toEqual([
     "https://example.test/lecture", "https://example.test/other",
   ]);
+});
+
+it("uses Markdown container boundaries and preserves the original prose marker position", () => {
+  const text = "- ```js\n  a[42]\n  ```\n\n> - ~~~js\n>   a[43]\n>   ~~~\n\n- Bước 1:\n\n    Đọc [2].";
+  expect(findCitationMarkers(text)).toEqual([{ index: 2, marker: "[2]", offset: text.indexOf("[2]") }]);
 });
