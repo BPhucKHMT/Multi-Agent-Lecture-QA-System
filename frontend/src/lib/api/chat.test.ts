@@ -68,11 +68,11 @@ describe("normalizeRagResponse", () => {
 
   it("normalizes visible choices and keeps unsafe legacy quizzes in Markdown", () => {
     expect(normalizeRagResponse(quizResponse({
-      question: "\uFEFFĐáp án\u0085nào đúng?\u200B",
-      options: ["\uFEFFĐu\u200B\u0301ng ", "Sai"],
-      correct_answer: "Đúng\u200B ",
+      question: "\uFEFFĐáp án\u0085nào đúng?\u200B\u2060",
+      options: ["\uFEFFĐu\u200B\u2060\u0301ng ", "S\u200dai"],
+      correct_answer: "Đúng\u2060 ",
     })).quizzes).toMatchObject([{
-      question: "Đáp án nào đúng?", options: ["Đúng", "Sai"], correct_answer: "Đúng",
+      question: "Đáp án nào đúng?", options: ["Đúng", "S\u200dai"], correct_answer: "Đúng",
     }]);
     const invalid = quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" });
     expect(normalizeRagResponse(invalid)).toMatchObject({ text: invalid.text, quizzes: undefined });
@@ -89,8 +89,11 @@ it.each([
   } },
   mathResponse(" \n "),
   mathResponse("\uFEFF"),
+  mathResponse("\u2060"),
   mathResponse("$x=1$", "\u0085\uFEFF"),
+  mathResponse("$x=1$", "\u2060"),
   { type: "direct", text: "\u200B\uFEFF" },
+  { type: "direct", text: "\u2060" },
   { type: "quiz", text: "Câu hỏi", quizzes: [{ question: "Hỏi?", options: [null] }] },
   quizResponse({ question: "" }),
   quizResponse({ options: [" ", "B"] }),
@@ -103,6 +106,10 @@ it.each([
   quizResponse({ options: ["\u200B", "Sai"] }),
   quizResponse({ options: ["\u200BĐúng", "Đúng", "Sai"], correct_answer: "Đúng" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u200B" }),
+  quizResponse({ question: "\u2060" }),
+  quizResponse({ options: ["\u2060", "Sai"] }),
+  quizResponse({ options: ["\u2060Đúng", "Đúng", "Sai"], correct_answer: "Đúng" }),
+  quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u2060" }),
   quizResponse({ video_url: "https://example.test:443\u0085" }),
   quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "01:70" }),
@@ -119,6 +126,9 @@ it.each([
   tutorResponse([], "Giá $5, đọc [0]."),
   tutorResponse([], "So sánh $5 và $$10, đọc [0]."),
   tutorResponse([], "$$a[42]$$ rồi đọc [0]."),
+  tutorResponse([], "Xem https://example.test/items?$filter=x rồi đọc [42] và đặt $x=1$."),
+  tutorResponse([], "Xem www.example.test/items?$filter=x rồi đọc [42] và đặt $x=1$."),
+  tutorResponse([], "Xem example.test/items[42]/details."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };
@@ -145,6 +155,9 @@ it.each([
   tutorResponse(["https://example.test/video"], "Dùng $a[42]$ rồi xem bài giảng [0]."),
   tutorResponse(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0]."),
   tutorResponse(["https://example.test/video"], "$$$a[42]$$$ rồi đọc [0]."),
+  tutorResponse(["https://example.test/video"], "Xem https://example.test/items[42]/details rồi đọc [0]."),
+  tutorResponse(["https://example.test/video"], "Xem www.example.test/items[42]/details rồi đọc [0]."),
+  tutorResponse(["https://example.test/video?price=$5"], "Giá $5, đọc [0]."),
 ])("completes usable metadata when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };

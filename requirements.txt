@@ -43,7 +43,7 @@ tokenizers==0.22.1
 safetensors==0.6.2
 
 # Text processing & NLP
-markdown-it-py==4.2.0
+markdown-it-py[linkify]==4.2.0
 pyvi==0.1.1
 language_tool_python==2.9.4
 python-dotenv==1.2.1

@@ -79,6 +79,29 @@ def _extract_tutor_json_payload(raw):
 
 _CITATION_PATTERN = re.compile(r"\[([0-9]+)\]")
 _DOLLAR_RUN = re.compile(r"\$+")
+_AUTOLINK_PREFIX = re.compile(r"https?://|www\.", re.IGNORECASE | re.ASCII)
+
+
+def _inline_autolink(state: StateInline, silent: bool) -> bool:
+    start = state.pos
+    prefix = _AUTOLINK_PREFIX.match(state.src, start, state.posMax)
+    if prefix is None or state.linkLevel:
+        return False
+    previous = state.src[start - 1] if start else ""
+    scheme = ""
+    if prefix[0].lower() == "www.":
+        if previous and previous not in " \t\n(*_[]~":
+            return False
+        scheme = "http://"
+    elif previous.isascii() and previous.isalpha():
+        return False
+    link = state.md.linkify.match_at_start(scheme + state.src[start:state.posMax])
+    if link is None:
+        return False
+    if not silent:
+        state.push("autolink_literal", "a", 0)
+    state.pos += link.last_index - len(scheme)
+    return True
 
 
 def _inline_math(state: StateInline, silent: bool) -> bool:
@@ -101,7 +124,9 @@ def _inline_math(state: StateInline, silent: bool) -> bool:
 
 # Giữ token escape/entity riêng để chỉ nhận marker viết trực tiếp trong Markdown.
 _CITATION_MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"]).disable("text_join")
-_CITATION_MARKDOWN.inline.add_terminator_char("$")
+for terminator in "hHwW":
+    _CITATION_MARKDOWN.inline.add_terminator_char(terminator)
+_CITATION_MARKDOWN.inline.ruler.before("text", "autolink_literal", _inline_autolink)
 _CITATION_MARKDOWN.inline.ruler.before("escape", "math_inline", _inline_math)
 _CITATION_MARKDOWN.block.ruler.before(
     "fence", "math_block",

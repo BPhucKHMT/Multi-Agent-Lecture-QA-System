@@ -91,7 +91,7 @@ def test_sync_citation_metadata_backfills_missing_entries_from_context():
             "> - ```python\n>   a[2]\n>   ```\n\n"
             "- Bước 1:\n\n    Dùng $a[1]$ rồi đọc [3].\n\n"
             "> - $$\n>   a[2]\n>   $$\n\n"
-            "Giá $5, xem lại [0]."
+            "Giá $5, xem lại [0]. Xem https://example.test/items[1]/details."
         ),
         "video_url": ["https://youtube.com/watch?v=a"],
         "title": ["Part 1"],

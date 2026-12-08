@@ -43,7 +43,7 @@ function isMathData(value: unknown): value is MathData {
 const VISIBLE_WHITESPACE = /[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
 
 function visibleText(value: string): string {
-  return value.replace(/\u200b/g, "").normalize("NFC").replace(VISIBLE_WHITESPACE, " ").replace(/^ | $/g, "");
+  return value.replace(/[\u200b\u2060]/g, "").normalize("NFC").replace(VISIBLE_WHITESPACE, " ").replace(/^ | $/g, "");
 }
 
 function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {

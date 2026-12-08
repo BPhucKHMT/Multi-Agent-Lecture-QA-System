@@ -230,8 +230,11 @@ def tutor_response(urls, text):
     ("math", {"math_data": {"goal": {"bad": True}, "steps": []}}),
     ("math", math_response(" \n ")),
     ("math", math_response("\ufeff")),
+    ("math", math_response("\u2060")),
     ("math", math_response("$x=1$", goal="\u0085\ufeff")),
+    ("math", math_response("$x=1$", goal="\u2060")),
     ("direct", {"text": "\u200b\ufeff"}),
+    ("direct", {"text": "\u2060"}),
     ("quiz", {"quizzes": [{"question": "Hỏi?", "options": [{"bad": True}]}]}),
     ("quiz", quiz_response(question=" ")),
     ("quiz", quiz_response(options=["", "B"])),
@@ -256,10 +259,17 @@ def tutor_response(urls, text):
     ("quiz", quiz_response(options=["\u200b", "Sai"])),
     ("quiz", quiz_response(options=["\u200bĐúng", "Đúng", "Sai"], correct_answer="Đúng")),
     ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="\u200b")),
+    ("quiz", quiz_response(question="\u2060")),
+    ("quiz", quiz_response(options=["\u2060", "Sai"])),
+    ("quiz", quiz_response(options=["\u2060Đúng", "Đúng", "Sai"], correct_answer="Đúng")),
+    ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="\u2060")),
     ("quiz", quiz_response(video_url="https://example.test:443\u0085")),
     ("tutor", tutor_response([], "Giá $5, đọc [0].")),
     ("tutor", tutor_response([], "So sánh $5 và $$10, đọc [0].")),
     ("tutor", tutor_response([], "$$a[42]$$ rồi đọc [0].")),
+    ("tutor", tutor_response([], "Xem https://example.test/items?$filter=x rồi đọc [42] và đặt $x=1$.")),
+    ("tutor", tutor_response([], "Xem www.example.test/items?$filter=x rồi đọc [42] và đặt $x=1$.")),
+    ("tutor", tutor_response([], "Xem example.test/items[42]/details.")),
 ])
 def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
@@ -288,6 +298,9 @@ def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, r
     ("tutor", tutor_response(["https://example.test/video"], "Dùng $a[42]$ rồi xem bài giảng [0].")),
     ("tutor", tutor_response(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0].")),
     ("tutor", tutor_response(["https://example.test/video"], "$$$a[42]$$$ rồi đọc [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "Xem https://example.test/items[42]/details rồi đọc [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "Xem www.example.test/items[42]/details rồi đọc [0].")),
+    ("tutor", tutor_response(["https://example.test/video?price=$5"], "Giá $5, đọc [0].")),
 ])
 def test_api_commits_and_replays_usable_answers(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api

@@ -336,7 +336,7 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
     _stub_quiz_output(monkeypatch, [{
         "question_type": "multiple_choice",
         "question": "CNN dùng phép gì?",
-        "options": [" A.  Convo\u200blution ", "B. Pooling"],
+        "options": [" A.  Convo\u200b\u2060lution ", "B. Poo\u200dling"],
         "correct_answer": answer,
         "explanation": "Tích chập áp dụng kernel.",
         "video_url": "https://example.test/lecture#notes",
@@ -354,6 +354,6 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
 
     assert response["type"] == "quiz"
     assert response["quizzes"][0]["correct_answer"] == "A. Convolution"
-    assert response["quizzes"][0]["options"] == ["A. Convolution", "B. Pooling"]
+    assert response["quizzes"][0]["options"] == ["A. Convolution", "B. Poo\u200dling"]
     assert "(https://example.test/lecture?t=1#notes)" in response["text"]
     assert "**Đáp án tham khảo:** A. Convolution" in response["text"]

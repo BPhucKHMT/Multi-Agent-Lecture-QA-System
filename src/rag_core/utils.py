@@ -17,7 +17,7 @@ _URL_WHITESPACE_OR_CONTROL = re.compile(
 
 
 def normalize_visible_text(value: str) -> str:
-    text = unicodedata.normalize("NFC", value.replace("\u200b", ""))
+    text = unicodedata.normalize("NFC", value.replace("\u200b", "").replace("\u2060", ""))
     return _VISIBLE_WHITESPACE.sub(" ", text).strip(" ")
 
 
