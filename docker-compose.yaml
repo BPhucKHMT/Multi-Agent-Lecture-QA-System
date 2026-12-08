@@ -6,6 +6,12 @@ services:
       target: prod-cpu
     image: rag-qabot:cpu
     container_name: rag-qabot-api-cpu
+    command: &api-command
+      - sh
+      - -ec
+      - |
+        python -m alembic -c backend/alembic.ini upgrade head
+        exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
     env_file:
       - .env
     environment:
@@ -79,10 +85,12 @@ services:
       target: dev-gpu
     image: rag-qabot:gpu
     container_name: rag-qabot-api-gpu
+    command: *api-command
     env_file:
       - .env
     environment:
       RAG_DEVICE: cuda
+      UVICORN_RELOAD: "true"
       RAG_RETRIEVER_K: ${RAG_RETRIEVER_K:-40}
       RAG_RETRIEVER_FETCH_K: ${RAG_RETRIEVER_FETCH_K:-80}
       REDIS_URL: ${REDIS_URL:-redis://redis-stack:6379/0}

@@ -74,17 +74,23 @@ def _extract_tutor_json_payload(raw):
 
 
 def _extract_cited_indices(text: str) -> list[int]:
-    """Lấy danh sách chỉ số citation `[n]` đang xuất hiện trong câu trả lời."""
-    return sorted({int(match) for match in re.findall(r"\[(\d+)\]", text or "")})
+    indices = set()
+    for marker in re.findall(r"\[([0-9]+)\]", text):
+        digits = marker.lstrip("0") or "0"
+        if len(digits) <= 16:
+            indices.add(int(digits))
+    return sorted(indices)
 
 
 def _ensure_list_slot(data: dict, key: str, index: int, value: str) -> None:
     current = data.get(key)
     if not isinstance(current, list):
         current = []
-    while len(current) <= index:
-        current.append("")
-    if not current[index] and value:
+    while len(current) < index:
+        current.append("zero" if key == "confidence" else "")
+    if len(current) == index:
+        current.append(value)
+    elif not current[index] and value:
         current[index] = value
     data[key] = current
 
@@ -106,7 +112,8 @@ def _sync_citation_metadata_from_context(data: dict, context: str) -> dict:
         if index >= len(docs) or not isinstance(docs[index], dict):
             continue
         doc = docs[index]
-        _ensure_list_slot(data, "video_url", index, str(doc.get("video_url", "")))
+        url = doc.get("video_url")
+        _ensure_list_slot(data, "video_url", index, url if isinstance(url, str) else "")
         _ensure_list_slot(data, "title", index, str(doc.get("title", "")))
         _ensure_list_slot(data, "filename", index, str(doc.get("filename", "")))
         _ensure_list_slot(

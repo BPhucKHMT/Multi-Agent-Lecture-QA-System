@@ -353,10 +353,10 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
     _stub_quiz_output(monkeypatch, [{
         "question_type": "multiple_choice",
         "question": "CNN dùng phép gì?",
-        "options": ["A. Convolution", "B. Pooling"],
+        "options": [" A.  Convolution ", "B. Poo\u200dling"],
         "correct_answer": answer,
         "explanation": "Tích chập áp dụng kernel.",
-        "video_url": "https://youtube.com/watch?v=abc",
+        "video_url": "https://example.test/lecture#notes",
         "video_title": "CNN",
         "timestamp": "00:00:01",
     }])
@@ -370,5 +370,63 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
     }))["response"]
 
     assert response["type"] == "quiz"
-    assert response["quizzes"][0]["correct_answer"] == "A. Convolution"
-    assert "**Đáp án tham khảo:** A. Convolution" in response["text"]
+    assert response["quizzes"][0]["correct_answer"] == " A.  Convolution "
+    assert response["quizzes"][0]["options"] == [" A.  Convolution ", "B. Poo\u200dling"]
+    assert "(https://example.test/lecture?t=1#notes)" in response["text"]
+    assert "**Đáp án tham khảo:**  A.  Convolution " in response["text"]
+
+
+@pytest.mark.parametrize(("fields", "expected"), [
+    (
+        {"options": ["abc", "\u202ecba\u202c", "xyz"], "correct_answer": "abc"},
+        {"options": ["abc", "\u202ecba\u202c", "xyz"], "correct_answer": "abc"},
+    ),
+    (
+        {
+            "question": "\u202e\u2067اِختر\u2069\u202c",
+            "options": ["نَعَ\u200dم", "لا"],
+            "correct_answer": "\u202bنَعَ\u200dم\u202c",
+            "explanation": "\u202dشرح\u202c",
+            "video_title": "\u202aدرس\u202c",
+        },
+        {
+            "question": "\u2067اِختر\u2069",
+            "options": ["نَعَ\u200dم", "لا"],
+            "correct_answer": "\u202bنَعَ\u200dم\u202c",
+            "explanation": "شرح",
+            "video_title": "درس",
+        },
+    ),
+])
+def test_quiz_keeps_raw_grading_values_and_normalizes_display_only_fields(fields, expected):
+    normalized = quiz.normalize_quiz_question({"question": "Chọn đáp án", **fields})
+    assert {key: normalized[key] for key in expected} == expected
+
+
+def test_generated_quiz_preserves_exact_choice_and_ignores_invisible_optional_text(monkeypatch):
+    answer = "\u202eabc\u202c"
+    options = ["abc", answer]
+    _stub_quiz_output(monkeypatch, [{
+        "question": "Chọn đáp án",
+        "options": options,
+        "correct_answer": answer,
+        "video_url": "https://example.test/lecture",
+        "video_title": "\u200d",
+        "explanation": "\u200c",
+    }])
+    query = "Tạo 1 câu trắc nghiệm, mỗi câu có 2 lựa chọn."
+    response = asyncio.run(quiz.node_quiz({
+        "messages": [HumanMessage(content=query)],
+        "tool_calls": [{"name": "GenerateQuiz", "args": {
+            "query": query, "question_type": "multiple_choice",
+            "num_questions": 1, "options_per_question": 2,
+        }}],
+    }))["response"]
+
+    assert response["type"] == "quiz"
+    question = response["quizzes"][0]
+    assert question["options"] == options
+    assert [i for i, option in enumerate(question["options"]) if option == question["correct_answer"]] == [1]
+    assert question["video_title"] == question["explanation"] == ""
+    assert "[bài giảng](https://example.test/lecture)" in response["text"]
+    assert "**Giải thích:**" not in response["text"]

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, Info, ExternalLink, RotateCcw } from "lucide-react";
 import type { QuizQuestion } from "../../types/rag";
+import { stripDirectionalOverrides } from "../../lib/utils/visibleText";
 
 interface QuizComponentProps {
   questions: QuizQuestion[];
@@ -16,7 +17,7 @@ function getAnswerFeedback(question: QuizQuestion, selectedAnswer?: string) {
   if (!question.correct_answer) return "Đã ghi nhận lựa chọn.";
   return selectedAnswer === question.correct_answer
     ? "Chính xác!"
-    : `Chưa đúng. Đáp án là: ${question.correct_answer}`;
+    : `Chưa đúng. Đáp án là: ${stripDirectionalOverrides(question.correct_answer)}`;
 }
 
 export default function QuizComponent({ questions }: QuizComponentProps) {
@@ -98,6 +99,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
         {questions.map((q, qIndex) => {
           const questionType = q.question_type ?? "multiple_choice";
           const hasAnswer = Boolean(q.correct_answer);
+          const displayAnswer = stripDirectionalOverrides(q.correct_answer ?? "");
           const selectedAnswer = answers[qIndex];
           const isCorrect = hasAnswer && selectedAnswer === q.correct_answer;
           const isRevealed = questionType === "short_answer"
@@ -173,7 +175,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                            hasAnswer && selectedAnswer && isOptionSelected ? <XCircle className="h-3.5 w-3.5" /> :
                            String.fromCharCode(65 + oIndex)}
                         </div>
-                        <span className="flex-1 leading-snug">{option}</span>
+                        <span className="flex-1 leading-snug">{stripDirectionalOverrides(option)}</span>
                       </button>
                     );
                   })}
@@ -203,7 +205,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               </p>
                               {q.correct_answer && (
                                 <p className="text-[13px] leading-relaxed text-slate-700">
-                                  Đáp án tham khảo: {q.correct_answer}
+                                  Đáp án tham khảo: {displayAnswer}
                                 </p>
                               )}
                             </>
@@ -225,7 +227,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/60 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm transition hover:bg-white hover:text-teal-600"
                             >
                               <ExternalLink className="h-3 w-3 text-teal-600" />
-                              {q.video_title ? `${q.video_title} tại ${q.timestamp}` : `Xem bài giảng tại ${q.timestamp}`}
+                              {q.video_title || "Xem bài giảng"}{q.timestamp && ` tại ${q.timestamp}`}
                             </a>
                           )}
                         </div>

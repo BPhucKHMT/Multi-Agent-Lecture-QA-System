@@ -380,10 +380,12 @@ export default function WorkspacePage() {
     sessions,
     isLoading,
     chatTurn,
+    historyLoadFailed,
     error,
     clearError,
     sendPrompt,
     retryLastFailedPrompt,
+    retryConversationLoad,
     canRetryLastFailedPrompt,
     clearConversation,
     addMessage,
@@ -412,6 +414,7 @@ export default function WorkspacePage() {
   let chatAnnouncement = "";
   if (errorMessage) {
     chatAnnouncement = canRetryLastFailedPrompt ? `${errorMessage} Chọn Thử lại để gửi lại câu hỏi.` : errorMessage;
+    if (historyLoadFailed) chatAnnouncement = `${errorMessage} Chọn Thử lại để tải lại cuộc hội thoại.`;
   } else if (isChatBusy) {
     chatAnnouncement = streamingStatus?.trim() || "Đang tạo câu trả lời...";
   } else if (chatTurn === "complete") {
@@ -575,19 +578,22 @@ export default function WorkspacePage() {
                   <div className="mx-6 mt-6 mb-2 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                     <span>{errorMessage}</span>
                     <div className="flex items-center gap-3">
-                      {canRetryLastFailedPrompt ? (
+                      {historyLoadFailed || canRetryLastFailedPrompt ? (
                         <button type="button" onClick={(event) => {
                           if (document.activeElement === event.currentTarget) {
                             chatInputRef.current?.focus({ preventScroll: true });
                           }
-                          void retryLastFailedPrompt();
+                          if (historyLoadFailed) void retryConversationLoad();
+                          else void retryLastFailedPrompt();
                         }} className="text-red-700 underline">
                           Thử lại
                         </button>
                       ) : null}
-                      <button type="button" onClick={clearError} className="text-red-700 underline">
-                        Đóng
-                      </button>
+                      {!historyLoadFailed && (
+                        <button type="button" onClick={clearError} className="text-red-700 underline">
+                          Đóng
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : null}
@@ -610,7 +616,7 @@ export default function WorkspacePage() {
                 <div className="mx-auto w-full max-w-4xl px-3 pb-4 pt-2 sm:px-6 sm:pb-8 [&_input]:min-w-0">
                   <ChatInput
                     inputRef={chatInputRef}
-                    disabled={isChatBusy}
+                    disabled={isChatBusy || historyLoadFailed}
                     onSubmit={sendPrompt}
                     contextPill={summaryContext}
                     onClearContextPill={() => setSummaryContext(null)}

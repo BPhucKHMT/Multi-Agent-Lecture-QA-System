@@ -39,8 +39,8 @@ class _MockQuery:
     def order_by(self, *args, **kwargs):
         return self
 
-    def limit(self, *args, **kwargs):
-        return self
+    def limit(self, limit):
+        return _MockQuery(list(reversed(self.results))[:limit])
 
     def all(self):
         return self.results
@@ -60,6 +60,9 @@ class _MockDBSession:
 
     def commit(self):
         self.committed = True
+
+    def rollback(self):
+        pass
 
 
 async def _collect_stream(gen):
@@ -425,9 +428,9 @@ def test_generate_stream_returns_error_when_response_payload_is_empty(monkeypatc
 
     assert payloads, "Expected at least one SSE payload"
     body = json.loads(payloads[-1][6:])
-    assert body["type"] == "metadata"
-    assert body["response"]["type"] == "error"
-    assert "Không nhận được phản hồi từ AI" in body["response"]["text"]
+    assert body["type"] == "error"
+    assert "Không nhận được phản hồi từ AI" in body["content"]
+    assert not db.added_items
 
 
 def test_generate_stream_returns_error_when_direct_payload_text_is_empty(monkeypatch):
@@ -444,9 +447,9 @@ def test_generate_stream_returns_error_when_direct_payload_text_is_empty(monkeyp
 
     assert payloads, "Expected at least one SSE payload"
     body = json.loads(payloads[-1][6:])
-    assert body["type"] == "metadata"
-    assert body["response"]["type"] == "error"
-    assert "Không nhận được phản hồi từ AI" in body["response"]["text"]
+    assert body["type"] == "error"
+    assert "Không nhận được phản hồi từ AI" in body["content"]
+    assert not db.added_items
 
 
 def test_generate_stream_caps_history_before_invoking_workflow(monkeypatch):
@@ -489,6 +492,11 @@ def test_chat_stream_cache_hit_saves_user_and_assistant_to_db(monkeypatch):
         "text": "Đây là câu trả lời được lấy từ cache, rất nhanh chóng và chính xác.",
         "type": "rag",
         "video_url": ["https://youtube.com/watch?v=abcdef123"],
+        "title": ["RAG"],
+        "filename": ["rag.json"],
+        "start_timestamp": ["00:01"],
+        "end_timestamp": ["00:10"],
+        "confidence": ["high"],
     }
 
     class FakeSemanticCache:

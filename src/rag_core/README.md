@@ -73,16 +73,18 @@ Các agent nên trả dict có dạng gần như:
 ```python
 {
     "text": "Nội dung Markdown tiếng Việt",
-    "video_url": ["https://..."],
-    "type": "rag" | "direct" | "coding" | "math"
+    "video_url": [],
+    "type": "rag" | "direct" | "coding" | "math" | "quiz"
 }
 ```
 
-Backend sẽ lấy response này để:
-
-1. stream metadata về frontend;
-2. lưu assistant message vào PostgreSQL;
-3. áp dụng [quy tắc ghi cache chat](../../backend/app/core/cache/README.md).
+Phản hồi hoàn chỉnh cần có nội dung hiển thị được và các mảng nguồn cùng độ
+dài. Với phản hồi `rag`, URL nguồn có giá trị phải là HTTP(S) tuyệt đối.
+Agent Math cần trả `math_data` hợp lệ gồm mục tiêu, các bước và trạng thái
+kiểm chứng. Kết quả Math thiếu cấu trúc hợp lệ được xử lý như lỗi lượt chat.
+Agent Quiz cần trả `quizzes` hợp lệ. Xem
+[quy tắc của Quiz](agents/README.md#quiz) và
+[luồng xử lý backend](../../backend/app/services/README.md#chat-service).
 
 ---
 

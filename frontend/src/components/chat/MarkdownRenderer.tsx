@@ -153,14 +153,14 @@ export default function MarkdownRenderer({
 
   const processedContent = useMemo(() => {
     if (!content) return "";
-    
+
     // Tìm tất cả các trích dẫn [n]
     const matches = Array.from(content.matchAll(/\[(\d+)\]/g));
     if (matches.length === 0) return content;
 
     // Lấy danh sách citation items để có URL thật
-    const citationItems = response 
-      ? buildCitationItems(content, response) 
+    const citationItems = response
+      ? buildCitationItems(content, response)
       : (tempContext && tempContext.length > 0 ? buildCitationItemsFromContext(content, tempContext) : []);
 
     let result = content;
@@ -170,12 +170,12 @@ export default function MarkdownRenderer({
       const fullMatch = match[0];
       const index = parseInt(match[1], 10);
       const citation = citationItems.find(c => c.index === index);
-      
+
       if (citation && citation.video_url) {
         const startIdx = match.index!;
         // Thay [n] bằng [ [n] ](url) để hiển thị đẹp và clickable
-        result = result.substring(0, startIdx) + 
-                 `[\\[${index}\\]](${citation.video_url})` + 
+        result = result.substring(0, startIdx) +
+                 `[\\[${index}\\]](${citation.video_url})` +
                  result.substring(startIdx + fullMatch.length);
       }
     }
@@ -248,11 +248,11 @@ export default function MarkdownRenderer({
           },
           a: ({ href, children }) => {
             const isCitation = href?.startsWith('cite:');
-            
+
             if (isCitation) {
               const index = parseInt(href!.split(':')[1], 10);
               const citation = citations.find(c => c.index === index);
-              
+
               if (citation && citation.video_url) {
                 return (
                   <a
@@ -272,7 +272,7 @@ export default function MarkdownRenderer({
                 </span>
               );
             }
-            
+
             return (
               <a href={href} target="_blank" rel="noreferrer">
                 {children}

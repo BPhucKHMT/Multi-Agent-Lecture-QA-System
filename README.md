@@ -69,6 +69,10 @@ From PowerShell, one entry point selects CPU + frontend + Redis + monitoring:
 .\dev.ps1 down               # stop all project services; keep data volumes
 ```
 
+When upgrading an existing PostgreSQL database, use `up` so Compose picks
+up the updated API command. Both CPU and GPU services run Alembic before
+starting Uvicorn.
+
 Grafana: http://127.0.0.1:3001 (credentials from `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
 
@@ -116,6 +120,9 @@ before switching (`.\dev.ps1 down`); both APIs use port 8000.
 ```
 
 Add `-NoMonitoring` to either command if you do not need Prometheus/Grafana.
+When upgrading a running GPU stack, run `.\dev.ps1 down` before updating the
+bind-mounted code so a reload-enabled API cannot start against the old schema.
+Then run `.\dev.ps1 up -Gpu` with your usual options.
 
 Locally tested GPU image size:
 
@@ -222,12 +229,11 @@ Open `.env` and fill in the necessary values:
 
 ### Step 3: Run Database Migrations
 
-Apply the database schema to your PostgreSQL instance using Alembic:
+From the repository root, apply the Alembic migrations before starting the
+backend. Run this step again when upgrading an existing database.
 
 ```powershell
-cd backend
-alembic upgrade head
-cd ..
+python -m alembic -c backend/alembic.ini upgrade head
 ```
 
 ### Step 4: Run the Services
@@ -258,7 +264,7 @@ Create a test account at `/register`. Never commit credentials to this repositor
 
 ## Key Features
 
-- **Vietnamese RAG chat**: answer questions from lecture transcripts.
+- **Vietnamese RAG chat**: answer questions from lecture transcripts. If a reply is interrupted, select **Thử lại** in the error banner to retry the same question in the current conversation.
 - **Video citations**: return source links/timestamps when relevant context is found.
 - **Multi-Agent Supervisor**: routes requests to tutor, coding, math, quiz, or direct agents.
 - **Math Agent**: uses SymPy for calculation and explains results with LaTeX.
@@ -360,27 +366,7 @@ Copy `.env.example` to `.env`, then fill in real values.
 
 ## Chat Request Workflow
 
-```txt
-User sends a question
-↓
-Frontend streams request to /api/v1/chat/stream
-↓
-Backend stores user message in PostgreSQL
-↓
-Redis exact/semantic cache lookup
-├─ Hit: stream cached response + store assistant message in DB
-└─ Miss: call LangGraph workflow
-↓
-Supervisor routes to an agent
-↓
-Agent generates response
-↓
-Store assistant message in DB
-↓
-Apply the cache write policy
-```
-
-See the [chat cache policy](backend/app/core/cache/README.md) for reuse and write rules.
+See the [chat service workflow](backend/app/services/README.md#chat-service) for history loading, retries, and persistence.
 
 ---
 
@@ -415,9 +401,7 @@ pip install -r backend/requirements.txt
 
 ### Run backend
 
-```powershell
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+See [Run Database Migrations](#step-3-run-database-migrations) and [Run the Services](#step-4-run-the-services).
 
 ### Run frontend
 

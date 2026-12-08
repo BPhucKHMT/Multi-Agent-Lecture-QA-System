@@ -38,19 +38,6 @@ class MathState(TypedDict):
 
 # --- Hỗ trợ xử lý text và fallback ---
 
-def _fallback_math_data(query: str) -> dict:
-    """Tạo lời giải dự phòng khi LLM không trả JSON hợp lệ."""
-    fallback_text = f"## 🎯 Mục tiêu\nGiải bài toán: ${query}$\n\n## 📝 Các bước giải\n1. Xác định yêu cầu bài toán.\n2. Áp dụng phương pháp toán học phù hợp.\n3. Tính toán kết quả."
-    return {
-        "text": fallback_text,
-        "goal": f"Giải bài toán: {query}",
-        "steps": [
-            {"title": "Xác định mục tiêu", "content": f"Yêu cầu bài toán là giải: ${query}$"},
-            {"title": "Phương pháp tiếp cận", "content": "Áp dụng định lý và các công thức toán học cơ bản."},
-            {"title": "Kết luận", "content": "Thực hiện tính toán chi tiết."}
-        ]
-    }
-
 def _extract_json_from_llm(text: str):
     """Trích xuất JSON từ output LLM, kể cả khi bị bọc trong ```json."""
     if not text:
@@ -112,7 +99,7 @@ def _clean_step_content(content: str) -> str:
     """Đảm bảo các công thức toán học/LaTeX được bọc trong delimiters $ hoặc $$."""
     if not content:
         return content
-    content_str = str(content).strip()
+    content_str = content.strip()
     if "$" not in content_str:
         # Nếu có lệnh LaTeX (\command) hoặc mũ (^), chỉ số dưới (_)
         if "\\" in content_str or "^" in content_str or "_" in content_str:
@@ -152,49 +139,43 @@ HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
 {format_instructions}
 """)
     
-    try:
-        res = await llm.ainvoke(
-            prompt.format(
-                query=query,
-                verification_context=(
-                    f"Kết quả máy tính: {math_result}" if is_success
-                    else "Chưa có kết quả kiểm chứng bằng máy tính."
-                ),
-                format_instructions=parser.get_format_instructions()
+    res = await llm.ainvoke(
+        prompt.format(
+            query=query,
+            verification_context=(
+                f"Kết quả máy tính: {math_result}" if is_success
+                else "Chưa có kết quả kiểm chứng bằng máy tính."
             ),
-                config={"tags": ["final_answer_json"]}
-        )
+            format_instructions=parser.get_format_instructions(),
+        ),
+        config={"tags": ["final_answer_json"]},
+    )
+    content = res.content if hasattr(res, "content") else str(res)
+    parsed = _extract_json_from_llm(content)
+    if not isinstance(parsed, dict):
+        raise ValueError("Lời giải không có JSON hợp lệ.")
 
-        
-        content = res.content if hasattr(res, "content") else str(res)
-        math_data_parsed = _extract_json_from_llm(content)
-        if not math_data_parsed:
-            math_data = _fallback_math_data(query)
-        else:
-            raw_steps = math_data_parsed.get("steps") or math_data_parsed.get("Steps") or []
-            cleaned_steps = []
-            for s in raw_steps:
-                title = s.get("title") or s.get("Title") or ""
-                step_content = s.get("content") or s.get("Content") or ""
-                cleaned_steps.append({
-                    "title": title,
-                    "content": _clean_step_content(step_content)
-                })
-            
-            math_data = {
-                "text": math_data_parsed.get("text") or math_data_parsed.get("Text"),
-                "goal": math_data_parsed.get("goal") or math_data_parsed.get("Goal") or f"Giải bài toán: {query}",
-                "steps": cleaned_steps
-            }
-            if not math_data["text"]:
-                math_data["text"] = f"## 🎯 Mục tiêu: {query}\n\n" + "\n".join([f"### {s.get('title')}\n{s.get('content')}" for s in math_data["steps"]])
-                
-    except Exception as e:
-        logger.error(f"Math Error: {e}")
-        math_data = _fallback_math_data(query)
+    raw_steps = parsed.get("steps", parsed.get("Steps", []))
+    steps = [
+        MathStepModel(
+            title=step.get("title", step.get("Title", "")),
+            content=step.get("content", step.get("Content", "")),
+        )
+        for step in raw_steps
+    ]
+    for step in steps:
+        step.content = _clean_step_content(step.content)
+    text = parsed.get("text", parsed.get("Text"))
+    if text is None or text == "":
+        text = f"## 🎯 Mục tiêu: {query}\n\n" + "\n".join(f"### {step.title}\n{step.content}" for step in steps)
+    math_data = MathDataModel(
+        text=text,
+        goal=parsed.get("goal", parsed.get("Goal", f"Giải bài toán: {query}")),
+        steps=steps,
+    )
 
     response_data = {
-        "text": math_data.get("text"),
+        "text": math_data.text,
         "video_url": [],
         "title": [],
         "filename": [],
@@ -203,8 +184,8 @@ HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
         "confidence": [],
         "type": "math",
         "math_data": {
-            "goal": math_data.get("goal"),
-            "steps": math_data.get("steps"),
+            "goal": math_data.goal,
+            "steps": [step.model_dump() for step in math_data.steps],
             "verification": {
                 "status": "success" if is_success else "warning",
                 "details": _clean_verification_text(math_result)

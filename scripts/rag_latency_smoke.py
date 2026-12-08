@@ -15,7 +15,7 @@ CACHE_TYPES = {"exact": "exact", "semantic_hybrid": "semantic"}
 RAG_CASES = {"miss", "disabled"}
 CACHE_CASES = set(CACHE_TYPES.values()) | RAG_CASES | {"hit_untyped"}
 CHAT_STAGES = (
-    "history_load", "user_message_commit", "semantic_cache_get",
+    "history_load", "semantic_cache_get",
     "assistant_message_commit", "semantic_cache_set", "sse_finalize",
 )
 RAG_STAGES = ("query_expansion", "retrieval", "dedupe", "rerank", "format", "answer")

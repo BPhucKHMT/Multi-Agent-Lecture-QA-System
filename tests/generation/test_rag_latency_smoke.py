@@ -53,7 +53,7 @@ class SmokeEmulator:
         self.observe("puq_chat_duration_seconds", labels + ',outcome="success"', 0.25)
         counter = f'puq_chat_requests_total{{{labels},outcome="success"}}'
         self.series[counter] = self.series.get(counter, 0) + 1 + self.extra_requests
-        for stage in ("history_load", "user_message_commit", "semantic_cache_get",
+        for stage in ("history_load", "semantic_cache_get",
                       "assistant_message_commit", "sse_finalize"):
             self.observe("puq_chat_stage_duration_seconds", f'stage="{stage}",outcome="success"', 0)
         if not hit:

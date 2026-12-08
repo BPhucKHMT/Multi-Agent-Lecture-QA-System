@@ -67,6 +67,8 @@ PowerShell dùng một lệnh gốc để chọn CPU + frontend + Redis + monito
 .\dev.ps1 down               # dừng toàn bộ project, giữ data volumes
 ```
 
+Xem [cách nâng cấp stack CPU với PostgreSQL đã có dữ liệu](README.md#2-run-the-local-cpu-stack).
+
 Grafana: http://127.0.0.1:3001 (tài khoản trong `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
 
@@ -105,6 +107,7 @@ Cần NVIDIA GPU và Docker GPU runtime. Dừng stack CPU trước
 ```
 
 Thêm `-NoMonitoring` vào mỗi lệnh nếu không cần Prometheus/Grafana.
+Xem [cách nâng cấp stack GPU đang chạy](README.md#3-run-the-local-gpu-stack).
 
 Image GPU đã test build local:
 
@@ -211,13 +214,7 @@ Mở file `.env` và cập nhật các thông số cần thiết:
 
 ### Bước 3: Chạy Database Migration
 
-Áp dụng database schema vào PostgreSQL của bạn bằng Alembic:
-
-```powershell
-cd backend
-alembic upgrade head
-cd ..
-```
+Làm theo [hướng dẫn chạy Alembic từ thư mục gốc](README.md#step-3-run-database-migrations) trước khi khởi động backend.
 
 ### Bước 4: Khởi chạy các dịch vụ
 
@@ -247,7 +244,7 @@ Bây giờ bạn có thể truy cập giao diện ứng dụng tại: `http://lo
 
 ## Tính năng chính
 
-- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng.
+- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng. Xem [cách thử lại khi phản hồi bị gián đoạn](README.md#key-features).
 - **Citation video**: trả link/timestamp nguồn khi có context phù hợp.
 - **Multi-Agent Supervisor**: tự route sang tutor, coding, math, quiz hoặc direct.
 - **Math Agent**: dùng SymPy để tính toán rồi trình bày lại bằng LaTeX.
@@ -425,27 +422,7 @@ Copy `.env.example` thành `.env`, rồi điền các biến thực tế.
 
 ## Workflow request chat
 
-```txt
-User gửi câu hỏi
-↓
-Frontend stream request tới /api/v1/chat/stream
-↓
-Backend lưu user message vào PostgreSQL
-↓
-Redis exact/semantic cache lookup
-├─ Hit: stream response cache + lưu assistant vào DB
-└─ Miss: gọi LangGraph workflow
-↓
-Supervisor route agent
-↓
-Agent tạo response
-↓
-Lưu assistant vào DB
-↓
-Áp dụng điều kiện ghi cache
-```
-
-Xem [quy tắc cache chat](backend/app/core/cache/README.md) để biết điều kiện tra cứu và ghi.
+Xem [luồng xử lý chat](backend/app/services/README.md#chat-service) để biết cách tải lịch sử, thử lại và lưu lượt chat.
 
 ---
 
@@ -480,9 +457,7 @@ pip install -r backend/requirements.txt
 
 ### Chạy backend
 
-```powershell
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+Xem [bước chạy migration](#bước-3-chạy-database-migration) và [bước khởi chạy dịch vụ](#bước-4-khởi-chạy-các-dịch-vụ).
 
 ### Chạy frontend
 

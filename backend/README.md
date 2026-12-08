@@ -88,23 +88,42 @@ backend/
 | `POST /api/v1/auth/login` | Đăng nhập, nhận access + refresh token |
 | `POST /api/v1/auth/refresh` | Làm mới access token |
 | `POST /api/v1/auth/logout` | Đăng xuất |
-| `POST /api/v1/chat/stream` | Stream chat SSE (status, token, context, metadata) |
+| `POST /api/v1/chat/stream` | Stream phản hồi chat qua SSE |
+| `GET /api/v1/chat/history` | Đọc lịch sử của một hội thoại |
+| `GET /api/v1/chat/sessions` | Liệt kê hội thoại theo hoạt động gần nhất |
 | `GET /api/v1/videos` | Danh sách video bài giảng |
 
 ---
 
 ## Chat streaming contract
 
-Backend gửi SSE events về frontend:
+Để thử lại an toàn, gửi cùng `conversation_id`, `user_message` và `turn_id`.
+Khi gửi `turn_id`, request phải có `conversation_id`. Client cũ có thể
+bỏ `turn_id`. Nếu cũng bỏ `conversation_id`, server tạo mã hội thoại mới. Xem
+[ChatRequest](app/schemas/api.py) và [luồng xử lý chat](app/services/README.md#chat-service).
 
-```json
-{"type":"status","status":"Đang truy hồi tri thức..."}
-{"type":"token","content":"Nội dung trả lời..."}
-{"type":"context","docs":[...]}
-{"type":"metadata","conversation_id":"...","response":{...}}
-{"type":"error","content":"..."}
-{"type":"[DONE]"}
+Mỗi frame SSE có dòng `data:` và kết thúc bằng một dòng trống. Các frame
+`status`, `token` và `context` có thể xen kẽ. Một luồng thành công có đúng
+một frame `metadata` hợp lệ theo sau bởi `data: [DONE]`.
+
+```text
+data: {"type":"metadata","conversation_id":"...","response":{"type":"direct","text":"Chào bạn!"}}
+
+data: [DONE]
+
 ```
+
+Khi xử lý thất bại, backend gửi frame JSON `{"type":"error","content":"..."}`
+rồi gửi `[DONE]`. Nếu luồng kết thúc trước khi nhận đủ metadata hợp lệ và
+`[DONE]`, client coi lượt chat là thất bại.
+
+`GET /api/v1/chat/history?session_id=...` trả tối đa 50 tin nhắn mới nhất của
+hội thoại thuộc người dùng hiện tại theo thứ tự đọc. Nếu bỏ `session_id`,
+API chọn hội thoại có hoạt động gần nhất. Response tuân theo
+[ChatHistoryEntry](app/schemas/api.py).
+
+`GET /api/v1/chat/sessions` trả tối đa 20 hội thoại theo hoạt động gần nhất.
+Tiêu đề và `created_at` lấy từ tin nhắn đầu tiên của mỗi hội thoại.
 
 ---
 
@@ -122,13 +141,10 @@ khi dùng HMAC.
 Khi thay khóa ký, access token và refresh token đã cấp bằng khóa cũ mất hiệu
 lực. Người dùng cần đăng nhập lại.
 
-```powershell
-# Backend import trực tiếp AI engine; cài đủ dependencies CPU từ thư mục gốc.
-pip install -r requirements.cpu.txt
-
-# Chạy dev server
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+Backend import trực tiếp AI engine. Cài dependencies CPU từ thư mục gốc
+bằng `pip install -r requirements.cpu.txt`, sau đó làm theo hướng dẫn
+[chạy migration](../README.md#step-3-run-database-migrations) và
+[khởi động backend](../README.md#step-4-run-the-services).
 
 ### Prewarm
 
