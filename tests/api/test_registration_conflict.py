@@ -6,6 +6,7 @@ Chạy với PUQ_TEST_POSTGRES_BIN trỏ đến thư mục chứa initdb và pg_
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+from secrets import token_hex
 import socket
 import subprocess
 from threading import Barrier
@@ -34,15 +35,21 @@ def postgres_url(tmp_path_factory):
         pytest.skip("Cần PUQ_TEST_POSTGRES_BIN để chạy PostgreSQL tạm")
 
     data = tmp_path_factory.mktemp("registration-postgres")
+    password = token_hex(32)
 
-    def run(program, *args):
+    def run(program, *args, input=None):
         subprocess.run(
             [Path(bin_dir) / program, *args],
+            input=input,
             check=True,
             timeout=20,
         )
 
-    run("initdb", "-D", data, "-U", "test", "-A", "trust", "--no-locale", "-E", "UTF8")
+    run(
+        "initdb", "-D", data, "-U", "test", "--no-locale", "-E", "UTF8",
+        "--auth-host=scram-sha-256", "--auth-local=scram-sha-256", "--pwfile=/dev/stdin",
+        input=f"{password}\n".encode(),
+    )
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -53,7 +60,7 @@ def postgres_url(tmp_path_factory):
             "-o", f"-h 127.0.0.1 -p {port} -k '' -c statement_timeout=10000",
             "-w", "start",
         )
-        yield f"postgresql+psycopg2://test@127.0.0.1:{port}/postgres"
+        yield f"postgresql+psycopg2://test:{password}@127.0.0.1:{port}/postgres"
     finally:
         if (data / "postmaster.pid").exists():
             run("pg_ctl", "-D", data, "-m", "immediate", "-w", "stop")
