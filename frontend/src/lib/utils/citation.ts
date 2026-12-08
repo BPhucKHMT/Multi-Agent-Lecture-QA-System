@@ -1,10 +1,11 @@
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { timestampToSeconds } from "./timestamp";
 
-const citationMarkdown = unified().use(remarkParse).use(remarkGfm);
+const citationMarkdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 const CITATION_TOKENS = /\\[\\\[\]]|\[([0-9]+)\]/g;
 type CitationMarker = { index: number; marker: string; offset: number };
 
@@ -131,9 +132,12 @@ function sanitizeCitationUrl(videoUrl: string): string {
   }
 }
 
-export function isAbsoluteHttpUrl(value: string): boolean {
-  const url = value.trim();
-  return /^https?:\/\/[^/\\\s]/i.test(url) && Boolean(sanitizeCitationUrl(url));
+export function normalizeSourceUrl(value: string): string | undefined {
+  const url = value.replace(/^[\t-\r ]+|[\t-\r ]+$/g, "");
+  if (!url) return "";
+  if (!/^https?:\/\/[^/]/i.test(url)
+    || /[\\\x00-\x20\x7f-\x9f\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]/.test(url)) return;
+  return sanitizeCitationUrl(url) ? url : undefined;
 }
 
 export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {

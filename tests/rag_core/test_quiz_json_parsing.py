@@ -336,7 +336,7 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
     _stub_quiz_output(monkeypatch, [{
         "question_type": "multiple_choice",
         "question": "CNN dùng phép gì?",
-        "options": [" A.  Convolution ", "B. Pooling"],
+        "options": [" A.  Convo\u200blution ", "B. Pooling"],
         "correct_answer": answer,
         "explanation": "Tích chập áp dụng kernel.",
         "video_url": "https://example.test/lecture#notes",

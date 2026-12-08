@@ -1,5 +1,5 @@
 import { apiClient, authenticatedFetch } from "./client";
-import { findCitationMarkers, isAbsoluteHttpUrl } from "../utils/citation";
+import { findCitationMarkers, normalizeSourceUrl } from "../utils/citation";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
@@ -20,7 +20,7 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 function isNonblank(value: unknown): value is string {
-  return typeof value === "string" && Boolean(value.trim());
+  return typeof value === "string" && Boolean(visibleText(value));
 }
 
 function isConfidence(value: unknown): value is RagConfidence {
@@ -43,7 +43,7 @@ function isMathData(value: unknown): value is MathData {
 const VISIBLE_WHITESPACE = /[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
 
 function visibleText(value: string): string {
-  return value.normalize("NFC").replace(VISIBLE_WHITESPACE, " ").replace(/^ | $/g, "");
+  return value.replace(/\u200b/g, "").normalize("NFC").replace(VISIBLE_WHITESPACE, " ").replace(/^ | $/g, "");
 }
 
 function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
@@ -55,9 +55,9 @@ function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
   const options = value.options.map(visibleText);
   if (kind !== "short_answer" && (!options.length || !options.every(Boolean) || new Set(options).size !== options.length)) return;
   if (typeof video_url !== "string" || typeof timestamp !== "string") return;
-  const url = video_url.trim();
-  const time = timestamp.trim();
-  if (url && !isAbsoluteHttpUrl(url)) return;
+  const url = normalizeSourceUrl(video_url);
+  const time = timestamp.replace(/^[\t-\r ]+|[\t-\r ]+$/g, "");
+  if (url === undefined) return;
   if (time && !/^(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]$/.test(time)) return;
   if (["explanation", "video_title"].some((key) => value[key] !== undefined && typeof value[key] !== "string")) return;
 
@@ -99,7 +99,7 @@ export function normalizeRagResponse(value: unknown): RagResponse {
 function finalChatResponse(value: unknown): RagResponse | undefined {
   if (!isRecord(value)) return;
   const response = normalizeRagResponse(value);
-  if (response.type === "error" || !response.text.trim()
+  if (response.type === "error" || !isNonblank(response.text)
     || (response.type === "math" && !response.math_data)
     || (response.type === "quiz" && !response.quizzes)) return;
 
@@ -111,7 +111,7 @@ function finalChatResponse(value: unknown): RagResponse | undefined {
   });
   if (!hasAlignedCitations) return;
   if (response.type === "rag" && findCitationMarkers(response.text).some(({ index }) =>
-    !isAbsoluteHttpUrl(response.video_url[index] ?? "")
+    !normalizeSourceUrl(response.video_url[index] ?? "")
   )) return;
   return response;
 }

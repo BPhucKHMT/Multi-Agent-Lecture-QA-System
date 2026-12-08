@@ -28,7 +28,7 @@ from langfuse.langchain import CallbackHandler
 from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS, normalize_quiz_question
 from src.rag_core.agents.tutor import extract_cited_indices
 from src.rag_core.lang_graph_rag import workflow
-from src.rag_core.utils import is_absolute_http_url
+from src.rag_core.utils import normalize_source_url, normalize_visible_text
 from src.shared.metrics import (
     CHAT_ACTIVE,
     CHAT_DURATION,
@@ -444,7 +444,7 @@ def _is_string_list(value: Any) -> bool:
 
 
 def _is_nonblank(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip())
+    return isinstance(value, str) and bool(normalize_visible_text(value))
 
 
 def _is_math_data(data: Any) -> bool:
@@ -467,7 +467,7 @@ def _is_math_data(data: Any) -> bool:
 
 def _has_usable_tutor_citations(text: str, urls: list[str]) -> bool:
     try:
-        return all(index < len(urls) and is_absolute_http_url(urls[index]) for index in extract_cited_indices(text))
+        return all(index < len(urls) and normalize_source_url(urls[index]) for index in extract_cited_indices(text))
     except ValueError:
         return False
 

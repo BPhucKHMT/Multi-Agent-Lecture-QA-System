@@ -89,7 +89,9 @@ def test_sync_citation_metadata_backfills_missing_entries_from_context():
         "text": (
             "Attention dùng Query, Key, Value [0]. Xem `a[1]`.\n\n"
             "> - ```python\n>   a[2]\n>   ```\n\n"
-            "- Bước 1:\n\n    Đọc [3]."
+            "- Bước 1:\n\n    Dùng $a[1]$ rồi đọc [3].\n\n"
+            "> - $$\n>   a[2]\n>   $$\n\n"
+            "Giá $5, xem lại [0]."
         ),
         "video_url": ["https://youtube.com/watch?v=a"],
         "title": ["Part 1"],
@@ -108,8 +110,8 @@ def test_sync_citation_metadata_backfills_missing_entries_from_context():
         "end_timestamp": "00:00:10",
         "content": "doc 0"
       },
-      {},
-      {},
+      {"video_url": "https://example.test/one"},
+      {"video_url": "https://example.test/two"},
       {
         "video_url": "https://youtube.com/watch?v=d",
         "title": "Part 4: Key Value",
@@ -124,6 +126,7 @@ def test_sync_citation_metadata_backfills_missing_entries_from_context():
     synced = tutor._sync_citation_metadata_from_context(response, context)
 
     assert synced["video_url"][3] == "https://youtube.com/watch?v=d"
+    assert synced["video_url"][1:3] == ["", ""]
     assert synced["title"][3] == "Part 4: Key Value"
     assert synced["start_timestamp"][3] == "00:08:09"
     assert synced["confidence"] == ["high", "zero", "zero", "medium"]

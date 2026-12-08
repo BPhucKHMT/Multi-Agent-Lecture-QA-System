@@ -8,7 +8,6 @@ metadata citation để frontend có thể render nguồn tham khảo.
 import json
 import logging
 import re
-import unicodedata
 from typing import List, Literal, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -20,7 +19,7 @@ from src.generation.llm_model import get_llm
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
-from src.rag_core.utils import is_absolute_http_url
+from src.rag_core.utils import normalize_source_url, normalize_visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -82,29 +81,19 @@ def _quiz_error_response(message: str) -> dict:
 
 
 
-_VISIBLE_WHITESPACE = re.compile(
-    r"[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a"
-    r"\u2028\u2029\u202f\u205f\u3000\ufeff]+"
-)
-
-
-def _visible_text(value: str) -> str:
-    return _VISIBLE_WHITESPACE.sub(" ", unicodedata.normalize("NFC", value)).strip(" ")
-
-
 def normalize_quiz_question(question: object) -> dict | None:
     if not isinstance(question, dict):
         return None
     prompt = question.get("question")
     kind = question.get("question_type", "multiple_choice")
     options = question.get("options")
-    if not isinstance(prompt, str) or not (prompt := _visible_text(prompt)):
+    if not isinstance(prompt, str) or not (prompt := normalize_visible_text(prompt)):
         return None
     if kind not in ("multiple_choice", "true_false", "short_answer"):
         return None
     if not isinstance(options, list) or not all(isinstance(option, str) for option in options):
         return None
-    options = [_visible_text(option) for option in options]
+    options = [normalize_visible_text(option) for option in options]
     if kind != "short_answer" and (not options or not all(options) or len(set(options)) != len(options)):
         return None
     normalized = {**question, "question": prompt, "options": options}
@@ -112,7 +101,7 @@ def normalize_quiz_question(question: object) -> dict | None:
         answer = question["correct_answer"]
         if not isinstance(answer, str):
             return None
-        answer = _visible_text(answer)
+        answer = normalize_visible_text(answer)
         if not answer or (kind != "short_answer" and answer not in options):
             return None
         normalized["correct_answer"] = answer
@@ -121,8 +110,8 @@ def normalize_quiz_question(question: object) -> dict | None:
     url, timestamp = question.get("video_url", ""), question.get("timestamp", "")
     if not isinstance(url, str) or not isinstance(timestamp, str):
         return None
-    url, timestamp = url.strip(), timestamp.strip()
-    if url and not is_absolute_http_url(url):
+    url, timestamp = normalize_source_url(url), timestamp.strip(" \t\n\r\f\v")
+    if url is None:
         return None
     if timestamp and not re.fullmatch(r"(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]", timestamp):
         return None
@@ -132,7 +121,7 @@ def normalize_quiz_question(question: object) -> dict | None:
 def _canonical_correct_answer(options: list[str], answer: object) -> Optional[str]:
     if not isinstance(answer, str):
         return None
-    answer = _visible_text(answer)
+    answer = normalize_visible_text(answer)
     if answer in options:
         return answer
 
@@ -418,7 +407,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             if question_type != "short_answer":
                 if not all(isinstance(option, str) for option in options):
                     raise ValueError("Lựa chọn phải có nội dung văn bản")
-                options = [_visible_text(option) for option in options]
+                options = [normalize_visible_text(option) for option in options]
                 correct_answer = _canonical_correct_answer(
                     options, question.get("correct_answer")
                 )

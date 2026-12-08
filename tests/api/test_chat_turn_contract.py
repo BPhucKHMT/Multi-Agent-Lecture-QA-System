@@ -197,10 +197,10 @@ def test_api_preserves_turnless_chat_requests(chat_api, monkeypatch, conversatio
     assert workflow.inputs == [["Câu hỏi"]]
 
 
-def math_response(content):
+def math_response(content, goal="Tìm x"):
     return {
         "math_data": {
-            "goal": "Tìm x",
+            "goal": goal,
             "steps": [{"title": "", "content": content}],
             "verification": {"status": "warning", "details": "Chưa kiểm chứng."},
         },
@@ -229,6 +229,9 @@ def tutor_response(urls, text):
     ("math", {}),
     ("math", {"math_data": {"goal": {"bad": True}, "steps": []}}),
     ("math", math_response(" \n ")),
+    ("math", math_response("\ufeff")),
+    ("math", math_response("$x=1$", goal="\u0085\ufeff")),
+    ("direct", {"text": "\u200b\ufeff"}),
     ("quiz", {"quizzes": [{"question": "Hỏi?", "options": [{"bad": True}]}]}),
     ("quiz", quiz_response(question=" ")),
     ("quiz", quiz_response(options=["", "B"])),
@@ -244,10 +247,19 @@ def tutor_response(urls, text):
     ("tutor", tutor_response(["javascript:alert(1)"], "Đọc bài giảng [0].")),
     ("tutor", tutor_response(["example.test/video"], "Đọc bài giảng [0].")),
     ("tutor", tutor_response(["//example.test/video"], "Đọc bài giảng [0].")),
+    ("tutor", tutor_response(["https://example.test:443\u0085"], "Đọc bài giảng [0].")),
     ("tutor", tutor_response(["https://example.test/video"], "Dùng `a[42]` [100].")),
     ("tutor", tutor_response([], "- Bước 1:\n\n    Đọc [2].")),
     ("quiz", quiz_response(options=["\ufeffA", "A", "B", "C"])),
     ("quiz", quiz_response(question="\ufeff\u0085")),
+    ("quiz", quiz_response(question="\u200b")),
+    ("quiz", quiz_response(options=["\u200b", "Sai"])),
+    ("quiz", quiz_response(options=["\u200bĐúng", "Đúng", "Sai"], correct_answer="Đúng")),
+    ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="\u200b")),
+    ("quiz", quiz_response(video_url="https://example.test:443\u0085")),
+    ("tutor", tutor_response([], "Giá $5, đọc [0].")),
+    ("tutor", tutor_response([], "So sánh $5 và $$10, đọc [0].")),
+    ("tutor", tutor_response([], "$$a[42]$$ rồi đọc [0].")),
 ])
 def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
@@ -273,6 +285,9 @@ def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, r
     ("quiz", quiz_response(options=[" A ", "B"], correct_answer="A ", video_url="https://example.test/video")),
     ("tutor", tutor_response(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n")),
     ("tutor", tutor_response(["https://example.test/video"], "- ```js\n  a[42]\n  ```\n\n> - ~~~js\n>   a[43]\n>   ~~~\n\nĐọc [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "Dùng $a[42]$ rồi xem bài giảng [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "$$$a[42]$$$ rồi đọc [0].")),
 ])
 def test_api_commits_and_replays_usable_answers(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
@@ -317,7 +332,7 @@ def test_api_refuses_to_replay_unusable_saved_metadata(chat_api, monkeypatch):
     assert events(client.post("/chat/stream", json=payload))[-2]["type"] == "metadata"
     with Session(engine) as db:
         assistant = db.query(ChatHistory).filter_by(role="assistant").one()
-        assistant.metadata_json = {"type": "math", "text": "Kết quả lỗi", **math_response("")}
+        assistant.metadata_json = {"type": "math", "text": "Kết quả lỗi", **math_response("\ufeff")}
         db.commit()
 
     frames = events(client.post("/chat/stream", json=payload))
@@ -333,7 +348,7 @@ def test_api_ignores_unusable_cached_metadata(chat_api, monkeypatch):
             pass
 
         async def get(self, _prompt, *, scope):
-            return tutor_response([""], "Kết quả lỗi [0]"), None
+            return tutor_response(["https://example.test:443\u0085"], "Kết quả lỗi [0]"), None
 
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)

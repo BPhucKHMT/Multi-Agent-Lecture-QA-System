@@ -161,10 +161,6 @@ export default function MarkdownRenderer({
     if (codeBlockMatches.length % 2 !== 0) {
       fixed += "\n```";
     }
-    const mathDelimiterMatches = fixed.match(/(?<!\\)\$/g) || [];
-    if (mathDelimiterMatches.length % 2 !== 0) {
-      fixed += "$";
-    }
     const boldMatches = fixed.match(/(?<!\\)\*\*/g) || [];
     if (boldMatches.length % 2 !== 0) {
        fixed += "**";

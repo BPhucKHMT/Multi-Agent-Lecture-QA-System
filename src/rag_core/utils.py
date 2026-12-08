@@ -1,19 +1,37 @@
 import re
+import unicodedata
 
 from pydantic import AnyHttpUrl
 
 from src.rag_core.state import State
 
 
-def is_absolute_http_url(value: str) -> bool:
-    url = value.strip()
-    if not re.match(r"https?://[^/\\\s]", url, re.IGNORECASE | re.ASCII):
-        return False
+_VISIBLE_WHITESPACE = re.compile(
+    r"[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a"
+    r"\u2028\u2029\u202f\u205f\u3000\ufeff]+"
+)
+_URL_WHITESPACE_OR_CONTROL = re.compile(
+    r"[\\\x00-\x20\x7f-\x9f\u00a0\u1680\u2000-\u200b"
+    r"\u2028\u2029\u202f\u205f\u3000\ufeff]"
+)
+
+
+def normalize_visible_text(value: str) -> str:
+    text = unicodedata.normalize("NFC", value.replace("\u200b", ""))
+    return _VISIBLE_WHITESPACE.sub(" ", text).strip(" ")
+
+
+def normalize_source_url(value: str) -> str | None:
+    url = value.strip(" \t\n\r\f\v")
+    if not url:
+        return ""
+    if not re.match(r"https?://[^/]", url, re.IGNORECASE | re.ASCII) or _URL_WHITESPACE_OR_CONTROL.search(url):
+        return None
     try:
         AnyHttpUrl(url)
     except ValueError:
-        return False
-    return True
+        return None
+    return url
 
 
 def _extract_tool_args_from_state(state: State, tool_name: str) -> dict:

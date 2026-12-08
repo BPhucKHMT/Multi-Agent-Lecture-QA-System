@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { normalizeRagResponse, streamChat } from "./chat";
 
-const mathResponse = (content: string) => ({
+const mathResponse = (content: string, goal = "Tìm x") => ({
   type: "math", text: "Lời giải",
   math_data: {
-    goal: "Tìm x", steps: [{ title: "", content }],
+    goal, steps: [{ title: "", content }],
     verification: { status: "warning", details: "Chưa kiểm chứng." },
   },
 });
@@ -68,14 +68,15 @@ describe("normalizeRagResponse", () => {
 
   it("normalizes visible choices and keeps unsafe legacy quizzes in Markdown", () => {
     expect(normalizeRagResponse(quizResponse({
-      question: "\uFEFFĐáp án\u0085nào đúng?",
-      options: ["\uFEFFĐúng ", "Sai"],
-      correct_answer: "Đúng ",
+      question: "\uFEFFĐáp án\u0085nào đúng?\u200B",
+      options: ["\uFEFFĐu\u200B\u0301ng ", "Sai"],
+      correct_answer: "Đúng\u200B ",
     })).quizzes).toMatchObject([{
       question: "Đáp án nào đúng?", options: ["Đúng", "Sai"], correct_answer: "Đúng",
     }]);
     const invalid = quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" });
     expect(normalizeRagResponse(invalid)).toMatchObject({ text: invalid.text, quizzes: undefined });
+    expect(normalizeRagResponse(quizResponse({ options: ["\u200BĐúng", "Đúng", "Sai"] })).quizzes).toBeUndefined();
   });
 });
 
@@ -87,6 +88,9 @@ it.each([
     verification: { status: "success", details: { invalid: true } },
   } },
   mathResponse(" \n "),
+  mathResponse("\uFEFF"),
+  mathResponse("$x=1$", "\u0085\uFEFF"),
+  { type: "direct", text: "\u200B\uFEFF" },
   { type: "quiz", text: "Câu hỏi", quizzes: [{ question: "Hỏi?", options: [null] }] },
   quizResponse({ question: "" }),
   quizResponse({ options: [" ", "B"] }),
@@ -95,6 +99,11 @@ it.each([
   quizResponse({ options: ["Đúng", " Đúng ", "Sai"], correct_answer: "Đúng" }),
   quizResponse({ options: ["\uFEFFA", "A", "B", "C"] }),
   quizResponse({ question: "\uFEFF\u0085" }),
+  quizResponse({ question: "\u200B" }),
+  quizResponse({ options: ["\u200B", "Sai"] }),
+  quizResponse({ options: ["\u200BĐúng", "Đúng", "Sai"], correct_answer: "Đúng" }),
+  quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u200B" }),
+  quizResponse({ video_url: "https://example.test:443\u0085" }),
   quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "01:70" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: " " }),
@@ -104,8 +113,12 @@ it.each([
   tutorResponse(["javascript:alert(1)"], "Đọc bài giảng [0]."),
   tutorResponse(["example.test/video"], "Đọc bài giảng [0]."),
   tutorResponse(["//example.test/video"], "Đọc bài giảng [0]."),
+  tutorResponse(["https://example.test:443\u0085"], "Đọc bài giảng [0]."),
   tutorResponse(["https://example.test/video"], "Dùng `a[42]` [100]."),
   tutorResponse([], "- Bước 1:\n\n    Đọc [2]."),
+  tutorResponse([], "Giá $5, đọc [0]."),
+  tutorResponse([], "So sánh $5 và $$10, đọc [0]."),
+  tutorResponse([], "$$a[42]$$ rồi đọc [0]."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };
@@ -129,6 +142,9 @@ it.each([
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "Phép cộng" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "1:20" }),
   tutorResponse(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n"),
+  tutorResponse(["https://example.test/video"], "Dùng $a[42]$ rồi xem bài giảng [0]."),
+  tutorResponse(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0]."),
+  tutorResponse(["https://example.test/video"], "$$$a[42]$$$ rồi đọc [0]."),
 ])("completes usable metadata when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };

@@ -15,6 +15,8 @@ import re
 import time
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_block.fence import make_fence_rule
+from markdown_it.rules_inline import StateInline
 
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
@@ -76,8 +78,36 @@ def _extract_tutor_json_payload(raw):
 
 
 _CITATION_PATTERN = re.compile(r"\[([0-9]+)\]")
+_DOLLAR_RUN = re.compile(r"\$+")
+
+
+def _inline_math(state: StateInline, silent: bool) -> bool:
+    opening = _DOLLAR_RUN.match(state.src, state.pos, state.posMax)
+    if opening is None:
+        return False
+    delimiter = opening[0]
+    for closing in _DOLLAR_RUN.finditer(state.src, opening.end(), state.posMax):
+        if closing[0] == delimiter:
+            if not silent:
+                token = state.push("math_inline", "math", 0)
+                token.content = state.src[opening.end():closing.start()]
+            state.pos = closing.end()
+            return True
+    if not silent:
+        state.pending += delimiter
+    state.pos = opening.end()
+    return True
+
+
 # Giữ token escape/entity riêng để chỉ nhận marker viết trực tiếp trong Markdown.
 _CITATION_MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"]).disable("text_join")
+_CITATION_MARKDOWN.inline.add_terminator_char("$")
+_CITATION_MARKDOWN.inline.ruler.before("escape", "math_inline", _inline_math)
+_CITATION_MARKDOWN.block.ruler.before(
+    "fence", "math_block",
+    make_fence_rule(markers=("$",), token_type="math_block", min_markers=2, disallow_marker_in_info=("$",)),
+    {"alt": ["paragraph", "reference", "blockquote", "list"]},
+)
 
 
 def extract_cited_indices(text: str) -> list[int]:

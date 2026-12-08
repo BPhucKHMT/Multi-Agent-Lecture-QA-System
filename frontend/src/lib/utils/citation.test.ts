@@ -166,3 +166,15 @@ it("uses Markdown container boundaries and preserves the original prose marker p
   const text = "- ```js\n  a[42]\n  ```\n\n> - ~~~js\n>   a[43]\n>   ~~~\n\n- Bước 1:\n\n    Đọc [2].";
   expect(findCitationMarkers(text)).toEqual([{ index: 2, marker: "[2]", offset: text.indexOf("[2]") }]);
 });
+
+it.each([
+  "Dùng $a[42]$ rồi xem bài giảng [0].",
+  "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0].",
+  "$$$a[42]$$$ rồi đọc [0].",
+  "Giá $5, đọc [0].",
+  "So sánh $5 và $$10, đọc [0].",
+])("returns only prose markers with their original offsets (%s)", (text) => {
+  expect(findCitationMarkers(text)).toEqual([{ index: 0, marker: "[0]", offset: text.indexOf("[0]") }]);
+  expect(buildCitationItemsFromContext(text, [{ video_url: "https://example.test/video" }])
+    .map(({ index }) => index)).toEqual([0]);
+});
