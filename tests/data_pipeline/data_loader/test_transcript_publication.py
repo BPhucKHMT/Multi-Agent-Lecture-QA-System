@@ -84,6 +84,41 @@ def test_failed_correction_keeps_processed_transcript_and_allows_first_publish(
     assert output.read_text(encoding="utf-8") == corrected
 
 
+@pytest.mark.parametrize(
+    ("metadata", "can_publish"),
+    [
+        ({"finish_reason": "length"}, False),
+        ({"status": "incomplete"}, False),
+        ({"incomplete_details": {"reason": "max_output_tokens"}}, False),
+        ({"finish_reason": "stop"}, True),
+        ({"status": "completed"}, True),
+        ({}, True),
+    ],
+)
+def test_correction_checks_provider_completion_before_replacing_transcript(
+    tmp_path, monkeypatch, youtube, metadata, can_publish
+):
+    prefix = f"0:00:00 - 0:00:08, {NEW}\n0:00:08 - 0:00:12, "
+    raw = tmp_path / "transcripts" / "lecture.txt"
+    raw.parent.mkdir()
+    raw.write_text(prefix + "Ví dụ áp dụng vào đồ thị có hướng.", encoding="utf-8")
+    output = tmp_path / "processed_transcripts" / "lecture.txt"
+    output.parent.mkdir()
+    output.write_text(OLD, encoding="utf-8")
+
+    content = prefix + ("Ví dụ cụ thể về đồ thị có hướng." if can_publish else "Ví dụ cụ thể")
+    response = SimpleNamespace(content=content, response_metadata=metadata)
+    chat = Mock(invoke=Mock(return_value=response))
+    monkeypatch.setitem(sys.modules, "langchain_openai", SimpleNamespace(ChatOpenAI=Mock(return_value=chat)))
+    monkeypatch.setenv("myAPIKey", "fixture-key")
+    module = runpy.run_module(f"{LOADER}.preprocess")
+
+    module["TranscriptPreprocessor"]().process_playlist(tmp_path, force_refetch=True)
+
+    chat.invoke.assert_called_once()
+    assert output.read_text(encoding="utf-8") == (content if can_publish else OLD)
+
+
 def test_force_refetch_publishes_from_configured_artifact_root(tmp_path, monkeypatch, youtube):
     monkeypatch.setenv("PUQ_DATA_DIR", str(tmp_path / "custom-data"))
     playlist = Path(get_path("data_dir")) / "course"
