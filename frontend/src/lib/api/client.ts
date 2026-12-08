@@ -4,6 +4,12 @@ const DEFAULT_TIMEOUT_MS = 360000;
 export const AUTH_EXPIRED_EVENT = "auth:expired";
 let refreshInFlight: Promise<void> | null = null;
 
+export class ApiRequestError extends Error {
+  constructor(readonly status: number) {
+    super(`Request failed with status ${status}`);
+  }
+}
+
 function resolveTimeoutMs(): number {
   const value = Number(import.meta.env.VITE_API_TIMEOUT_MS);
   if (!Number.isFinite(value) || value <= 0) {
@@ -116,7 +122,7 @@ async function post<TResponse>(path: string, body: unknown): Promise<TResponse> 
   );
 
   if (!response.ok) {
-    throw new Error(`Request failed with status ${response.status}`);
+    throw new ApiRequestError(response.status);
   }
 
   return (await response.json()) as TResponse;
