@@ -126,13 +126,19 @@ async def node_tutor(state: State):
     if not messages:
         return {"response": {}}
 
-    # Format chat history cho prompt
+    last_message = messages[-1]
+    current_turn_index = len(messages) - 1
+    # Supervisor fallback có thể thêm tool call sau tin nhắn mới nhất của người học.
+    for index in range(current_turn_index, -1, -1):
+        if messages[index].type == "human":
+            current_turn_index = index
+            break
+
     history_str = ""
-    for m in messages[:-1]:
+    for m in messages[:current_turn_index]:
         role = "User" if m.type == "human" else "Assistant"
         history_str += f"{role}: {m.content}\n"
 
-    last_message = messages[-1]
     tool_args = _extract_tool_args_from_state(state, "AskTutor")
     query = str(tool_args.get("query") or "").strip()
     expand_query = tool_args.get("expand_query", True)
@@ -146,12 +152,7 @@ async def node_tutor(state: State):
                 break
 
     if not query:
-        for m in reversed(messages):
-            if m.type == "human":
-                query = m.content
-                break
-        if not query:
-            query = last_message.content
+        query = messages[current_turn_index].content or last_message.content
     try:
         # BƯỚC 1: RETRIEVAL (Có truyền history_str để rewrite query)
         rag_core = resource_manager.get_rag_core()
