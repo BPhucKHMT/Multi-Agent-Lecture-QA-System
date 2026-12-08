@@ -138,6 +138,8 @@ it.each([
   tutorResponse([], "Xem https://example.test/a(b?$filter=x rồi đọc [42] và đặt $x=1$."),
   tutorResponse([], "Xem www.example.test/a(b?$filter=x rồi đọc [42] và đặt $x=1$."),
   tutorResponse([], "Xem www.example.test/items?$filter=x rồi đọc [42] và đặt $x=1$."),
+  tutorResponse([], "Xem https://docs_internal.sub.example/a?$filter=x rồi đọc [42] và đặt $x=1$."),
+  tutorResponse([], "Xem [https://example.test/lecture] rồi đọc [0]."),
   tutorResponse([], "Xem example.test/items[42]/details."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
@@ -170,6 +172,9 @@ it.each([
   tutorResponse(["https://example.test/video"], "Xem www.example.test/items[42]/details rồi đọc [0]."),
   tutorResponse(["https://example.test/video?price=$5"], "Giá $5, đọc [0]."),
   tutorResponse(["https://example.test/video"], "Xem https://example.test/a(b?$filter=x rồi đọc [0] và đặt $a[42]$."),
+  tutorResponse([], "Xem https://docs_internal.example/a?$filter=x rồi đọc [42] và đặt $x=1$."),
+  tutorResponse([], "Xem https://docs.example_internal/a?$filter=x rồi đọc [42] và đặt $x=1$."),
+  tutorResponse(["https://example.test/video"], "Xem [https://example.test/lecture] rồi đọc [0]."),
 ])("completes usable metadata when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };

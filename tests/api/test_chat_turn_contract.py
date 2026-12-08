@@ -279,6 +279,8 @@ def tutor_response(urls, text):
     ("tutor", tutor_response([], "Xem https://example.test/a(b?$filter=x rồi đọc [42] và đặt $x=1$.")),
     ("tutor", tutor_response([], "Xem www.example.test/a(b?$filter=x rồi đọc [42] và đặt $x=1$.")),
     ("tutor", tutor_response([], "Xem www.example.test/items?$filter=x rồi đọc [42] và đặt $x=1$.")),
+    ("tutor", tutor_response([], "Xem https://docs_internal.sub.example/a?$filter=x rồi đọc [42] và đặt $x=1$.")),
+    ("tutor", tutor_response([], "Xem [https://example.test/lecture] rồi đọc [0].")),
     ("tutor", tutor_response([], "Xem example.test/items[42]/details.")),
 ])
 def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
@@ -313,6 +315,9 @@ def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, r
     ("tutor", tutor_response(["https://example.test/video"], "Xem www.example.test/items[42]/details rồi đọc [0].")),
     ("tutor", tutor_response(["https://example.test/video?price=$5"], "Giá $5, đọc [0].")),
     ("tutor", tutor_response(["https://example.test/video"], "Xem https://example.test/a(b?$filter=x rồi đọc [0] và đặt $a[42]$.")),
+    ("tutor", tutor_response([], "Xem https://docs_internal.example/a?$filter=x rồi đọc [42] và đặt $x=1$.")),
+    ("tutor", tutor_response([], "Xem https://docs.example_internal/a?$filter=x rồi đọc [42] và đặt $x=1$.")),
+    ("tutor", tutor_response(["https://example.test/video"], "Xem [https://example.test/lecture] rồi đọc [0].")),
 ])
 def test_api_commits_and_replays_usable_answers(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api

@@ -175,6 +175,9 @@ it.each([
   "So sánh $5 và $$10, đọc [0].",
   "Xem https://example.test/items[42]/details rồi đọc [0].",
   "Xem www.example.test/items[42]/details rồi đọc [0].",
+  "Xem [https://example.test/lecture] rồi đọc [0].",
+  "Xem [https://example.test/items[42]/details] rồi đọc \\[42], &#91;42], và [0].",
+  "Đọc [0] rồi xem [https://example.test/items[42]/details].",
 ])("returns only prose markers with their original offsets (%s)", (text) => {
   expect(findCitationMarkers(text)).toEqual([{ index: 0, marker: "[0]", offset: text.indexOf("[0]") }]);
   expect(buildCitationItemsFromContext(text, [{ video_url: "https://example.test/video" }])
