@@ -1,8 +1,9 @@
-import React, { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { ExternalLink, Sparkles, Loader2, Menu } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import ChatInput from "../components/chat/ChatInput";
+import ChatScrollArea from "../components/chat/ChatScrollArea";
 import MessageList from "../components/chat/MessageList";
 import ConversationSidebar from "../components/sidebar/ConversationSidebar";
 import { useConversationStore } from "../store/conversationStore";
@@ -392,8 +393,7 @@ export default function WorkspacePage() {
 
   const [summaryContext, setSummaryContext] = useState<DiscussionContext | null>(null);
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia(DESKTOP_MEDIA_QUERY).matches);
-  const scrollRef = React.useRef<HTMLDivElement>(null);
-  const sidebarDialogRef = React.useRef<HTMLDialogElement>(null);
+  const sidebarDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const media = window.matchMedia(DESKTOP_MEDIA_QUERY);
@@ -420,21 +420,6 @@ export default function WorkspacePage() {
       })
     }));
   }, [sessions]);
-
-  // Auto-scroll to bottom when message content changes.
-  useEffect(() => {
-    const container = scrollRef.current;
-    if (!container) return;
-
-    const frameId = window.requestAnimationFrame(() => {
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: "smooth"
-      });
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [messages]);
 
   const closeSidebar = () => sidebarDialogRef.current?.close();
 
@@ -589,7 +574,7 @@ export default function WorkspacePage() {
                   </div>
                 ) : null}
 
-                <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-8">
+                <ChatScrollArea key={messages[0]?.id} className="px-3 py-4 sm:px-6 sm:py-8">
                   {summaryContext ? (
                     <div className="mx-auto max-w-4xl mb-4 rounded-xl border border-cyan-200 bg-cyan-50/50 p-4 text-sm text-cyan-900 shadow-sm backdrop-blur-sm">
                       <div className="flex items-center gap-2 mb-1">
@@ -603,7 +588,7 @@ export default function WorkspacePage() {
                   <div className="mx-auto max-w-4xl">
                     <MessageList messages={messages} isLoading={isLoading} streamingStatus={streamingStatus} />
                   </div>
-                </div>
+                </ChatScrollArea>
                 <div className="mx-auto w-full max-w-4xl px-3 pb-4 pt-2 sm:px-6 sm:pb-8 [&_input]:min-w-0">
                   <ChatInput
                     disabled={isLoading}
