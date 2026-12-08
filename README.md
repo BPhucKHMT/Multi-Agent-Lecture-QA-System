@@ -243,7 +243,7 @@ Create a test account at `/register`. Never commit credentials to this repositor
 - **Math Agent**: uses SymPy for calculation and explains results with LaTeX.
 - **Coding Agent**: generates, executes, and self-corrects code in a sandbox when appropriate.
 - **Quiz Agent**: generates multiple-choice questions from learning content.
-- **Summary Hub**: browse videos and lecture summaries.
+- **Summary Hub**: browse videos and generate lecture summaries from the current transcript. After a transcript update, request the summary again to see the updated version.
 - **Auth + History**: login, sessions, and chat history stored in PostgreSQL.
 - **Redis semantic cache**: exact/semantic response caching to reduce latency and token usage.
 

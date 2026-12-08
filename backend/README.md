@@ -91,6 +91,7 @@ backend/
 | `POST /api/v1/auth/logout` | Đăng xuất |
 | `POST /api/v1/chat/stream` | Stream chat SSE (status, token, context, metadata) |
 | `GET /api/v1/videos` | Danh sách video bài giảng |
+| `POST /api/v1/videos/summary` | Tóm tắt video bài giảng. Xem hợp đồng API tại `/docs`. |
 
 ---
 

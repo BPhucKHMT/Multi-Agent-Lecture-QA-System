@@ -67,6 +67,8 @@ python -m src.data_pipeline.data_loader.pipeline --status
 - **Backup**: Trước khi thay đổi các file quan trọng (như Index hay Chunks), hệ thống sẽ tạo một bản sao tại `artifacts/backups/`.
 - **State Management**: Nếu pipeline bị ngắt quãng (mất điện, lỗi mạng), bạn có thể kiểm tra `--status` để biết chính xác bước nào đã xong và chạy tiếp từ đó.
 - **Dynamic Paths**: Mọi dữ liệu được lưu trữ cách ly theo tên playlist trong thư mục `artifacts/`, đảm bảo không bị ghi đè lẫn nhau.
+- **Ghi transcript**. Pipeline ghi xong tệp UTF-8 tạm trong cùng thư mục rồi mới công bố bản gốc hoặc bản đã xử lý bằng thao tác nguyên tử. Khi YouTube API trả nội dung rỗng, pipeline thử Whisper. Kết quả Whisper rỗng không được ghi. Trên Windows, pipeline thử lại tối đa hai lần khi thao tác thay thế gặp lỗi chia sẻ tệp.
+- **Làm mới transcript**. `--force-refetch` chạy lại bước tiền xử lý và thử lấy lại bằng Whisper khi bản gốc bị lỗi. Khi sửa chính tả thất bại hoặc kết quả bị từ chối, pipeline giữ tệp đã xử lý hiện có và chỉ ghi bản dự phòng nếu đích chưa tồn tại.
 
 ## ⚠️ Lưu ý kỹ thuật
 

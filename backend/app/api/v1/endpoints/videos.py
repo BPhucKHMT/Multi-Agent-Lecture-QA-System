@@ -41,7 +41,11 @@ async def get_video_summary(
     redis_client: redis.Redis = Depends(get_redis),
 ):
     """
-    Lấy tóm tắt bài giảng video (có cache).
+    Lấy tóm tắt bài giảng video. Khoảng trắng ở đầu và cuối mã video được bỏ qua.
+
+    Mã video rỗng trả về HTTP 422. Nếu không có bản chép lời dùng được,
+    API trả về HTTP 404. Nếu dịch vụ tạo tóm tắt gặp lỗi hoặc trả về nội dung
+    rỗng khi cần tạo bản mới, API trả về HTTP 503.
     """
     try:
         result = await summary_service.summarize_video(
