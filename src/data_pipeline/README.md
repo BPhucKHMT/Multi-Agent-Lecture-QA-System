@@ -67,21 +67,20 @@ python -m src.data_pipeline.data_loader.pipeline --status
 Lưu bản transcript đã chỉnh sửa trong `processed_transcripts/` trước khi chạy lại pipeline cho playlist
 tương ứng. Viết mỗi đoạn trên một dòng theo định dạng `H:MM:SS - H:MM:SS, nội dung`. Có thể dùng
 `--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế. Giữ tệp
-`<video_id>.mp4` và OCR `<video_id>.json` với chỉ số frame. Pipeline dùng `ffprobe` của FFmpeg để đối
-chiếu mốc trình chiếu trên video có nhịp frame cố định. Pipeline có thể giữ OCR đã index của cùng video
-và cùng khoảng thời gian khi sửa transcript. Khi đổi khoảng của chunk đã có OCR, các chunk mới phải
-cùng bao phủ đoạn cũ và giữ thứ tự các lần xuất hiện của nội dung OCR. Nếu không xác minh được các
-mốc cần thiết, pipeline giữ nguyên dữ liệu đã xuất bản và yêu cầu khôi phục OCR.
+`<video_id>.mp4` và OCR `<video_id>.json` với chỉ số frame. Với video cần cập nhật, pipeline dùng
+`ffprobe` để đối chiếu trực tiếp mốc trình chiếu của các frame OCR được yêu cầu. Các video không đổi
+giữ nguyên chunk đã index. Nếu cần thay chunk đã có OCR, pipeline giữ corpus cũ và yêu cầu tạo lại
+OCR trong chỉ mục mới vì các hàng đã xuất bản chỉ lưu văn bản OCR, thiếu mốc frame gốc.
 
 Nếu thiếu dữ liệu OCR đã xác minh, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR trước
 khi thay chỉ mục. Với dữ liệu cũ chỉ có tên bài học, giữ các tệp cũ và chọn thư mục trống cho
 `PUQ_VIDEOS_DIR` và `PUQ_DATA_EXTRACTION_DIR`. Chạy lại pipeline không dùng `--skip-visual` để tải
 video theo ID, đọc mốc trình chiếu từ đúng tệp và tạo lại keyframe cùng OCR. Video thiếu dữ liệu hình
-ảnh vẫn có thể cập nhật transcript khi việc cập nhật giữ nguyên toàn bộ OCR đã xuất bản.
+ảnh vẫn có thể cập nhật transcript khi chưa có OCR đã xuất bản cần thay thế.
 
 - Pipeline lấy ID playlist từ `metadata.json` do crawler ghi. Pipeline chỉ bỏ qua chia chunk khi
   SHA-256 của transcript khớp và artifact của strategy đang dùng chứa cùng tập ID chunk với Chroma.
-  Chunk mới và chunk hiện hành đều được gộp OCR trước khi cập nhật Chroma.
+  Chỉ video cần tạo lại chunk chạy bước đọc hoặc tạo OCR.
 - Pipeline dừng nếu không xác minh được playlist sở hữu dữ liệu đã xuất bản hoặc nếu video dùng chung
   còn phiên bản khác trong một playlist khác. Khôi phục các transcript đã xử lý còn thiếu và đối chiếu
   bản transcript của video dùng chung ở các playlist liên quan. Nếu cần xây dựng lại, trước tiên giữ

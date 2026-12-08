@@ -1,6 +1,5 @@
 import subprocess
 import json
-from collections.abc import Collection
 from fractions import Fraction
 from pathlib import Path
 from typing import Dict, Any
@@ -11,9 +10,9 @@ class VideoDownloader:
     def __init__(self, output_root: str = "artifacts/videos"):
         self.output_root = Path(output_root)
 
-    def download_playlist(self, playlist_url: str, folder_name: str, limit: int = None) -> Dict[str, Any]:
+    def download_videos(self, video_urls: list[str], folder_name: str) -> Dict[str, Any]:
         """
-        Download tất cả video trong playlist.
+        Download các video cần cập nhật.
         """
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -29,11 +28,8 @@ class VideoDownloader:
             "-o", template,
             "--download-archive", str(archive_file),
             "--no-post-overwrites",
-            playlist_url
+            "--no-playlist", "--", *video_urls,
         ]
-        
-        if limit:
-            cmd.extend(["--playlist-end", str(limit)])
             
         print(f"🎬 Đang tải playlist vào: {output_dir}")
         try:
@@ -43,11 +39,11 @@ class VideoDownloader:
             print(f"❌ Lỗi tải video: {getattr(e, 'stderr', None) or e}")
             return {"status": "failed"}
 
-    def get_frame_times(self, folder_name: str, video_ids: Collection[str]) -> dict[str, list[float]]:
-        """Đọc mốc trình chiếu từ video có nhịp frame cố định đã xác minh."""
+    def get_frame_times(self, folder_name: str, requested: dict[str, set[int]]) -> dict[str, dict[int, float]]:
+        """Đọc mốc trình chiếu của các frame OCR được yêu cầu."""
         video_dir = self.output_root / folder_name
         timelines = {}
-        for video_id in sorted(video_ids):
+        for video_id, indices in sorted(requested.items()):
             v_path = video_dir / f"{video_id}.mp4"
             if not v_path.is_file():
                 continue
@@ -60,14 +56,14 @@ class VideoDownloader:
                 data = json.loads(probe.stdout)
                 time_base = Fraction(data["streams"][0]["time_base"])
                 ticks = [frame["pts"] for frame in data["frames"]]
-                steps = {current - previous for previous, current in zip(ticks, ticks[1:])}
                 if (
                     probe.stderr or time_base <= 0 or not ticks or ticks[0] != 0
-                    or not all(type(tick) is int for tick in ticks) or len(steps) > 1
-                    or any(step <= 0 for step in steps)
+                    or not all(type(tick) is int for tick in ticks)
+                    or any(current <= previous for previous, current in zip(ticks, ticks[1:]))
+                    or not all(0 <= index < len(ticks) for index in indices)
                 ):
-                    raise ValueError("Mốc trình chiếu thiếu hoặc nhịp frame không cố định")
-                timelines[video_id] = [float(tick * time_base) for tick in ticks]
+                    raise ValueError("Mốc trình chiếu thiếu hoặc không hợp lệ")
+                timelines[video_id] = {index: float(ticks[index] * time_base) for index in indices}
             except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
                 print(f"⚠️ Không xác minh được mốc frame của {video_id}: {exc}")
         return timelines

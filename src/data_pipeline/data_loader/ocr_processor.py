@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Dict, Any
 from .llm_utils import correct_ocr_text
+from .utils import keyframe_images
 
 class OCRProcessor:
     """OCR keyframes bằng EasyOCR + advanced cleaning."""
@@ -70,7 +71,7 @@ class OCRProcessor:
         return cleaned_text
 
     def process_playlist(
-        self, keyframe_root: str, folder_name: str, frame_times: dict[str, list[float]],
+        self, keyframe_root: str, folder_name: str, frame_times: dict[str, dict[int, float]],
     ) -> Dict[str, Any]:
         """Process playlist."""
         keyframe_dir = Path(keyframe_root) / folder_name
@@ -89,12 +90,9 @@ class OCRProcessor:
             print(f"📖 Đang OCR video: {video_id}")
             ocr_data = []
             # Tìm tất cả định dạng ảnh phổ biến
-            img_files = []
-            for ext in ("*.webp", "*.jpg", "*.png", "*.jpeg"):
-                img_files.extend(list(v_folder.glob(ext)))
-            img_files = sorted(img_files)
+            img_files = keyframe_images(v_folder)
             if not img_files or any(
-                not img.stem.isascii() or not img.stem.isdecimal() or int(img.stem) >= len(timestamps)
+                not img.stem.isascii() or not img.stem.isdecimal() or int(img.stem) not in timestamps
                 for img in img_files
             ):
                 print(f"⚠️ Thiếu keyframe đã xác minh cho video {video_id}.")

@@ -32,6 +32,10 @@ def get_playlist_paths(folder_name: str) -> Dict[str, str]:
     
     return paths
 
+def keyframe_images(folder: Path) -> list[Path]:
+    return sorted(path for ext in ("webp", "jpg", "png", "jpeg") for path in folder.glob(f"*.{ext}"))
+
+
 def slugify(text: str) -> str:
     """Chuyển tiêu đề thành dạng folder-name-chuan."""
     import re

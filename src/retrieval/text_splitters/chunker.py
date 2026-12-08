@@ -1,5 +1,6 @@
 import os
 import json
+import re
 from pathlib import Path
 from typing import List, Any
 from dotenv import load_dotenv
@@ -58,6 +59,32 @@ def caption_bounds(positions: list[dict]) -> tuple[str | None, str | None]:
     return first["start"], last["end"]
 
 
+def verified_offsets(full_text: str, chunks: list[str], overlap: int = 0) -> list[tuple[int, int]]:
+    offsets = []
+    start, end = -1, 0
+    for chunk in chunks:
+        if not chunk.strip():
+            raise ValueError("Chunk không có văn bản")
+        pattern = re.compile(r"\s+".join(re.escape(word) for word in chunk.split()))
+        boundary = end
+        while boundary < len(full_text) and full_text[boundary].isspace():
+            boundary += 1
+        candidates = []
+        for first in range(max(start + 1, end - overlap), boundary + 1):
+            match = pattern.match(full_text, first)
+            if match and match.end() > end:
+                candidates.append(match.span())
+                if len(candidates) > 1:
+                    break
+        if len(candidates) != 1:
+            raise ValueError("Không xác minh được vị trí chunk trong transcript")
+        start, end = candidates[0]
+        offsets.append((start, end))
+    if full_text[end:].strip():
+        raise ValueError("Chunks không bao phủ toàn bộ transcript")
+    return offsets
+
+
 def seconds_to_timestamp(value: int) -> str:
     """Convert seconds to timestamp string (MM:SS or HH:MM:SS)."""
     hours, remainder = divmod(value, 3600)
@@ -111,6 +138,7 @@ class RecursiveChunker(BaseChunker):
             chunk_overlap=chunk_overlap,
             separators=["\n\n", "\n", ". ", " ", ""]
         )
+        self.overlap = chunk_overlap
 
     def chunk(self, documents: List[dict], output_dir: str) -> List[dict]:
         all_chunks = []
@@ -124,15 +152,8 @@ class RecursiveChunker(BaseChunker):
             url = item["url"]
 
             text_chunks = self.splitter.split_text(full_text)
-            current_pos = 0
-
-            for i, chunk_text in enumerate(text_chunks):
-                start_index = full_text.find(chunk_text, current_pos)
-                if start_index == -1:
-                    start_index = current_pos
-
-                end_index = start_index + len(chunk_text)
-                current_pos = start_index + 1
+            offsets = verified_offsets(full_text, text_chunks, self.overlap)
+            for i, (chunk_text, (start_index, end_index)) in enumerate(zip(text_chunks, offsets, strict=True)):
 
                 matched_ts = [
                     pos for pos in position_map
@@ -321,7 +342,6 @@ class SemanticChunker(BaseChunker):
         return SemanticChunker(
             embeddings=embeddings,
             buffer_size=1,
-            add_start_index=True,
             breakpoint_threshold_type="percentile",
             breakpoint_threshold_amount=95
         )
@@ -349,6 +369,7 @@ class SemanticChunker(BaseChunker):
             )
 
             # Split with SemanticChunker
+            overlap = 0
             try:
                 split_docs = self.text_splitter.split_documents([doc])
             except Exception as e:
@@ -362,24 +383,17 @@ class SemanticChunker(BaseChunker):
                     separators=["\n\n", "\n", ". ", " ", ""]
                 )
                 fallback_chunks = fallback_splitter.split_text(full_text)
+                overlap = 100
                 split_docs = [
                     Document(page_content=txt, metadata={"playlist": playlist, "video_url": url, "filename": filename, "title": title})
                     for txt in fallback_chunks
                 ]
 
             # Process each chunk: map timestamps
-            current_pos = 0
-            for i, chunk_doc in enumerate(split_docs):
-                chunk_text = chunk_doc.page_content
+            offsets = verified_offsets(full_text, [chunk.page_content for chunk in split_docs], overlap)
+            for i, (chunk_doc, (start_idx, end_idx)) in enumerate(zip(split_docs, offsets, strict=True)):
                 chunk_metadata = dict(chunk_doc.metadata)
-
-                # SemanticChunker có start_index
-                start_idx = chunk_metadata.pop("start_index", None)
-                if start_idx is None:
-                    found = full_text.find(chunk_text, current_pos)
-                    start_idx = found if found >= 0 else current_pos
-                current_pos = start_idx + 1
-                end_idx = start_idx + len(chunk_text)
+                chunk_metadata.pop("start_index", None)
 
                 # Find timestamps from position_map
                 matched_ts = [

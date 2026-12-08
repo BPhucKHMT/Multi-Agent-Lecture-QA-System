@@ -52,7 +52,7 @@ class KeyframeExtractor:
         cap.release()
         return count
 
-    def process_playlist(self, video_dir: str, scene_root: str, folder_name: str) -> Dict[str, Any]:
+    def process_playlist(self, video_dir: str, scene_root: str, folder_name: str, video_ids: set[str]) -> Dict[str, Any]:
         """Process playlist."""
         video_dir = Path(video_dir)
         scene_dir = Path(scene_root) / folder_name
@@ -60,7 +60,7 @@ class KeyframeExtractor:
         
         results = {"total_keyframes": 0, "processed_videos": 0}
         
-        video_files = list(video_dir.glob("*.mp4"))
+        video_files = [path for path in video_dir.glob("*.mp4") if path.stem in video_ids]
         for v_path in video_files:
             video_id = v_path.stem
             v_output_dir = output_root / video_id

@@ -107,13 +107,13 @@ class SceneDetector:
             scenes.append([start, end])
         return scenes
 
-    def process_playlist(self, video_dir: str, folder_name: str) -> Dict[str, Any]:
+    def process_playlist(self, video_dir: str, folder_name: str, video_ids: set[str]) -> Dict[str, Any]:
         """Process tất cả video mp4 trong thư mục."""
         video_dir = Path(video_dir)
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        video_files = list(video_dir.glob("*.mp4"))
+        video_files = [path for path in video_dir.glob("*.mp4") if path.stem in video_ids]
         results = {"processed": 0, "skipped": 0}
 
         for v_path in video_files:
