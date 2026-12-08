@@ -3,6 +3,8 @@
 from datetime import datetime, timedelta, timezone
 import uuid
 
+from psycopg2.errors import UniqueViolation
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 import redis
 
@@ -21,15 +23,23 @@ from fastapi import HTTPException, status
 from jose import JWTError
 
 
+_EMAIL_TAKEN = "Email đã được đăng ký"
+_USERNAME_TAKEN = "Username đã được sử dụng"
+_REGISTRATION_CONFLICTS = {
+    "ix_users_email": _EMAIL_TAKEN,
+    "ix_users_username": _USERNAME_TAKEN,
+}
+
+
 def register_user(db: Session, email: str, username: str, password: str) -> User:
     """Tạo tài khoản mới. Raise 409 nếu email/username đã tồn tại."""
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Email đã được đăng ký"
+            status_code=status.HTTP_409_CONFLICT, detail=_EMAIL_TAKEN
         )
     if db.query(User).filter(User.username == username).first():
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Username đã được sử dụng"
+            status_code=status.HTTP_409_CONFLICT, detail=_USERNAME_TAKEN
         )
 
     user = User(
@@ -38,7 +48,17 @@ def register_user(db: Session, email: str, username: str, password: str) -> User
         password_hash=get_password_hash(password),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        error = exc.orig
+        if not isinstance(error, UniqueViolation) or error.diag.table_name != User.__tablename__:
+            raise
+        detail = _REGISTRATION_CONFLICTS.get(error.diag.constraint_name)
+        if detail is None:
+            raise
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
     db.refresh(user)
     return user
 
