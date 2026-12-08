@@ -1,3 +1,5 @@
+import os
+from collections import OrderedDict
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -10,7 +12,6 @@ from redis.exceptions import ConnectionError
 from backend.app.api.v1.endpoints import videos
 from backend.app.services import summary
 
-
 SUMMARY = "Đồ thị gồm các đỉnh và các cạnh."
 TRANSCRIPT = "Bài giảng thử nghiệm về đồ thị."
 
@@ -22,7 +23,7 @@ def summary_endpoint(tmp_path, monkeypatch):
     (transcript_dir / "lecture.txt").write_text(TRANSCRIPT, encoding="utf-8")
     (transcript_dir / "blank.txt").write_text(" \n", encoding="utf-8")
     monkeypatch.setenv("PUQ_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(summary, "_summary_cache_local", {})
+    monkeypatch.setattr(summary, "_summary_cache_local", OrderedDict())
 
     provider = SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content=SUMMARY)))
     factory = Mock(return_value=provider)
@@ -82,7 +83,7 @@ def test_redis_hit_skips_provider(summary_endpoint, cached):
 
     assert response.status_code == 200
     assert response.json() == {"video_id": "lecture", "summary": SUMMARY}
-    cache.get.assert_called_once_with("summary:lecture")
+    cache.get.assert_called_once()
     cache.setex.assert_not_called()
     factory.assert_not_called()
 
@@ -97,9 +98,128 @@ def test_cache_failure_preserves_summary(summary_endpoint, caplog, operation):
     assert response.status_code == 200
     assert response.json() == {"video_id": "lecture", "summary": SUMMARY}
     assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
-    cache.setex.assert_called_once_with("summary:lecture", 86400 * 7, SUMMARY)
+    cache.setex.assert_called_once_with(cache.get.call_args.args[0], 86400 * 7, SUMMARY)
     assert request("lecture").json() == response.json()
     provider.ainvoke.assert_awaited_once()
     assert caplog.records
     assert SUMMARY not in caplog.text
     assert TRANSCRIPT not in caplog.text
+
+
+@pytest.mark.parametrize("redis_available", [True, False])
+def test_summary_refreshes_after_same_size_transcript_replacement(
+    summary_endpoint, tmp_path, redis_available
+):
+    request, _, provider, cache = summary_endpoint
+    transcript = tmp_path / "CS101" / "processed_transcripts" / "lecture.txt"
+    replaced = TRANSCRIPT.replace("đồ thị", "đồ mộc")
+    assert len(TRANSCRIPT.encode()) == len(replaced.encode())
+    stored = {"summary:lecture": "Bản tóm tắt cũ"}
+
+    cache.get.side_effect = stored.get
+    cache.setex.side_effect = lambda key, ttl, value: stored.update({key: value})
+
+    def fetch(expected):
+        if redis_available:
+            summary._summary_cache_local.clear()
+        response = request("lecture")
+        assert response.status_code == 200
+        assert response.json()["summary"] == expected
+
+    fetch(SUMMARY)
+    if not redis_available:
+        cache.get.side_effect = ConnectionError()
+        cache.setex.side_effect = ConnectionError()
+    fetch(SUMMARY)
+    assert provider.ainvoke.await_count == 1
+
+    stat = transcript.stat()
+    transcript.write_text(replaced, encoding="utf-8")
+    os.utime(transcript, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    provider.ainvoke.return_value = AIMessage(content="Bản tóm tắt mới")
+
+    fetch("Bản tóm tắt mới")
+    fetch("Bản tóm tắt mới")
+    assert provider.ainvoke.await_count == 2
+    assert replaced in provider.ainvoke.await_args.args[0][0].content
+
+    # Khôi phục Redis sau khi bản mới được tạo trong bộ nhớ cục bộ.
+    cache.get.side_effect = stored.get
+    assert request("lecture").json()["summary"] == "Bản tóm tắt mới"
+    assert provider.ainvoke.await_count == 2
+
+
+def test_summary_selects_processed_then_raw_and_reports_missing(summary_endpoint, tmp_path):
+    request, _, provider, cache = summary_endpoint
+    course = tmp_path / "CS101"
+    raw_dir = course / "transcripts"
+    raw_dir.mkdir()
+    raw = raw_dir / "lecture.txt"
+    raw.write_text("Bản chép lời gốc", encoding="utf-8")
+    stored = {}
+    cache.get.side_effect = stored.get
+    cache.setex.side_effect = lambda key, ttl, value: stored.update({key: value})
+
+    assert request("lecture").json()["summary"] == SUMMARY
+    assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
+    raw.write_text("Bản chép lời gốc đã sửa", encoding="utf-8")
+    assert request("lecture").json()["summary"] == SUMMARY
+    (course / "processed_transcripts" / "lecture.txt").unlink()
+    provider.ainvoke.return_value = AIMessage(content="Tóm tắt bản gốc")
+    assert request("lecture").json()["summary"] == "Tóm tắt bản gốc"
+    assert "Bản chép lời gốc đã sửa" in provider.ainvoke.await_args.args[0][0].content
+
+    raw.unlink()
+    assert request("lecture").status_code == 404
+    assert provider.ainvoke.await_count == 2
+
+
+def test_summary_keeps_lecture_ids_isolated_for_identical_bytes(summary_endpoint, tmp_path):
+    request, _, provider, cache = summary_endpoint
+    (tmp_path / "CS101" / "processed_transcripts" / "other.txt").write_text(
+        TRANSCRIPT, encoding="utf-8"
+    )
+    stored = {}
+    cache.get.side_effect = stored.get
+    cache.setex.side_effect = lambda key, ttl, value: stored.update({key: value})
+
+    assert request("lecture").json()["summary"] == SUMMARY
+    provider.ainvoke.return_value = AIMessage(content="Tóm tắt khác")
+    assert request("other").json()["summary"] == "Tóm tắt khác"
+    assert request("lecture").json()["summary"] == SUMMARY
+    assert provider.ainvoke.await_count == 2
+
+
+def test_summary_uses_same_transcript_for_cache_and_prompt(summary_endpoint, tmp_path):
+    request, _, provider, cache = summary_endpoint
+    transcript = tmp_path / "CS101" / "processed_transcripts" / "lecture.txt"
+    replaced = "Nội dung thay thế"
+
+    def replace_transcript_during_cache_read(key):
+        transcript.write_text(replaced, encoding="utf-8")
+
+    cache.get.side_effect = replace_transcript_during_cache_read
+    assert request("lecture").json()["summary"] == SUMMARY
+    assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
+
+    cache.get.side_effect = None
+    provider.ainvoke.return_value = AIMessage(content="Tóm tắt thay thế")
+    assert request("lecture").json()["summary"] == "Tóm tắt thay thế"
+    assert replaced in provider.ainvoke.await_args.args[0][0].content
+    assert provider.ainvoke.await_count == 2
+
+
+def test_summary_bounds_local_cache_across_revisions(summary_endpoint, tmp_path, monkeypatch):
+    request, _, provider, _ = summary_endpoint
+    transcript = tmp_path / "CS101" / "processed_transcripts" / "lecture.txt"
+    monkeypatch.setattr(summary, "_SUMMARY_CACHE_LOCAL_MAX_ENTRIES", 1)
+
+    assert request("lecture").status_code == 200
+    transcript.write_text("Nội dung thay thế", encoding="utf-8")
+    assert request("lecture").status_code == 200
+    assert request("lecture").status_code == 200
+    assert provider.ainvoke.await_count == 2
+
+    transcript.write_text(TRANSCRIPT, encoding="utf-8")
+    assert request("lecture").status_code == 200
+    assert provider.ainvoke.await_count == 3

@@ -3,10 +3,11 @@ Service tóm tắt video bằng GPT-6 Luna qua factory `get_llm()`.
 Refactored cho backend structure mới, sẵn sàng cho Redis cache.
 """
 import asyncio
+import hashlib
 import logging
 import os
+from collections import OrderedDict
 from pathlib import Path
-from typing import Dict
 
 from langchain_core.messages import HumanMessage
 from redis.exceptions import RedisError
@@ -15,8 +16,9 @@ from src.generation.llm_model import get_llm
 
 logger = logging.getLogger(__name__)
 
-# Cache in-memory (Dự phòng cho Redis)
-_summary_cache_local: Dict[str, str] = {}
+# Cache dự phòng, giới hạn số phiên bản tóm tắt trong mỗi tiến trình.
+_SUMMARY_CACHE_LOCAL_MAX_ENTRIES = 128
+_summary_cache_local: OrderedDict[str, str] = OrderedDict()
 
 
 class TranscriptNotFoundError(Exception):
@@ -55,12 +57,12 @@ Trả về đúng cấu trúc Markdown sau (dùng ## cho heading, - cho bullet, 
 """
 
 
-def _build_transcript_index() -> Dict[str, str]:
+def _build_transcript_index() -> dict[str, str]:
     """Map video_id -> đường dẫn transcript từ artifacts/data."""
     # Lấy path từ ENV hoặc default
     data_dir = os.getenv("PUQ_DATA_DIR", "artifacts/data")
     data_root = Path(data_dir)
-    index: Dict[str, str] = {}
+    index: dict[str, str] = {}
     
     if not data_root.exists() or not data_root.is_dir():
         logger.warning(f"Data root không tồn tại: {data_root}")
@@ -80,22 +82,33 @@ def _build_transcript_index() -> Dict[str, str]:
     return index
 
 
-def _load_transcript(video_id: str) -> str:
-    """Đọc transcript text từ artifacts/data theo video_id."""
+def _load_transcript(video_id: str) -> tuple[str, str] | None:
+    """Đọc văn bản và tính mã phiên bản từ cùng nội dung tệp."""
     transcript_map = _build_transcript_index()
     transcript_path = transcript_map.get(video_id)
     if not transcript_path:
-        return ""
+        return None
     try:
-        return Path(transcript_path).read_text(encoding="utf-8", errors="ignore")
-    except Exception as e:
+        transcript_bytes = Path(transcript_path).read_bytes()
+    except OSError as e:
         logger.warning(f"Không đọc được transcript cho video_id={video_id}: {e}")
-        return ""
+        return None
+
+    transcript_text = transcript_bytes.decode("utf-8", errors="ignore")
+    transcript_text = transcript_text.replace("\r\n", "\n").replace("\r", "\n")
+    return transcript_text, hashlib.sha256(transcript_bytes).hexdigest()
 
 
-async def summarize_video(video_id: str, redis_client=None) -> Dict[str, str]:
+async def summarize_video(video_id: str, redis_client=None) -> dict[str, str]:
     """Lấy hoặc tạo bản tóm tắt cho video đã được xác thực mã."""
-    cache_key = f"summary:{video_id}"
+    transcript = await asyncio.to_thread(_load_transcript, video_id)
+    if transcript is None:
+        raise TranscriptNotFoundError
+    transcript_text, revision = transcript
+    if not transcript_text.strip():
+        raise TranscriptNotFoundError
+
+    cache_key = f"summary:{video_id}:{revision}"
     if redis_client is not None:
         try:
             cached = await asyncio.to_thread(redis_client.get, cache_key)
@@ -106,13 +119,10 @@ async def summarize_video(video_id: str, redis_client=None) -> Dict[str, str]:
         except (RedisError, UnicodeError) as error:
             logger.warning("Không đọc được cache tóm tắt Redis (%s).", type(error).__name__)
 
-    cached = _summary_cache_local.get(video_id)
+    cached = _summary_cache_local.get(cache_key)
     if cached and cached.strip():
+        _summary_cache_local.move_to_end(cache_key)
         return {"video_id": video_id, "summary": cached}
-
-    transcript_text = await asyncio.to_thread(_load_transcript, video_id)
-    if not transcript_text.strip():
-        raise TranscriptNotFoundError
 
     prompt = SUMMARY_PROMPT.format(transcript_text=transcript_text[:24000])
     try:
@@ -125,7 +135,10 @@ async def summarize_video(video_id: str, redis_client=None) -> Dict[str, str]:
         logger.warning("Dịch vụ trả về tóm tắt rỗng.")
         raise SummaryUnavailableError
 
-    _summary_cache_local[video_id] = summary
+    _summary_cache_local[cache_key] = summary
+    _summary_cache_local.move_to_end(cache_key)
+    if len(_summary_cache_local) > _SUMMARY_CACHE_LOCAL_MAX_ENTRIES:
+        _summary_cache_local.popitem(last=False)
     if redis_client is not None:
         try:
             await asyncio.to_thread(redis_client.setex, cache_key, 86400 * 7, summary)
