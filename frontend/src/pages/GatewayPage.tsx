@@ -1,10 +1,11 @@
 import React, { useState, useCallback, memo } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChatBubbleIcon, SummaryIcon } from "../components/shared/Icons";
 import { useConversationStore } from "../store/conversationStore";
 
 type AppSection = "chatspace" | "summaryhub";
+const MotionLink = motion.create(Link);
 
 const GatewayCard = memo(({
   title,
@@ -12,7 +13,7 @@ const GatewayCard = memo(({
   cta,
   tone,
   active,
-  onClick,
+  to,
   onHover,
   onLeave,
   icon,
@@ -22,7 +23,7 @@ const GatewayCard = memo(({
   cta: string;
   tone: "slate" | "cyan";
   active: boolean;
-  onClick: () => void;
+  to: string;
   onHover: () => void;
   onLeave: () => void;
   icon: React.ReactNode;
@@ -34,7 +35,7 @@ const GatewayCard = memo(({
   const [coords, setCoords] = useState({ x: 0, y: 0 });
   const [isHovered, setIsHovered] = useState(false);
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const handleMouseMove = (e: React.MouseEvent<HTMLAnchorElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     setCoords({
       x: e.clientX - rect.left,
@@ -43,9 +44,9 @@ const GatewayCard = memo(({
   };
 
   return (
-    <motion.button
-      type="button"
-      onClick={onClick}
+    <MotionLink
+      to={to}
+      aria-label={title}
       onMouseEnter={() => {
         setIsHovered(true);
         onHover();
@@ -68,7 +69,7 @@ const GatewayCard = memo(({
             }, transparent 80%), rgba(255, 255, 255, 0.82)`
           : "rgba(255, 255, 255, 0.75)",
       }}
-      className={`puq-gateway-card group relative flex min-h-[320px] w-full flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 p-7 text-left backdrop-blur-md shadow-[0_8px_30px_rgb(0,0,0,0.03)] transition-colors duration-300 hover:border-slate-300/80 hover:shadow-[0_20px_50px_rgba(15,23,42,0.08)] ${
+      className={`puq-gateway-card group relative flex min-h-[240px] w-full flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 p-6 text-left backdrop-blur-md shadow-[0_8px_30px_rgb(0,0,0,0.03)] transition-colors duration-300 hover:border-slate-300/80 hover:shadow-[0_20px_50px_rgba(15,23,42,0.08)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 lg:min-h-[320px] lg:p-7 ${
         active ? "ring-2 ring-cyan-400/50 shadow-[0_20px_50px_rgba(6,182,212,0.12)]" : "opacity-95"
       }`}
     >
@@ -111,7 +112,7 @@ const GatewayCard = memo(({
         >
           {icon}
         </motion.div>
-        <h3 className="font-['Plus_Jakarta_Sans',sans-serif] text-[1.6rem] font-bold leading-8 tracking-tight text-[#181c23] group-hover:text-black transition-colors duration-300">{title}</h3>
+        <h2 className="font-['Plus_Jakarta_Sans',sans-serif] text-[1.6rem] font-bold leading-8 tracking-tight text-[#181c23] group-hover:text-black transition-colors duration-300">{title}</h2>
         <p className="mt-2 max-w-xl text-[0.95rem] leading-6 text-[#414754]/95">{description}</p>
       </div>
       
@@ -125,7 +126,7 @@ const GatewayCard = memo(({
           →
         </motion.span>
       </div>
-    </motion.button>
+    </MotionLink>
   );
 });
 
@@ -150,59 +151,40 @@ export default function GatewayPage() {
 
   return (
     <div className="relative z-10 flex h-screen flex-col overflow-hidden">
-      <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200/80 bg-white/80 px-6 shadow-[0_1px_2px_rgba(0,0,0,0.05)] backdrop-blur-sm">
-        <div className="flex items-center gap-8">
-          <h1 className="font-['Plus_Jakarta_Sans',sans-serif] text-[1.35rem] font-bold text-[#0f172a]">Chọn không gian làm việc</h1>
-          <div className="hidden items-center rounded-lg bg-[#f1f3fe] px-4 py-2.5 md:flex md:w-64">
-            <span className="mr-2 text-slate-400">⌕</span>
-            <span className="text-sm text-slate-500">Tìm kiếm không gian...</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <p className="text-sm font-bold text-[#181c23]">Quản trị viên</p>
-            <p className="text-xs text-[#717786]">Tài khoản thử nghiệm</p>
-          </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
-          >
-            Đăng xuất
-          </button>
-        </div>
+      <header className="relative z-20 flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/80 px-4 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.05)] backdrop-blur-sm sm:px-6">
+        <h1 className="font-['Plus_Jakarta_Sans',sans-serif] text-balance text-xl font-bold leading-tight text-slate-900">
+          Không gian học tập
+        </h1>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="min-h-11 shrink-0 rounded-lg border border-slate-300 px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+        >
+          Đăng xuất
+        </button>
       </header>
 
-      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-6 py-5">
-        <div className="puq-float-orb pointer-events-none absolute -left-20 -top-20 h-60 w-60 rounded-full bg-cyan-300/25 blur-3xl" />
-        <div className="puq-float-orb pointer-events-none absolute -bottom-16 -right-20 h-60 w-60 rounded-full bg-emerald-300/25 blur-3xl" style={{ animationDelay: "600ms" }} />
+      <main className="relative min-h-0 flex-1 overflow-y-auto scroll-py-5 px-4 py-5 sm:px-6">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="puq-float-orb absolute -left-20 -top-20 h-60 w-60 rounded-full bg-cyan-300/25 blur-3xl" />
+          <div className="puq-float-orb absolute -bottom-16 -right-20 h-60 w-60 rounded-full bg-emerald-300/25 blur-3xl" style={{ animationDelay: "600ms" }} />
+        </div>
 
         <div className="mx-auto max-w-[1280px]">
-          <div className="mb-5 text-center">
-            <span className="mb-2 inline-flex rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-800">
-              Giao diện mới • Chuyển động v2
-            </span>
-            <h2 className="font-['Plus_Jakarta_Sans',sans-serif] text-4xl font-extrabold tracking-[-0.02em] text-[#181c23]">
-              Cổng không gian
-            </h2>
-            <p className="mt-2 text-base text-[#414754]">
-              Chọn môi trường chuyên dụng của bạn để bắt đầu phiên làm việc năng suất cao.
-            </p>
-          </div>
-
-          <motion.div 
+          <motion.nav
+            aria-label="Không gian học tập"
             layout
             transition={{ type: "spring", stiffness: 260, damping: 20 }}
             className="puq-split flex flex-1 flex-col lg:flex-row gap-6"
           >
             <div className={`flex h-full ${getFlexClass("chatspace")}`}>
               <GatewayCard
-                title="Chuyên gia Chatspace"
-                description="Thảo luận tự nhiên với tài liệu kỹ thuật. Đào sâu vào các API phức tạp và bài giảng với độ chính xác từ AI."
-                cta="Vào không gian"
+                title="Chatspace"
+                description="Đặt câu hỏi và thảo luận về nội dung bài giảng."
+                cta="Mở Chatspace"
                 tone="slate"
                 active={hoveredCard === "chatspace"}
-                onClick={() => navigate("/workspace/chatspace")}
+                to="/workspace/chatspace"
                 onHover={() => handleHover("chatspace")}
                 onLeave={() => handleHover(null)}
                 icon={<ChatBubbleIcon />}
@@ -211,17 +193,17 @@ export default function GatewayPage() {
             <div className={`flex h-full ${getFlexClass("summaryhub")}`}>
               <GatewayCard
                 title="Trung tâm tóm tắt"
-                description="Chắt lọc nội dung video thành thông tin hữu ích ngay lập tức. Tiết kiệm hàng giờ xem video với bản gỡ băng và tóm tắt tự động."
-                cta="Bắt đầu phân tích"
+                description="Tìm video bài giảng và tạo bản tóm tắt để ôn tập."
+                cta="Tìm bài giảng"
                 tone="cyan"
                 active={hoveredCard === "summaryhub"}
-                onClick={() => navigate("/workspace/summaryhub")}
+                to="/workspace/summaryhub"
                 onHover={() => handleHover("summaryhub")}
                 onLeave={() => handleHover(null)}
                 icon={<SummaryIcon />}
               />
             </div>
-          </motion.div>
+          </motion.nav>
         </div>
       </main>
     </div>
