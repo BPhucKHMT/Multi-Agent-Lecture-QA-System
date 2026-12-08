@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
-import { Sparkles, Loader2 } from "lucide-react";
+import { ExternalLink, Sparkles, Loader2 } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import ChatInput from "../components/chat/ChatInput";
@@ -9,6 +9,18 @@ import { useConversationStore } from "../store/conversationStore";
 import { getVideos, summarizeVideo } from "../lib/api/videos";
 import type { VideoItem } from "../types/api";
 import type { AppSection, DiscussionContext } from "../types/app";
+
+function getLectureSourceUrl(value: VideoItem["video_url"]): string | null {
+  if (typeof value !== "string" || !/^https?:\/\/[^/\\\s]/i.test(value)) {
+    return null;
+  }
+
+  try {
+    return new URL(value).href;
+  } catch {
+    return null;
+  }
+}
 
 const SummaryLoading = () => (
   <div className="space-y-6 p-2 animate-in fade-in duration-700">
@@ -138,6 +150,7 @@ function SummaryHubPanel({
   };
 
   const canDiscussInChat = Boolean(selectedVideo && summarizedVideoId === selectedVideo.id && summaryText.trim());
+  const lectureSourceUrl = getLectureSourceUrl(selectedVideo?.video_url);
 
   return (
     <motion.div 
@@ -195,6 +208,19 @@ function SummaryHubPanel({
             >
                Thảo luận trong Chatspace &rarr;
             </button>
+
+            {lectureSourceUrl ? (
+              <a
+                href={lectureSourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
+              >
+                <ExternalLink aria-hidden="true" className="h-4 w-4" />
+                Xem bài giảng gốc
+                <span className="sr-only"> (mở trong thẻ mới)</span>
+              </a>
+            ) : null}
           </div>
 
           {!canDiscussInChat ? (

@@ -42,7 +42,7 @@ export type VideoItem = {
   relative_path: string;
   file_size_mb: number;
   thumbnail_url: string;
-  video_url: string;
+  video_url?: string | null;
 };
 
 export type VideoListResponse = {
