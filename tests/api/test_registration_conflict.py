@@ -13,6 +13,7 @@ from threading import Barrier
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+import psycopg2
 from psycopg2.errors import UniqueViolation
 import pytest
 from sqlalchemy import create_engine, func, select, text
@@ -85,7 +86,16 @@ def registration(postgres_url, monkeypatch):
     from backend.app.api.v1.endpoints.auth import get_db, router
     from backend.app.models.user import User
 
-    engine = create_engine(postgres_url)
+    def connect():
+        try:
+            return psycopg2.connect(
+                **postgres_url.translate_connect_args(username="user", database="dbname")
+            )
+        except psycopg2.OperationalError as exc:
+            error_type = type(exc).__name__
+        raise RuntimeError(f"Không thể kết nối PostgreSQL tạm ({error_type})")
+
+    engine = create_engine(postgres_url, creator=connect)
     User.__table__.create(engine)
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
