@@ -10,15 +10,16 @@ class VideoDownloader:
     def __init__(self, output_root: str = "artifacts/videos"):
         self.output_root = Path(output_root)
 
-    def download_videos(self, video_urls: list[str], folder_name: str) -> Dict[str, Any]:
+    def download_videos(self, video_urls: dict[str, str], folder_name: str) -> Dict[str, Any]:
         """
         Download các video cần cập nhật.
         """
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        archive_file = output_dir / "download_archive.txt"
-        
+        missing = {name: url for name, url in video_urls.items() if not (output_dir / f"{name}.mp4").is_file()}
+        if not missing:
+            return {"status": "success", "output": output_dir}
         template = str(output_dir / "%(id)s.%(ext)s")
         
         cmd = [
@@ -26,20 +27,25 @@ class VideoDownloader:
             "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]",
             "--merge-output-format", "mp4",
             "-o", template,
-            "--download-archive", str(archive_file),
             "--no-post-overwrites",
-            "--no-playlist", "--", *video_urls,
+            "--no-playlist", "--", *missing.values(),
         ]
             
         print(f"🎬 Đang tải playlist vào: {output_dir}")
         try:
             subprocess.run(cmd, check=True, capture_output=True, text=True, encoding='utf-8', errors='ignore')
+            absent = [name for name in missing if not (output_dir / f"{name}.mp4").is_file()]
+            if absent:
+                print(f"❌ Thiếu tệp video đã tải: {', '.join(absent)}")
+                return {"status": "failed"}
             return {"status": "success", "output": output_dir}
         except (OSError, subprocess.CalledProcessError) as e:
             print(f"❌ Lỗi tải video: {getattr(e, 'stderr', None) or e}")
             return {"status": "failed"}
 
-    def get_frame_times(self, folder_name: str, requested: dict[str, set[int]]) -> dict[str, dict[int, float]]:
+    def get_frame_times(
+        self, folder_name: str, requested: dict[str, set[int]], *, require_constant_spacing: bool = False,
+    ) -> dict[str, dict[int, float]]:
         """Đọc mốc trình chiếu của các frame OCR được yêu cầu."""
         video_dir = self.output_root / folder_name
         timelines = {}
@@ -63,6 +69,8 @@ class VideoDownloader:
                     or not all(0 <= index < len(ticks) for index in indices)
                 ):
                     raise ValueError("Mốc trình chiếu thiếu hoặc không hợp lệ")
+                if require_constant_spacing and len({b - a for a, b in zip(ticks, ticks[1:])}) > 1:
+                    raise ValueError("Không thể trích xuất keyframe khi nhịp frame thay đổi")
                 timelines[video_id] = {index: float(ticks[index] * time_base) for index in indices}
             except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
                 print(f"⚠️ Không xác minh được mốc frame của {video_id}: {exc}")

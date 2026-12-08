@@ -1,6 +1,7 @@
 import os
 import json
 import re
+from collections import deque
 from pathlib import Path
 from typing import List, Any
 from dotenv import load_dotenv
@@ -59,9 +60,9 @@ def caption_bounds(positions: list[dict]) -> tuple[str | None, str | None]:
     return first["start"], last["end"]
 
 
-def verified_offsets(full_text: str, chunks: list[str], overlap: int = 0) -> list[tuple[int, int]]:
+def verified_offsets(full_text: str, chunks: list[str]) -> list[tuple[int, int]]:
     offsets = []
-    start, end = -1, 0
+    end = 0
     for chunk in chunks:
         if not chunk.strip():
             raise ValueError("Chunk không có văn bản")
@@ -69,17 +70,11 @@ def verified_offsets(full_text: str, chunks: list[str], overlap: int = 0) -> lis
         boundary = end
         while boundary < len(full_text) and full_text[boundary].isspace():
             boundary += 1
-        candidates = []
-        for first in range(max(start + 1, end - overlap), boundary + 1):
-            match = pattern.match(full_text, first)
-            if match and match.end() > end:
-                candidates.append(match.span())
-                if len(candidates) > 1:
-                    break
-        if len(candidates) != 1:
+        match = pattern.match(full_text, boundary)
+        if not match:
             raise ValueError("Không xác minh được vị trí chunk trong transcript")
-        start, end = candidates[0]
-        offsets.append((start, end))
+        end = match.end()
+        offsets.append(match.span())
     if full_text[end:].strip():
         raise ValueError("Chunks không bao phủ toàn bộ transcript")
     return offsets
@@ -132,13 +127,51 @@ class RecursiveChunker(BaseChunker):
     strategy = "recursive"
 
     def __init__(self, chunk_size: int = 700, chunk_overlap: int = 100):
-        from langchain.text_splitter import RecursiveCharacterTextSplitter
-        self.splitter = RecursiveCharacterTextSplitter(
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
-            separators=["\n\n", "\n", ". ", " ", ""]
-        )
+        if not 0 <= chunk_overlap <= chunk_size or chunk_size < 1:
+            raise ValueError("Kích thước chunk hoặc overlap không hợp lệ")
+        self.size = chunk_size
         self.overlap = chunk_overlap
+
+    def split_spans(self, text: str) -> list[tuple[int, int]]:
+        def trim(first, last):
+            part = text[first:last]
+            if part.strip():
+                yield first + len(part) - len(part.lstrip()), first + len(part.rstrip())
+
+        def merge(parts):
+            window = deque()
+            for first, last in parts:
+                if window and last - window[0][0] > self.size:
+                    yield from trim(window[0][0], window[-1][1])
+                    while window and (first - window[0][0] > self.overlap or last - window[0][0] > self.size):
+                        window.popleft()
+                window.append((first, last))
+            if window:
+                yield from trim(window[0][0], window[-1][1])
+
+        def split(first, last, separators):
+            if first == last:
+                return
+            for index, separator in enumerate(separators):
+                if not separator:
+                    starts = range(first, last)
+                    break
+                matches = list(re.compile(re.escape(separator)).finditer(text, first, last))
+                if matches:
+                    starts = [first, *(match.start() for match in matches if match.start() > first)]
+                    break
+            pending = []
+            ends = list(starts[1:]) + [last]
+            for left, right in zip(starts, ends, strict=True):
+                if right - left < self.size or not separator:
+                    pending.append((left, right))
+                else:
+                    yield from merge(pending)
+                    pending.clear()
+                    yield from split(left, right, separators[index + 1:])
+            yield from merge(pending)
+
+        return list(split(0, len(text), ("\n\n", "\n", ". ", " ", "")))
 
     def chunk(self, documents: List[dict], output_dir: str) -> List[dict]:
         all_chunks = []
@@ -151,9 +184,7 @@ class RecursiveChunker(BaseChunker):
             title = item["title"]
             url = item["url"]
 
-            text_chunks = self.splitter.split_text(full_text)
-            offsets = verified_offsets(full_text, text_chunks, self.overlap)
-            for i, (chunk_text, (start_index, end_index)) in enumerate(zip(text_chunks, offsets, strict=True)):
+            for i, (start_index, end_index) in enumerate(self.split_spans(full_text)):
 
                 matched_ts = [
                     pos for pos in position_map
@@ -172,7 +203,7 @@ class RecursiveChunker(BaseChunker):
                     "end_timestamp": last,
                 }
 
-                doc = Document(page_content=chunk_text, metadata=metadata)
+                doc = Document(page_content=full_text[start_index:end_index], metadata=metadata)
                 all_chunks.append(doc)
 
         self._save_chunks(all_chunks, output_dir)
@@ -369,28 +400,21 @@ class SemanticChunker(BaseChunker):
             )
 
             # Split with SemanticChunker
-            overlap = 0
             try:
                 split_docs = self.text_splitter.split_documents([doc])
             except Exception as e:
                 print(f"[ERR] Semantic chunking failed for {filename}: {e}")
                 print(f"       Falling back to recursive chunker for this video.")
                 # Fallback: dùng recursive cho video này
-                from langchain.text_splitter import RecursiveCharacterTextSplitter
-                fallback_splitter = RecursiveCharacterTextSplitter(
-                    chunk_size=700,
-                    chunk_overlap=100,
-                    separators=["\n\n", "\n", ". ", " ", ""]
-                )
-                fallback_chunks = fallback_splitter.split_text(full_text)
-                overlap = 100
+                offsets = RecursiveChunker().split_spans(full_text)
                 split_docs = [
-                    Document(page_content=txt, metadata={"playlist": playlist, "video_url": url, "filename": filename, "title": title})
-                    for txt in fallback_chunks
+                    Document(page_content=full_text[first:last], metadata=doc.metadata)
+                    for first, last in offsets
                 ]
+            else:
+                offsets = verified_offsets(full_text, [chunk.page_content for chunk in split_docs])
 
             # Process each chunk: map timestamps
-            offsets = verified_offsets(full_text, [chunk.page_content for chunk in split_docs], overlap)
             for i, (chunk_doc, (start_idx, end_idx)) in enumerate(zip(split_docs, offsets, strict=True)):
                 chunk_metadata = dict(chunk_doc.metadata)
                 chunk_metadata.pop("start_index", None)

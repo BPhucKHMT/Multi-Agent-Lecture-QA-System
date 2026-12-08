@@ -36,7 +36,7 @@ try:
     from src.data_pipeline.data_loader.ocr_processor import OCRProcessor
     from src.data_pipeline.combine_content import ContentCombiner, read_ocr_frames
     from src.data_pipeline.data_loader.pipeline_state import PipelineState
-    from src.data_pipeline.data_loader.utils import keyframe_images, load_config, get_playlist_paths, slugify
+    from src.data_pipeline.data_loader.utils import load_config, get_playlist_paths, slugify
     from src.data_pipeline.data_loader.file_loader import Loader, parse_transcript
     from src.retrieval.text_splitters.chunker import chunk_output_path, load_chunk_config
     from src.storage.vectorstore import VectorDB
@@ -180,14 +180,14 @@ class DataPipeline:
             return legacy_file
         return chunks_file
 
-    def step4_download(self, video_urls: list[str], folder_name: str):
+    def step4_download(self, video_urls: dict[str, str], folder_name: str):
         """Download video."""
         print("\n🎥 BƯỚC 4: DOWNLOAD VIDEOS")
         downloader = VideoDownloader(output_root=get_path("videos_dir"))
         result = downloader.download_videos(video_urls, folder_name)
         self.state.set_status(folder_name, "download", "done" if result["status"] == "success" else "failed")
 
-    def step5_visual_extract(self, folder_name: str, video_ids: set[str]):
+    def step5_visual_extract(self, folder_name: str, video_ids: set[str], downloader: VideoDownloader):
         """Scene & Keyframe extraction."""
         print("\n🖼️ BƯỚC 5: SCENE & KEYFRAME EXTRACTION")
         paths = get_playlist_paths(folder_name)
@@ -197,8 +197,9 @@ class DataPipeline:
         detector.process_playlist(paths["videos_dir"], folder_name, video_ids)
         
         extractor = KeyframeExtractor(output_root=str(Path(paths["keyframes_dir"]).parent))
-        extractor.process_playlist(paths["videos_dir"], scene_root, folder_name, video_ids)
+        frame_times = extractor.process_playlist(paths["videos_dir"], scene_root, folder_name, video_ids, downloader)
         self.state.set_status(folder_name, "visual_extract", "done")
+        return frame_times
 
     def step6_ocr(self, folder_name: str, frame_times: dict[str, dict[int, float]]):
         """OCR keyframes."""
@@ -227,7 +228,7 @@ class DataPipeline:
 
     def step8_index(
         self, folder_name: str, chunks_file: Path, target: Path, indexed: dict,
-        transcript_dir: Path, digests: dict[str, str],
+        transcript_dir: Path, digests: dict[str, str], published_ocr: dict[str, str],
     ):
         """Đăng chunks mới, sau đó xóa chunk cũ của đúng nguồn."""
         print("\n🗄️ BƯỚC 8: INDEX TO VECTOR DB")
@@ -242,6 +243,12 @@ class DataPipeline:
             if chunk_id not in indexed[chunk["metadata"]["filename"]]:
                 new_docs[chunk_id] = Document(**chunk)
         stale_ids = {chunk_id for rows in indexed.values() for chunk_id in rows} - replacement_ids
+        protected = sorted({published_ocr[chunk_id] for chunk_id in published_ocr.keys() - replacement_ids})
+        if protected:
+            raise ValueError(
+                f"Không xác minh được nguồn frame OCR đã xuất bản cho video {', '.join(protected)}. "
+                "Giữ corpus cũ và tạo lại OCR khi xây dựng lại chỉ mục theo hướng dẫn."
+            )
 
         previous = chunks_file.with_suffix(".previous")
         if target.is_file():
@@ -331,22 +338,25 @@ class DataPipeline:
             raise ValueError(f"Thiếu URL video trong metadata của playlist {playlist_id}: {sorted(unknown)}")
         changed = {}
         staged = []
+        backfill = set()
         for filename, path in transcripts.items():
             digest = digests[filename]
             chunks = sources.get(filename, [])
             old = indexed[filename]
             ids = {self._chunk_id(chunk) for chunk in chunks}
-            old_digests = {row.get("transcript_sha256") for row in old.values()}
+            current_ids = {chunk_id for chunk_id, row in old.items() if row.get("transcript_sha256") == digest}
             if (
                 self._matches_transcript(chunks, digest)
                 and all(chunk["metadata"].get("video_url") == video_urls[filename] for chunk in chunks)
-                and old_digests == {digest}
-                and old.keys() == ids
+                and ids == current_ids
+                and (not skip_transcript or ids == old.keys())
             ):
                 text, _, _ = parse_transcript(path)
                 if not text:
                     raise ValueError(f"Transcript không có nội dung hợp lệ: {path}")
                 staged.extend(chunks)
+                if not any(row.get("ocr_content") for row in old.values()):
+                    backfill.add(filename)
             else:
                 changed[path] = digest
 
@@ -354,25 +364,24 @@ class DataPipeline:
             raise ValueError(replay_error)
 
         affected = {path.stem for path in changed}
-        for filename in sorted(affected):
-            if any(row.get("ocr_content") for row in indexed[filename].values()) or any(
-                chunk["metadata"].get("ocr_content") for chunk in sources.get(filename, ())
-            ):
-                raise ValueError(
-                    f"Không xác minh được nguồn frame OCR đã xuất bản cho video {filename}. "
-                    "Giữ corpus cũ và tạo lại OCR khi xây dựng lại chỉ mục theo hướng dẫn."
-                )
+        published_ocr = {
+            chunk_id: filename for filename, rows in indexed.items() for chunk_id, row in rows.items()
+            if row.get("ocr_content")
+        }
+        published_ocr.update({
+            self._chunk_id(chunk): filename for filename, chunks in sources.items() for chunk in chunks
+            if chunk["metadata"].get("ocr_content")
+        })
         chunks_dir.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=chunks_dir) as temp_dir:
             chunks_file = Path(temp_dir) / target.name
             if changed:
                 staged.extend(self.step3_chunk(folder_name, playlist_id, video_urls, loader, changed, chunks_file))
             chunks_file.write_text(json.dumps(staged, ensure_ascii=False, indent=4), encoding="utf-8")
-            if affected and not skip_visual:
-                self.step4_download([video_urls[name] for name in sorted(affected)], folder_name)
-                self.step5_visual_extract(folder_name, affected)
+            visual_ids = affected if skip_visual else affected | backfill
             requested = {}
-            for name in affected:
+            extract_ids = set()
+            for name in visual_ids:
                 ocr_file = Path(paths["ocr_dir"]) / f"{name}.json"
                 if ocr_file.is_file():
                     try:
@@ -381,22 +390,26 @@ class DataPipeline:
                         print(f"⚠️ Không đọc được frame OCR trong {ocr_file}: {exc}")
                         continue
                 elif not skip_visual:
-                    indices = {
-                        int(image.stem) for image in keyframe_images(Path(paths["keyframes_dir"]) / name)
-                        if image.stem.isascii() and image.stem.isdecimal()
-                    }
+                    extract_ids.add(name)
+                    continue
                 else:
                     continue
                 if indices:
                     requested[name] = indices
             frame_times = {}
-            if requested:
+            if requested or extract_ids:
                 downloader = VideoDownloader(output_root=get_path("videos_dir"))
-                frame_times = downloader.get_frame_times(folder_name, requested)
-            if not skip_visual and frame_times:
-                self.step6_ocr(folder_name, frame_times)
+            if extract_ids or (requested and not skip_visual):
+                self.step4_download({name: video_urls[name] for name in sorted(requested.keys() | extract_ids)}, folder_name)
+            if extract_ids:
+                fresh_frames = self.step5_visual_extract(folder_name, extract_ids, downloader)
+                if fresh_frames:
+                    self.step6_ocr(folder_name, fresh_frames)
+                    frame_times.update(fresh_frames)
+            if requested:
+                frame_times.update(downloader.get_frame_times(folder_name, requested))
             self.step7_combine(folder_name, chunks_file, frame_times)
-            self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests)
+            self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests, published_ocr)
 
     def run_from_config(self, skip_transcript=False, skip_visual=False, force_preprocess=False) -> int:
         """Chạy các playlist đã bật và trả về mã thoát cho CLI."""

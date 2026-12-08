@@ -112,7 +112,7 @@ def local_pipeline(monkeypatch, tmp_path):
 
         download_videos = staticmethod(unexpected_visual_stage)
 
-        def get_frame_times(self, folder_name, requested):
+        def get_frame_times(self, folder_name, requested, *, require_constant_spacing=False):
             if self.output_root != Path("artifacts/videos"):
                 return {}
             return {video_id: {index: index / 24 for index in indices} for video_id, indices in requested.items()}
@@ -607,6 +607,43 @@ def test_cli_requires_full_refresh_after_interrupted_retirement(monkeypatch, ref
     assert set(db.get(include=["documents"])["documents"]) == {"capnhat", "khac", "cungdanhsach"}
 
 
+@pytest.mark.parametrize("published", [False, True])
+def test_cli_recovers_interrupted_ocr_refresh(monkeypatch, tmp_path, refresh_corpus, published):
+    db = refresh_corpus.db
+    artifact = refresh_corpus.artifact
+    extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
+    write_json(extraction / "video.json", [ocr_frame(2)])
+    write_transcript(refresh_corpus.data_root, "capnhat")
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as faults:
+        if published:
+            faults.setattr(type(db), "delete", interrupt)
+        else:
+            replace = Path.replace
+
+            def interrupt_publication(path, target):
+                if target.name == artifact.name and path.parent != target.parent:
+                    interrupt()
+                return replace(path, target)
+
+            faults.setattr(Path, "replace", interrupt_publication)
+        with pytest.raises(KeyboardInterrupt):
+            run_cli(monkeypatch)
+
+    mixed = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
+    assert "goc" in mixed["documents"] and "capnhat" in mixed["documents"]
+    current_id = mixed["ids"][mixed["documents"].index("capnhat")]
+    assert run_cli(monkeypatch) == 0
+    current = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
+    assert current["ids"] == [current_id]
+    assert current["documents"] == ["capnhat"]
+    assert current["metadatas"][0]["ocr_content"] == OCR_TEXT
+    assert {chunk["page_content"] for chunk in json.loads(artifact.read_text())} == {"capnhat", "cungdanhsach"}
+
+
 @pytest.mark.parametrize("switch_strategy", [False, True])
 def test_cli_restores_unedited_chunks_in_selected_artifact(monkeypatch, tmp_path, refresh_corpus, switch_strategy):
     artifact = refresh_corpus.artifact
@@ -824,9 +861,39 @@ def test_frame_probe_reads_canonical_media_without_writing_sidecar(monkeypatch, 
         }))
 
     monkeypatch.setattr(video_downloader.subprocess, "run", probe)
-    assert video_downloader.VideoDownloader(str(tmp_path)).get_frame_times(FOLDER, {"video": {2}}) == {"video": {2: expected}}
+    downloader = video_downloader.VideoDownloader(str(tmp_path))
+    assert downloader.get_frame_times(FOLDER, {"video": {2}}) == {"video": {2: expected}}
+    assert downloader.get_frame_times(FOLDER, {"video": {2}}, require_constant_spacing=True) == (
+        {} if expected == 0.095 else {"video": {2: expected}}
+    )
     assert sidecar.read_bytes() == before
     assert set(video.parent.iterdir()) == {video, sidecar}
+
+
+def test_download_recovers_missing_canonical_video_despite_archive(monkeypatch, tmp_path):
+    from src.data_pipeline.data_loader import video_downloader
+
+    video_dir = tmp_path / FOLDER
+    video_dir.mkdir()
+    archive = video_dir / "download_archive.txt"
+    archive.write_text("youtube video\n", encoding="utf-8")
+    (video_dir / "neighbor.mp4").touch()
+    calls = []
+
+    def download(command, **kwargs):
+        calls.append(command)
+        urls = command[command.index("--") + 1:]
+        assert urls == [VIDEO_URL]
+        if "--download-archive" not in command:
+            (video_dir / "video.mp4").touch()
+
+    monkeypatch.setattr(video_downloader.subprocess, "run", download)
+    downloader = video_downloader.VideoDownloader(str(tmp_path))
+    assert downloader.download_videos({"video": VIDEO_URL, "neighbor": NEIGHBOR_URL}, FOLDER)["status"] == "success"
+    assert (video_dir / "video.mp4").is_file()
+    assert downloader.download_videos({"video": VIDEO_URL}, FOLDER)["status"] == "success"
+    assert len(calls) == 1
+    assert archive.read_text(encoding="utf-8") == "youtube video\n"
 
 
 def test_cli_rejects_ocr_from_artifact_with_wrong_video_url(monkeypatch, tmp_path, refresh_corpus):
@@ -929,29 +996,34 @@ def test_cli_validates_ocr_timing_and_coverage(monkeypatch, tmp_path, refresh_co
         assert artifact.read_bytes() == before
 
 
-def test_cli_enriches_only_edited_video(monkeypatch, tmp_path, refresh_corpus):
+@pytest.mark.parametrize("edited", [False, True])
+def test_cli_backfills_only_unenriched_video(monkeypatch, tmp_path, refresh_corpus, edited):
     package = "src.data_pipeline.data_loader"
+    extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
+    write_json(extraction / "neighbor.json", [ocr_frame(2)])
+    write_transcript(refresh_corpus.data_root, "cungdanhsachmoi", filename="neighbor")
+    assert run_cli(monkeypatch) == 0
+    neighbor_before = refresh_corpus.db.get(where={"filename": "neighbor"}, include=["metadatas"])
     monkeypatch.setattr(sys.modules[f"{package}.scene_detector"], "SceneDetector",
                         lambda **kwargs: SimpleNamespace(process_playlist=lambda *args: None))
 
     def extract_keyframes(*args):
-        assert args[-1] == {"video"}
+        assert args[-2] == {"video"}
         keyframes = tmp_path / "artifacts/data_extraction/Keyframes" / FOLDER / "video"
         keyframes.mkdir(parents=True)
         (keyframes / "000048.webp").touch()
+        return args[-1].get_frame_times(FOLDER, {"video": {48}}, require_constant_spacing=True)
 
     monkeypatch.setattr(sys.modules[f"{package}.keyframe_extractor"], "KeyframeExtractor",
                         lambda **kwargs: SimpleNamespace(process_playlist=extract_keyframes))
 
     def download_videos(self, urls, folder):
-        assert urls == [VIDEO_URL]
+        assert urls == {"video": VIDEO_URL}
         assert folder == FOLDER
         return {"status": "success"}
 
     downloader = sys.modules[f"{package}.video_downloader"].VideoDownloader
     monkeypatch.setattr(downloader, "download_videos", download_videos)
-    extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
-    write_json(extraction / "neighbor.json", [ocr_frame(2)])
     slide = f"{OCR_TEXT}\n---\nGiới hạn"
 
     def run_ocr(keyframe_root, folder, frame_times):
@@ -961,15 +1033,14 @@ def test_cli_enriches_only_edited_video(monkeypatch, tmp_path, refresh_corpus):
 
     monkeypatch.setattr(sys.modules[f"{package}.ocr_processor"], "OCRProcessor",
                         lambda **kwargs: SimpleNamespace(process_playlist=run_ocr))
-    write_transcript(refresh_corpus.data_root, "capnhat")
+    if edited:
+        write_transcript(refresh_corpus.data_root, "capnhat")
 
     assert run_cli(monkeypatch, skip_visual=False) == 0
 
-    [neighbor] = refresh_corpus.db.get(where={"filename": "neighbor"}, include=["metadatas"])["metadatas"]
-    assert not neighbor.get("ocr_content")
+    assert refresh_corpus.db.get(where={"filename": "neighbor"}, include=["metadatas"]) == neighbor_before
     chunks = json.loads(refresh_corpus.artifact.read_text(encoding="utf-8"))
-    assert [chunk["metadata"] for chunk in chunks if chunk["page_content"] == "cungdanhsach"] == [neighbor]
-    [updated] = [chunk for chunk in chunks if chunk["page_content"] == "capnhat"]
+    [updated] = [chunk for chunk in chunks if chunk["page_content"] == ("capnhat" if edited else "goc")]
     assert updated["metadata"]["ocr_content"] == slide
     monkeypatch.setattr(downloader, "get_frame_times", lambda *args: pytest.fail("Unexpected media probe"))
     assert run_cli(monkeypatch, "--skip-transcript") == 0
@@ -987,8 +1058,7 @@ def test_text_chunks_verify_repeated_source_offsets(tmp_path, kind):
             for offset in (0, 1, 2)
         ])
     else:
-        chunker = RecursiveChunker(chunk_overlap=1)
-        chunker.splitter = SimpleNamespace(split_text=lambda text: ["x", "x", "x"])
+        chunker = RecursiveChunker(chunk_size=2, chunk_overlap=1)
 
     contents = "x x x"
     chunks = chunker.chunk([{
@@ -1001,3 +1071,34 @@ def test_text_chunks_verify_repeated_source_offsets(tmp_path, kind):
     assert [(row.metadata["start_timestamp"], row.metadata["end_timestamp"]) for row in chunks] == [
         ("0:00:10", "0:00:15"), ("0:00:20", "0:00:25"), ("0:00:30", "0:00:35"),
     ]
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_recursive_overlap_keeps_offsets_with_repeated_text(tmp_path, fallback):
+    from src.retrieval.text_splitters.chunker import (
+        RecursiveChunker, SemanticChunker, seconds_to_timestamp, timestamp_to_seconds,
+    )
+
+    chunker = RecursiveChunker()
+    if fallback:
+        def unavailable(docs):
+            raise RuntimeError("Semantic splitter unavailable")
+
+        chunker = SemanticChunker.__new__(SemanticChunker)
+        chunker.text_splitter = SimpleNamespace(split_documents=unavailable)
+
+    term = "abcdefghi"
+    chunks = chunker.chunk([{
+        "full_text": " ".join([term] * 160), "playlist": PLAYLIST_ID, "filename": "video",
+        "title": "Ví dụ", "url": VIDEO_URL,
+        "position_map": [
+            {"pos_start": i * 10, "pos_end": (i + 1) * 10,
+             "start": seconds_to_timestamp(i), "end": seconds_to_timestamp(i + 1)}
+            for i in range(160)
+        ],
+    }], tmp_path)
+    assert [
+        (len(chunk.page_content), timestamp_to_seconds(chunk.metadata["start_timestamp"]),
+         timestamp_to_seconds(chunk.metadata["end_timestamp"]))
+        for chunk in chunks
+    ] == [(699, 0, 70), (699, 60, 130), (399, 120, 160)]

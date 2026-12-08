@@ -1,7 +1,9 @@
 import cv2
 import json
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List
+from .utils import keyframe_images
+from .video_downloader import VideoDownloader
 
 class KeyframeExtractor:
     """Extract keyframes từ video dựa trên scene boundaries."""
@@ -27,60 +29,64 @@ class KeyframeExtractor:
         else:
             return [start_idx + (length // 2)]
 
-    def extract_keyframes(self, video_path: str, scenes: List[List[int]], 
+    def extract_keyframes(self, video_path: str, indices: set[int],
                          output_dir: Path) -> int:
         """Extract keyframes cho 1 video."""
         output_dir.mkdir(parents=True, exist_ok=True)
         cap = cv2.VideoCapture(video_path)
         count = 0
         
-        for scene in scenes:
-            frames_to_save = self.sample_frames_from_shot(scene[0], scene[1])
-            for f_idx in frames_to_save:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
-                ret, frame = cap.read()
-                if ret:
-                    out_path = output_dir / f"{f_idx:06d}.webp"
-                    # OpenCV imwrite has issues with Unicode paths on Windows
-                    # Workaround: imencode then write to file
-                    ret_enc, buffer = cv2.imencode(".webp", frame, [cv2.IMWRITE_WEBP_QUALITY, 80])
-                    if ret_enc:
-                        with open(out_path, "wb") as f:
-                            f.write(buffer)
-                        count += 1
+        for f_idx in sorted(indices):
+            if not cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx):
+                continue
+            ret, frame = cap.read()
+            if ret and cap.get(cv2.CAP_PROP_POS_FRAMES) == f_idx + 1:
+                out_path = output_dir / f"{f_idx:06d}.webp"
+                # OpenCV imwrite has issues with Unicode paths on Windows
+                # Workaround: imencode then write to file
+                ret_enc, buffer = cv2.imencode(".webp", frame, [cv2.IMWRITE_WEBP_QUALITY, 80])
+                if ret_enc:
+                    with open(out_path, "wb") as f:
+                        f.write(buffer)
+                    count += 1
         
         cap.release()
         return count
 
-    def process_playlist(self, video_dir: str, scene_root: str, folder_name: str, video_ids: set[str]) -> Dict[str, Any]:
-        """Process playlist."""
+    def process_playlist(
+        self, video_dir: str, scene_root: str, folder_name: str, video_ids: set[str], downloader: VideoDownloader,
+    ) -> dict[str, dict[int, float]]:
+        """Trích xuất keyframe và trả về mốc trình chiếu đã xác minh."""
         video_dir = Path(video_dir)
         scene_dir = Path(scene_root) / folder_name
         output_root = self.output_root / folder_name
         
-        results = {"total_keyframes": 0, "processed_videos": 0}
+        frame_times = {}
         
         video_files = [path for path in video_dir.glob("*.mp4") if path.stem in video_ids]
         for v_path in video_files:
             video_id = v_path.stem
             v_output_dir = output_root / video_id
             
-            # Skip nếu folder đã có ảnh (đã xử lý)
-            if v_output_dir.exists() and any(v_output_dir.iterdir()):
+            images = keyframe_images(v_output_dir)
+            if images:
+                indices = {int(image.stem) for image in images if image.stem.isascii() and image.stem.isdecimal()}
+            else:
+                scene_json = scene_dir / f"{video_id}.json"
+                if not scene_json.is_file():
+                    print(f"⚠️ Không tìm thấy scene JSON cho: {video_id}")
+                    continue
+                scene_data = json.loads(scene_json.read_text(encoding="utf-8"))
+                scenes = scene_data.get("scenes", []) if isinstance(scene_data, dict) else scene_data
+                indices = {index for start, end in scenes for index in self.sample_frames_from_shot(start, end)}
+            if not indices:
                 continue
-                
-            scene_json = scene_dir / f"{video_id}.json"
-            if not scene_json.exists():
-                print(f"⚠️ Không tìm thấy scene JSON cho: {video_id}")
+            verified = downloader.get_frame_times(folder_name, {video_id: indices}, require_constant_spacing=True)
+            if video_id not in verified:
                 continue
-                
-            with open(scene_json, "r") as f:
-                scene_data = json.load(f)
-            scenes = scene_data.get("scenes", []) if isinstance(scene_data, dict) else scene_data
-                
-            print(f"🖼️ Đang trích xuất keyframes: {v_path.name}")
-            num = self.extract_keyframes(str(v_path), scenes, v_output_dir)
-            results["total_keyframes"] += num
-            results["processed_videos"] += 1
+            if not images:
+                print(f"🖼️ Đang trích xuất keyframes: {v_path.name}")
+                self.extract_keyframes(str(v_path), indices, v_output_dir)
+            frame_times.update(verified)
             
-        return results
+        return frame_times
