@@ -121,6 +121,8 @@ video theo ID, đọc mốc trình chiếu từ đúng tệp và tạo lại key
   `--no-backup`. Sao lưu Chroma riêng trước khi cập nhật chỉ mục.
 - **State Management**. Dùng `--status` để xem trạng thái ghi nhận của từng bước. Sau khi bị gián đoạn,
   chạy lại theo hướng dẫn làm mới transcript ở trên.
+- **Ghi transcript**. Pipeline ghi xong tệp UTF-8 tạm trong cùng thư mục rồi mới công bố bản gốc hoặc bản đã xử lý bằng thao tác nguyên tử. Khi YouTube API trả nội dung rỗng, pipeline thử Whisper. Kết quả Whisper rỗng không được ghi. Trên Windows, pipeline thử lại tối đa hai lần khi thao tác thay thế gặp lỗi chia sẻ tệp.
+- **Làm mới transcript**. `--force-refetch` chạy lại bước tiền xử lý và thử lấy lại bằng Whisper khi bản gốc bị lỗi. Khi sửa chính tả thất bại hoặc kết quả bị từ chối, pipeline giữ tệp đã xử lý hiện có và chỉ ghi bản dự phòng nếu đích chưa tồn tại.
 
 ## ⚠️ Lưu ý kỹ thuật
 

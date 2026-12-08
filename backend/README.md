@@ -92,6 +92,7 @@ backend/
 | `GET /api/v1/chat/history` | Đọc lịch sử của một hội thoại |
 | `GET /api/v1/chat/sessions` | Liệt kê hội thoại theo hoạt động gần nhất |
 | `GET /api/v1/videos` | Danh sách video bài giảng |
+| `POST /api/v1/videos/summary` | Tóm tắt video bài giảng. Xem hợp đồng API tại `/docs`. |
 
 ---
 

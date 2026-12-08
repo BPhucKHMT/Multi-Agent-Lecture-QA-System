@@ -1208,8 +1208,9 @@ def test_spellcheck_keeps_original_batch_when_caption_timing_changes(monkeypatch
     monkeypatch.setitem(sys.modules, fetchers.__name__, fetchers)
     monkeypatch.setattr(llm_utils, "correct_transcript_spelling", correct)
     preprocess = runpy.run_module("src.data_pipeline.data_loader.preprocess")
-    result = preprocess["LLMSpellChecker"]().correct_text("\n".join(lines))
+    result, all_batches_corrected = preprocess["LLMSpellChecker"]().correct_text("\n".join(lines))
     assert result.splitlines() == lines[:20] + [line.replace("cach viet", "cách viết") for line in lines[20:]]
+    assert not all_batches_corrected
 
 
 @pytest.mark.parametrize("timestamp_field", ["pts", "pkt_pts"])

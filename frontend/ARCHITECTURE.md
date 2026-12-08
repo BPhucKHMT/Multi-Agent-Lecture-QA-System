@@ -32,7 +32,7 @@ Frontend được thiết kế để hỗ trợ luồng làm việc của nhiề
 
 - **Supervisor Routing**: Các lượt cần tạo câu trả lời mới đi qua Supervisor Agent theo [luồng xử lý chat](../backend/app/services/README.md#chat-service). Frontend hiển thị `streamingStatus` khi nhận trạng thái xử lý.
 - **Context Injection**: 
-    - Khi chuyển từ **Summary Hub** sang **Chatspace**, bản tóm tắt được tự động "tiêm" (inject) vào lịch sử tin nhắn.
+    - **Summary Hub** hiển thị kết quả hoặc lỗi của video đang chọn. Khi người dùng chọn **Thảo luận trong Chatspace** với bản tóm tắt đã tạo thành công, **Chatspace** thêm bản đó vào lịch sử tin nhắn.
     - Điều này đảm bảo Supervisor Agent nhận diện được ngữ cảnh video mà không cần người dùng phải cung cấp lại thông tin.
 
 ---

@@ -35,7 +35,7 @@ import time
 import yaml
 
 from src.shared.config import get_path
-from .utils import atomic_write, playlist_folder
+from .utils import atomic_write, playlist_folder, write_transcript
 
 # ================================================================
 # Import từ youtube_fetchers.py
@@ -138,7 +138,7 @@ def save_txt(content: str, path: str | Path) -> str:
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    write_transcript(path, content)
     print(f"💾 Đã lưu transcript TXT: {path}")
     return str(path)
 
@@ -261,15 +261,15 @@ class DataCoordinator:
                     blocked_by_youtube = True
 
             if api_segments and not blocked_by_youtube:
-                log_f.write("✓ API transcript OK\n")
-                print("📄 Lấy transcript API thành công.")
-
                 segments = normalize_api_segments(api_segments)
                 txt = segments_to_txt_with_timestamp(segments)
-                save_txt(txt, txt_path)
-                success_count += 1
-                time.sleep(self.sleep_between_videos)
-                continue
+                if txt.strip():
+                    save_txt(txt, txt_path)
+                    log_f.write("✓ API transcript OK\n")
+                    print("📄 Lấy transcript API thành công.")
+                    success_count += 1
+                    time.sleep(self.sleep_between_videos)
+                    continue
 
             # --------------------------------------------------------
             # 2) Fallback → Whisper
@@ -290,6 +290,8 @@ class DataCoordinator:
                 )
                 segments = normalize_whisper_segments(whisper_data["segments"])
                 txt = segments_to_txt_with_timestamp(segments)
+                if not txt.strip():
+                    raise ValueError("Whisper trả về transcript rỗng.")
                 save_txt(txt, txt_path)
                 success_count += 1
                 log_f.write("✓ Whisper transcript OK\n")
