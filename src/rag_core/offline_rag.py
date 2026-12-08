@@ -152,7 +152,19 @@ LUÔN LUÔN đặt key "text" ở vị trí ĐẦU TIÊN trong JSON object để
             if match:
                 queries = json_lib.loads(match.group(1))
                 if isinstance(queries, list):
-                    return [query] + queries[:3]
+                    validated = [query]
+                    seen = {query.strip()}
+                    for variant in queries:
+                        if not isinstance(variant, str):
+                            continue
+                        variant = variant.strip()
+                        if not variant or variant in seen:
+                            continue
+                        validated.append(variant)
+                        seen.add(variant)
+                        if len(validated) == 4:
+                            break
+                    return validated
         except Exception:
             pass
         return [query]
@@ -182,21 +194,27 @@ LUÔN LUÔN đặt key "text" ở vị trí ĐẦU TIÊN trong JSON object để
             len(queries),
         )
 
+        async def retrieve(q: str, index: int):
+            try:
+                if hasattr(self.retriever, "ainvoke"):
+                    return await self.retriever.ainvoke(q)
+                return await asyncio.to_thread(self.retriever.get_relevant_documents, q)
+            except Exception as exc:
+                if index == 0:
+                    raise
+                logger.warning(
+                    "Bỏ qua biến thể truy vấn %d do lỗi %s",
+                    index,
+                    type(exc).__name__,
+                )
+                return []
+
         search_start = time.perf_counter()
         with _rag_observation("hybrid_retrieval") as observation:
             with measure_rag_stage("retrieval"):
-                search_tasks = []
-                for q in queries:
-                    if hasattr(self.retriever, "ainvoke"):
-                        search_tasks.append(self.retriever.ainvoke(q))
-                    else:
-                        search_tasks.append(
-                            asyncio.to_thread(
-                                self.retriever.get_relevant_documents, q
-                            )
-                        )
-
-                results = await asyncio.gather(*search_tasks)
+                results = await asyncio.gather(
+                    *(retrieve(q, index) for index, q in enumerate(queries))
+                )
                 result_counts = [len(docs) for docs in results]
             if observation is not None:
                 observation.update(
