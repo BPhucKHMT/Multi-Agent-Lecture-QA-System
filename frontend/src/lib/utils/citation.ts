@@ -5,42 +5,82 @@ import { timestampToSeconds } from "./timestamp";
 const CITATION_TOKENS = /\\[\\\[\]]|\[([0-9]+)\]/g;
 const DISPLAY_MARKER = /\[[0-9]+\]/g;
 
-function markersInText(node: Text, source: string) {
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
-  if (start === undefined || end === undefined) return [];
-
-  const display = node.value.matchAll(DISPLAY_MARKER);
+function markersInText(value: string, rawText: string) {
+  const display = value.matchAll(DISPLAY_MARKER);
   const markers = [];
-  let sourceOffset = start;
-  for (const raw of source.slice(start, end).matchAll(CITATION_TOKENS)) {
+  let sourceOffset = 0;
+  for (const raw of rawText.matchAll(CITATION_TOKENS)) {
     if (raw[1] === undefined) continue;
-    const offset = start + raw.index;
-    for (const _ of decodeString(source.slice(sourceOffset, offset)).matchAll(DISPLAY_MARKER)) {
+    for (const _ of decodeString(rawText.slice(sourceOffset, raw.index)).matchAll(DISPLAY_MARKER)) {
       display.next();
     }
     const match = display.next().value;
     if (match?.[0] !== raw[0]) return [];
-    sourceOffset = offset + raw[0].length;
+    sourceOffset = raw.index + raw[0].length;
     markers.push({ index: Number(raw[1]), marker: raw[0], displayOffset: match.index });
   }
   return markers;
 }
 
-function visitCitationText(node: Nodes, visit: (node: Text) => (Text | Link)[] | void): void {
+type CitationMarker = ReturnType<typeof markersInText>[number];
+
+function visitCitationText(
+  node: Nodes,
+  source: string,
+  visit: (node: Text, markers: CitationMarker[]) => (Text | Link)[] | void,
+): void {
   if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
   const children: Nodes[] = node.children;
-  for (let i = 0; i < children.length; i++) {
+
+  function replace(index: number, child: Text, markers: CitationMarker[]) {
+    if (!markers.length) return;
+    const replacement = visit(child, markers);
+    if (replacement) children.splice(index, 1, ...replacement);
+  }
+
+  let nextOffset = node.position?.end.offset;
+  for (let i = children.length - 1; i >= 0; i--) {
     const child = children[i];
-    if (child.type !== "text") {
-      visitCitationText(child, visit);
+    if (child.position) {
+      const { start, end } = child.position;
+      nextOffset = start.offset;
+      if (child.type === "text" && start.offset !== undefined && end.offset !== undefined) {
+        replace(i, child, markersInText(child.value, source.slice(start.offset, end.offset)));
+      } else {
+        visitCitationText(child, source, visit);
+      }
       continue;
     }
-    const replacement = visit(child);
-    if (replacement) {
-      children.splice(i, 1, ...replacement);
-      i += replacement.length - 1;
+
+    let first = i;
+    while (first > 0 && !children[first - 1].position) first--;
+    const startOffset = children[first - 1]?.position?.end.offset ?? node.position?.start.offset;
+    if (startOffset !== undefined && nextOffset !== undefined) {
+      const rawText = source.slice(startOffset, nextOffset);
+      const fragments = children.slice(first, i + 1).map((fragment) => {
+        if (fragment.type === "text") return fragment.value;
+        if (fragment.type === "link" && fragment.children.length === 1 && fragment.children[0].type === "text") {
+          return fragment.children[0].value;
+        }
+        return undefined;
+      });
+      const value = fragments.join("");
+      if (fragments.every((fragment) => fragment !== undefined) && decodeString(rawText) === value) {
+        const markers = markersInText(value, rawText);
+        let end = value.length;
+        for (let index = i; index >= first; index--) {
+          const fragment = children[index];
+          const start = end - (fragments[index - first]?.length ?? 0);
+          if (fragment.type === "text") {
+            replace(index, fragment, markers
+              .filter(({ displayOffset, marker }) => displayOffset >= start && displayOffset + marker.length <= end)
+              .map((marker) => ({ ...marker, displayOffset: marker.displayOffset - start })));
+          }
+          end = start;
+        }
+      }
     }
+    i = first;
   }
 }
 
@@ -49,10 +89,10 @@ export function linkCitationMarkers(citations: CitationItem[]) {
   return (tree: Root, file: { value: string | Uint8Array }) => {
     if (!urls.size || typeof file.value !== "string") return;
     const source = file.value;
-    visitCitationText(tree, (node) => {
+    visitCitationText(tree, source, (node, markers) => {
       const parts: (Text | Link)[] = [];
       let end = 0;
-      for (const { index, marker, displayOffset } of markersInText(node, source)) {
+      for (const { index, marker, displayOffset } of markers) {
         const url = urls.get(index);
         if (!url) continue;
         parts.push({ type: "text", value: node.value.slice(end, displayOffset) });

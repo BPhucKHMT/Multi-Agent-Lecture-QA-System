@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 import redis
 import uuid
 
-from backend.app.schemas.api import ChatRequest
+from backend.app.schemas.api import ChatHistoryEntry, ChatRequest
 from backend.app.db.session import get_db
 from backend.app.db.redis import get_redis_binary
 from backend.app.deps import get_current_user, limit_chat_rate
@@ -47,7 +47,7 @@ async def chat_stream(
     )
 
 
-@router.get("/history")
+@router.get("/history", response_model=list[ChatHistoryEntry])
 def get_history(
     session_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),

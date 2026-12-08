@@ -27,6 +27,18 @@ it("leaves escaped markers and authored pseudo-links alone", () => {
   expect(html).toContain('<a href="" target="_blank" rel="noreferrer">Tài liệu khác</a>');
 });
 
+it.each(["metadata", "context"])("links a literal citation after a bracketed autolink from %s", (source) => {
+  const url = "https://example.test/video?price=$5";
+  const text = "Xem [https://example.test/a] rồi đọc \\[0], &#91;0], và [0].";
+  const props = source === "metadata"
+    ? { response: normalizeRagResponse({ type: "rag", text, video_url: [url] }) }
+    : { tempContext: [{ video_url: url }] };
+  const html = renderToStaticMarkup(<MarkdownRenderer content={text} {...props} />);
+
+  expect(html).toContain('<a href="https://example.test/a"');
+  expect(html).toContain('rồi đọc [0], [0], và <a href="https://example.test/video?price=$5" target="_blank" rel="noreferrer">[0]</a>');
+});
+
 it("does not assign the available source to an ambiguous or unavailable marker", () => {
   const url = "https://example.test/video";
   const text = "Xem [https://example.test/a?$filter=x] rồi đọc [0] và đặt $a[42]$.";

@@ -94,6 +94,10 @@ def test_api_retries_and_recovers_a_saved_turn(chat_api, monkeypatch):
     assert [(row["role"], row["content"]) for row in history] == [
         ("user", "Câu hỏi"), ("assistant", "Câu trả lời đã lưu"),
     ]
+    assert all(set(row) == {
+        "id", "user_id", "session_id", "role", "content", "agent_type", "metadata_json", "created_at",
+    } for row in history)
+    assert history[1]["metadata_json"] == success[-2]["response"]
 
 
 def test_api_history_returns_newest_page_of_one_session(chat_api, monkeypatch):

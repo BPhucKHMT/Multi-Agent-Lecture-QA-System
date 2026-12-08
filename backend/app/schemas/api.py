@@ -4,7 +4,7 @@ Pydantic schemas cho Backend (Auth, Chat, Video, Summary).
 - Kiểm tra tính hợp lệ của dữ liệu và chuyển đổi dữ liệu giữa Client và Server
 """
 
-from pydantic import BaseModel, EmailStr, AnyHttpUrl, Field
+from pydantic import BaseModel, EmailStr, AnyHttpUrl, Field, JsonValue
 from pydantic import field_validator, model_validator
 import uuid
 from datetime import datetime
@@ -108,6 +108,19 @@ class VideoSummaryResponse(BaseModel):
 
 
 # --- Chat Schemas ---
+
+
+class ChatHistoryEntry(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    session_id: str
+    role: str
+    content: str
+    agent_type: Optional[str]
+    metadata_json: JsonValue
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class ChatRequest(BaseModel):
