@@ -3,6 +3,12 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    // Phục vụ font KaTeX cùng origin ngay cả khi CSP chặn URL data:.
+    assetsInlineLimit: (filePath) => {
+      if (filePath.includes("/katex/dist/fonts/")) return false;
+    },
+  },
   server: {
     host: "0.0.0.0",
     port: 5173,
