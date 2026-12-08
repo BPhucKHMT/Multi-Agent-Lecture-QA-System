@@ -1,8 +1,9 @@
-import React, { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Sparkles, Loader2 } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import ChatInput from "../components/chat/ChatInput";
+import ChatScrollArea from "../components/chat/ChatScrollArea";
 import MessageList from "../components/chat/MessageList";
 import ConversationSidebar from "../components/sidebar/ConversationSidebar";
 import { useConversationStore } from "../store/conversationStore";
@@ -356,7 +357,6 @@ export default function WorkspacePage() {
   } = useConversationStore();
 
   const [summaryContext, setSummaryContext] = useState<DiscussionContext | null>(null);
-  const scrollRef = React.useRef<HTMLDivElement>(null);
 
   // Chuyển đổi format sessions sang format sidebar mong muốn
   const historyItems = useMemo(() => {
@@ -372,21 +372,6 @@ export default function WorkspacePage() {
       })
     }));
   }, [sessions]);
-
-  // Auto-scroll to bottom when message content changes.
-  useEffect(() => {
-    const container = scrollRef.current;
-    if (!container) return;
-
-    const frameId = window.requestAnimationFrame(() => {
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: "smooth"
-      });
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [messages]);
 
   const handleSectionChange = (newSection: AppSection) => {
     navigate(`/workspace/${newSection}`);
@@ -496,7 +481,7 @@ export default function WorkspacePage() {
                   </div>
                 ) : null}
 
-                <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
+                <ChatScrollArea key={messages[0]?.id} className="px-6 py-8">
                   {summaryContext ? (
                     <div className="mx-auto max-w-4xl mb-4 rounded-xl border border-cyan-200 bg-cyan-50/50 p-4 text-sm text-cyan-900 shadow-sm backdrop-blur-sm">
                       <div className="flex items-center gap-2 mb-1">
@@ -510,7 +495,7 @@ export default function WorkspacePage() {
                   <div className="mx-auto max-w-4xl">
                     <MessageList messages={messages} isLoading={isLoading} streamingStatus={streamingStatus} />
                   </div>
-                </div>
+                </ChatScrollArea>
                 <div className="w-full max-w-4xl mx-auto px-6 pb-8 pt-2">
                   <ChatInput
                     disabled={isLoading}
