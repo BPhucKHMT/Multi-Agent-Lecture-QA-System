@@ -182,17 +182,17 @@ class Loader:
             ]
 
         for playlist_folder in tqdm(playlists, desc="Playlists", unit="playlist"):
-            output_path = os.path.join(output_dir, playlist_folder)
-            artifact = self.chunker.output_path(output_path)
-            if artifact.is_file() and any(
-                "transcript_sha256" in chunk["metadata"]
-                for chunk in json.loads(artifact.read_text(encoding="utf-8"))
-            ):
-                raise ValueError(
-                    f"Artifact {artifact} do pipeline quản lý. "
-                    "Chạy src.data_pipeline.data_loader.pipeline hoặc chọn PUQ_CHUNKS_DIR khác để xuất chunks."
-                )
             try:
+                output_path = os.path.join(output_dir, playlist_folder)
+                artifact = self.chunker.output_path(output_path)
+                if artifact.is_file() and any(
+                    "transcript_sha256" in chunk["metadata"]
+                    for chunk in json.loads(artifact.read_text(encoding="utf-8"))
+                ):
+                    raise ValueError(
+                        f"Artifact {artifact} do pipeline quản lý. "
+                        "Chạy src.data_pipeline.data_loader.pipeline hoặc chọn PUQ_CHUNKS_DIR khác để xuất chunks."
+                    )
                 playlist_path = os.path.join(root_data_dir, playlist_folder)
                 os.makedirs(output_path, exist_ok=True)
 

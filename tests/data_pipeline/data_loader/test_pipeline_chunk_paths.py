@@ -1,4 +1,5 @@
 import json
+import os
 import runpy
 import sys
 from hashlib import sha256
@@ -625,6 +626,35 @@ def test_cli_keeps_current_shared_video_owned_by_another_playlist(monkeypatch, r
     assert "botailieu" not in db.get(include=["documents"])["documents"]
 
 
+def test_synchronized_shared_video_edits_preserve_both_snapshots(monkeypatch, tmp_path, refresh_corpus, capsys):
+    db = refresh_corpus.db
+    db.delete(ids=["unrelated"])
+    original = refresh_corpus.data_root / FOLDER / "processed_transcripts" / "video.txt"
+    shared = refresh_corpus.data_root / OTHER_PLAYLIST_ID / "processed_transcripts" / original.name
+    write_json(shared.parents[1] / "metadata.json", {"playlist_id": OTHER_PLAYLIST_ID})
+    shared.parent.mkdir()
+    shared.write_bytes(original.read_bytes())
+    assert run_cli(monkeypatch, "--playlist", OTHER_PLAYLIST_ID) == 0
+
+    artifact = refresh_corpus.artifact
+    second_artifact = artifact.parents[1] / OTHER_PLAYLIST_ID / artifact.name
+    before = [path.read_bytes() for path in (artifact, second_artifact)]
+    indexed = db.get(include=["documents", "metadatas"])
+    edited = write_transcript(refresh_corpus.data_root, "capnhat").read_bytes()
+    shared.write_bytes(edited)
+    write_config(tmp_path, playlists=(PLAYLIST_ID, OTHER_PLAYLIST_ID))
+
+    assert run_cli(monkeypatch) == 1
+
+    error = capsys.readouterr().err
+    for selected, other in ((PLAYLIST_ID, OTHER_PLAYLIST_ID), (OTHER_PLAYLIST_ID, PLAYLIST_ID)):
+        assert f"Lỗi khi xử lý {selected}: Video video có phiên bản chưa xác minh trong playlist {other}" in error
+    assert "xây dựng lại chỉ mục" in error
+    assert [path.read_bytes() for path in (artifact, second_artifact)] == before
+    assert db.get(include=["documents", "metadatas"]) == indexed
+    assert original.read_bytes() == shared.read_bytes() == edited
+
+
 def test_cli_requires_full_refresh_after_interrupted_retirement(monkeypatch, refresh_corpus, capsys):
     from langchain_core.documents import Document
 
@@ -738,7 +768,7 @@ def test_full_retry_retires_same_hash_ocr_free_predecessor(monkeypatch, tmp_path
     ) == OCR_TEXT
 
 
-def test_standalone_chunking_preserves_managed_artifact(monkeypatch, tmp_path, refresh_corpus):
+def test_standalone_chunking_preserves_managed_artifact(monkeypatch, tmp_path, refresh_corpus, capsys):
     artifact = refresh_corpus.artifact
     before = artifact.read_bytes()
     transcript = write_transcript(refresh_corpus.data_root, "bai moi", filename="new")
@@ -748,11 +778,37 @@ def test_standalone_chunking_preserves_managed_artifact(monkeypatch, tmp_path, r
         "video_id": "new", "title": "Bài mới", "url": "https://www.youtube.com/watch?v=new",
     })
     write_json(metadata_path, metadata)
+    second = refresh_corpus.data_root / OTHER_PLAYLIST_ID
+    write_json(second / "metadata.json", {
+        "playlist_id": OTHER_PLAYLIST_ID,
+        "videos": [{"video_id": "standalone", "title": "Bài riêng", "url": "https://www.youtube.com/watch?v=standalone"}],
+    })
+    unmanaged = second / "processed_transcripts" / "standalone.txt"
+    unmanaged.parent.mkdir()
+    unmanaged.write_text("0:00:00 - 0:00:05, bai rieng\n", encoding="utf-8")
     module = "src.data_pipeline.data_loader.file_loader"
     monkeypatch.delitem(sys.modules, module)
 
-    with pytest.raises(ValueError, match="PUQ_CHUNKS_DIR"):
+    listdir = os.listdir
+
+    def managed_first(path):
+        entries = listdir(path)
+        if isinstance(path, (str, os.PathLike)) and Path(path) == Path("artifacts/data"):
+            return sorted(entries, key=lambda name: name != FOLDER)
+        return entries
+
+    with monkeypatch.context() as batch:
+        batch.setattr(os, "listdir", managed_first)
         runpy.run_module(module, run_name="__main__")
+
+    report = capsys.readouterr().out
+    assert f"Lỗi playlist {FOLDER}:" in report
+    assert "PUQ_CHUNKS_DIR" in report
+    assert f"Lỗi playlist {OTHER_PLAYLIST_ID}:" not in report
+    assert artifact.read_bytes() == before
+    exported_unmanaged = artifact.parents[1] / OTHER_PLAYLIST_ID / artifact.name
+    exported = json.loads(exported_unmanaged.read_text(encoding="utf-8"))
+    assert [chunk["page_content"] for chunk in exported] == ["bai rieng"]
 
     export = tmp_path / "export"
     monkeypatch.setenv("PUQ_CHUNKS_DIR", str(export))
