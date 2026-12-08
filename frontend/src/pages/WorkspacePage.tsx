@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { Sparkles, Loader2 } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -344,6 +344,7 @@ export default function WorkspacePage() {
     messages,
     sessions,
     isLoading,
+    chatTurn,
     error,
     clearError,
     sendPrompt,
@@ -357,6 +358,17 @@ export default function WorkspacePage() {
   } = useConversationStore();
 
   const [summaryContext, setSummaryContext] = useState<DiscussionContext | null>(null);
+  const chatInputRef = useRef<HTMLInputElement>(null);
+  const isChatBusy = isLoading || chatTurn === "pending";
+  const errorMessage = error && (canRetryLastFailedPrompt ? `Gửi câu hỏi thất bại. ${error}` : error);
+  let chatAnnouncement = "";
+  if (errorMessage) {
+    chatAnnouncement = canRetryLastFailedPrompt ? `${errorMessage} Chọn Thử lại để gửi lại câu hỏi.` : errorMessage;
+  } else if (isChatBusy) {
+    chatAnnouncement = streamingStatus?.trim() || "Đang tạo câu trả lời...";
+  } else if (chatTurn === "complete") {
+    chatAnnouncement = "Câu trả lời đã sẵn sàng.";
+  }
 
   // Chuyển đổi format sessions sang format sidebar mong muốn
   const historyItems = useMemo(() => {
@@ -465,12 +477,18 @@ export default function WorkspacePage() {
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="flex h-full flex-col"
               >
-                {error ? (
+                <div role="status" aria-atomic="true" className="sr-only">{chatAnnouncement}</div>
+                {errorMessage ? (
                   <div className="mx-6 mt-6 mb-2 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                    <span>Gửi câu hỏi thất bại: {error}</span>
+                    <span>{errorMessage}</span>
                     <div className="flex items-center gap-3">
                       {canRetryLastFailedPrompt ? (
-                        <button type="button" onClick={retryLastFailedPrompt} className="text-red-700 underline">
+                        <button type="button" onClick={(event) => {
+                          if (document.activeElement === event.currentTarget) {
+                            chatInputRef.current?.focus({ preventScroll: true });
+                          }
+                          void retryLastFailedPrompt();
+                        }} className="text-red-700 underline">
                           Thử lại
                         </button>
                       ) : null}
@@ -481,7 +499,7 @@ export default function WorkspacePage() {
                   </div>
                 ) : null}
 
-                <ChatScrollArea key={messages[0]?.id} className="px-6 py-8">
+                <ChatScrollArea key={messages[0]?.id} className="px-6 py-8" busy={isChatBusy}>
                   {summaryContext ? (
                     <div className="mx-auto max-w-4xl mb-4 rounded-xl border border-cyan-200 bg-cyan-50/50 p-4 text-sm text-cyan-900 shadow-sm backdrop-blur-sm">
                       <div className="flex items-center gap-2 mb-1">
@@ -498,7 +516,8 @@ export default function WorkspacePage() {
                 </ChatScrollArea>
                 <div className="w-full max-w-4xl mx-auto px-6 pb-8 pt-2">
                   <ChatInput
-                    disabled={isLoading}
+                    inputRef={chatInputRef}
+                    disabled={isChatBusy}
                     onSubmit={sendPrompt}
                     contextPill={summaryContext}
                     onClearContextPill={() => setSummaryContext(null)}
