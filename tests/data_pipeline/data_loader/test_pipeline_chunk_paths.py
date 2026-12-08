@@ -1212,8 +1212,11 @@ def test_spellcheck_keeps_original_batch_when_caption_timing_changes(monkeypatch
     assert result.splitlines() == lines[:20] + [line.replace("cach viet", "cách viết") for line in lines[20:]]
 
 
+@pytest.mark.parametrize("timestamp_field", ["pts", "pkt_pts"])
 @pytest.mark.parametrize(("ticks", "expected"), [([0, 40, 80], 0.08), ([0, 40, 95], 0.095)])
-def test_frame_probe_reads_canonical_media_without_writing_sidecar(monkeypatch, tmp_path, ticks, expected):
+def test_frame_probe_reads_canonical_media_without_writing_sidecar(
+    monkeypatch, tmp_path, ticks, expected, timestamp_field,
+):
     from src.data_pipeline.data_loader import video_downloader
 
     video = tmp_path / FOLDER / "video.mp4"
@@ -1226,7 +1229,7 @@ def test_frame_probe_reads_canonical_media_without_writing_sidecar(monkeypatch, 
     def probe(command, **kwargs):
         assert Path(command[-1]) == video
         return SimpleNamespace(stderr="", stdout=json.dumps({
-            "streams": [{"time_base": "1/1000"}], "frames": [{"pts": tick} for tick in ticks],
+            "streams": [{"time_base": "1/1000"}], "frames": [{timestamp_field: tick} for tick in ticks],
         }))
 
     monkeypatch.setattr(video_downloader.subprocess, "run", probe)

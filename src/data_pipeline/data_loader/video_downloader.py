@@ -56,12 +56,12 @@ class VideoDownloader:
             try:
                 probe = subprocess.run(
                     ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_streams",
-                     "-show_entries", "stream=time_base:frame=pts", "-of", "json", str(v_path)],
+                     "-show_entries", "stream=time_base:frame=pts,pkt_pts", "-of", "json", str(v_path)],
                     check=True, capture_output=True, text=True,
                 )
                 data = json.loads(probe.stdout)
                 time_base = Fraction(data["streams"][0]["time_base"])
-                ticks = [frame["pts"] for frame in data["frames"]]
+                ticks = [frame["pts"] if "pts" in frame else frame["pkt_pts"] for frame in data["frames"]]
                 if (
                     probe.stderr or time_base <= 0 or not ticks or ticks[0] != 0
                     or not all(type(tick) is int for tick in ticks)
