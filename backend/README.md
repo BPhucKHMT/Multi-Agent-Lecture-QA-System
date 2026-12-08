@@ -47,7 +47,7 @@ backend/
 │   ├── db/
 │   │   ├── __init__.py
 │   │   ├── README.md
-│   │   ├── session.py        # SQLAlchemy async DB session
+│   │   ├── session.py        # SQLAlchemy DB session đồng bộ
 │   │   └── redis.py          # Redis client
 │   ├── models/
 │   │   ├── __init__.py
@@ -72,7 +72,7 @@ backend/
 ## Dependencies chính
 
 - FastAPI 0.115.0 + uvicorn
-- SQLAlchemy 2.0 + asyncpg + Alembic (PostgreSQL)
+- SQLAlchemy 2.0 + psycopg2 + Alembic (PostgreSQL)
 - redis 5.1.1
 - python-jose + passlib (JWT + bcrypt)
 - pydantic 2.9.2 + pydantic-settings
@@ -84,7 +84,7 @@ backend/
 
 | Endpoint | Mô tả |
 |---|---|
-| `POST /api/v1/auth/register` | Đăng ký user mới |
+| `POST /api/v1/auth/register` | Trả `201 Created` khi tạo tài khoản. Trả `409 Conflict` nếu email hoặc tên đăng nhập đã được sử dụng, kể cả khi yêu cầu đăng ký gửi đồng thời. Trường `detail` cho biết trường bị trùng. |
 | `POST /api/v1/auth/login` | Đăng nhập, nhận access + refresh token |
 | `POST /api/v1/auth/refresh` | Làm mới access token |
 | `POST /api/v1/auth/logout` | Đăng xuất |
