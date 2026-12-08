@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { X } from "lucide-react";
 
 type AppSection = "chatspace" | "summaryhub";
 
@@ -15,6 +16,7 @@ type ConversationSidebarProps = {
   historyItems: HistoryItem[];
   onNewConversation: () => void;
   onSelectConversation: (id: string) => void;
+  onClose?: () => void;
 };
 
 function SidebarSparkIcon() {
@@ -38,7 +40,7 @@ function NavigationButton({
     <button
       type="button"
       onClick={onClick}
-      className={`relative flex w-full items-center rounded-xl px-4 py-3 text-left text-[15px] font-semibold transition-all duration-300 active:scale-[0.97] focus:outline-none ${
+      className={`relative flex w-full items-center rounded-xl px-4 py-3 text-left text-[15px] font-semibold transition-all duration-300 active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600 ${
         active ? "text-slate-900 font-bold" : "text-slate-500 hover:text-slate-800"
       }`}
     >
@@ -64,9 +66,10 @@ export default function ConversationSidebar({
   historyItems,
   onNewConversation,
   onSelectConversation,
+  onClose,
 }: ConversationSidebarProps) {
   return (
-    <aside className="flex h-screen w-[340px] flex-col border-r border-slate-200/60 bg-white/30 p-6 backdrop-blur-2xl">
+    <aside className="flex h-full w-full flex-col border-r border-slate-200/60 bg-white/30 p-4 backdrop-blur-2xl sm:p-6">
       <div className="mb-6 flex items-center gap-3">
         <div className="grid h-9 w-9 place-items-center rounded-xl bg-teal-600 shadow-sm">
           <SidebarSparkIcon />
@@ -75,6 +78,16 @@ export default function ConversationSidebar({
           <p className="font-['Plus_Jakarta_Sans',sans-serif] text-base font-bold text-slate-900">Không gian PUQ</p>
           <p className="text-xs text-slate-500">ID: {conversationId.slice(0, 8)}</p>
         </div>
+        {onClose && (
+          <button
+            type="button"
+            aria-label="Đóng điều hướng"
+            onClick={onClose}
+            className="ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600 transition hover:bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600"
+          >
+            <X aria-hidden="true" className="h-5 w-5" />
+          </button>
+        )}
       </div>
 
       <div className="space-y-1.5 border-b border-slate-200/50 pb-5">

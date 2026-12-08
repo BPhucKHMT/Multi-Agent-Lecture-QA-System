@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -18,12 +18,35 @@ type MarkdownRendererProps = {
 };
 
 const CodeBlock = ({ language, value }: { language: string; value: string }) => {
-  const [copied, setCopied] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    phase: 'idle' | 'copying' | 'copied' | 'failed';
+  }>({ phase: 'idle' });
+  const copying = copyFeedback.phase === 'copying';
+  const copied = copyFeedback.phase === 'copied';
+  const copyFailed = copyFeedback.phase === 'failed';
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  useEffect(() => {
+    if (copyFeedback.phase !== 'copied') return;
+    const timeout = window.setTimeout(() => setCopyFeedback({ phase: 'idle' }), 2000);
+    return () => window.clearTimeout(timeout);
+  }, [copyFeedback]);
+
+  const handleCopy = async () => {
+    if (copying) return;
+
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) {
+      setCopyFeedback({ phase: 'failed' });
+      return;
+    }
+
+    setCopyFeedback({ phase: 'copying' });
+    try {
+      await clipboard.writeText(value);
+      setCopyFeedback({ phase: 'copied' });
+    } catch {
+      setCopyFeedback({ phase: 'failed' });
+    }
   };
 
   const isOutput = language === 'output';
@@ -68,8 +91,11 @@ const CodeBlock = ({ language, value }: { language: string; value: string }) => 
         </div>
 
         <button
+          type="button"
+          aria-label="Sao chép mã"
+          aria-disabled={copying}
           onClick={handleCopy}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-400 transition-all hover:bg-white/5 hover:text-white active:scale-95"
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-400 transition-all hover:bg-white/5 hover:text-white active:scale-95 aria-disabled:cursor-wait"
         >
           {copied ? (
             <>
@@ -79,14 +105,20 @@ const CodeBlock = ({ language, value }: { language: string; value: string }) => 
           ) : (
             <>
               <Copy className="h-3 w-3" />
-              <span>Sao chép</span>
+              <span>{copying ? 'Đang sao chép…' : 'Sao chép'}</span>
             </>
           )}
         </button>
       </div>
 
+      <p role="status" className={copyFailed ? 'px-4 pt-3 text-xs text-rose-300' : 'sr-only'}>
+        {copyFailed
+          ? 'Không thể sao chép. Hãy chọn đoạn mã để sao chép thủ công.'
+          : copied ? 'Đã sao chép!' : ''}
+      </p>
+
       {/* Content */}
-      <div className="p-1">
+      <div className="select-text p-1">
         <SyntaxHighlighter
           language={isTerminal ? 'text' : (language || 'text')}
           style={vscDarkPlus}
