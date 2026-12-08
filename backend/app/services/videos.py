@@ -8,9 +8,13 @@ import os
 import re
 import unicodedata
 import uuid
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
+from urllib.parse import parse_qs
+
+from pydantic import AnyHttpUrl, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -34,67 +38,133 @@ def _stable_video_uuid(key: str) -> uuid.UUID:
     return uuid.uuid5(_VIDEO_ID_NAMESPACE, key)
 
 
-def _optional_url(value: str | None) -> str | None:
-    normalized = (value or "").strip()
-    return normalized or None
+def _video_id(value: object) -> str | None:
+    if isinstance(value, str):
+        value = value.strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            return value
+    return None
+
+
+def _video_url(value: object) -> AnyHttpUrl | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not re.match(r"https?://[^/]", value, re.IGNORECASE):
+        return None
+    if re.search(r"[\s\\\x00-\x1f\x7f]", value):
+        return None
+    try:
+        url = AnyHttpUrl(value)
+    except ValidationError:
+        return None
+    return url if url.username is None and url.password is None else None
+
+
+def _source_key(video_id: str | None, url: AnyHttpUrl | None, title: str) -> tuple[str, str]:
+    if video_id:
+        return "video", video_id
+    if url is None:
+        return "legacy", title
+
+    path = url.path or ""
+    if url.host == "youtu.be":
+        video_id = _video_id(path.removeprefix("/"))
+    elif url.host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        if path == "/watch":
+            values = parse_qs(url.query or "").get("v", [])
+            if len(values) == 1:
+                video_id = _video_id(values[0])
+        else:
+            match = re.fullmatch(r"/(?:embed|shorts|live)/([^/]+)", path)
+            if match:
+                video_id = _video_id(match[1])
+    return ("video", video_id) if video_id else ("url", str(url))
 
 
 @lru_cache(maxsize=1)
-def _build_video_index() -> List[Dict[str, Any]]:
+def _build_video_index() -> list[dict[str, Any]]:
     videos_dir = os.getenv("PUQ_VIDEOS_DIR", "artifacts/videos")
     videos_root = Path(videos_dir)
     if not videos_root.exists() or not videos_root.is_dir():
         logger.warning(f"Thư mục videos không tồn tại: {videos_root}")
         return []
 
-    deduped: Dict[str, Dict[str, Any]] = {}
+    deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     # Chế độ chỉ đọc từ metadata.json (Không quét file vật lý để tiết kiệm tài nguyên)
     for metadata_file in videos_root.glob("*/metadata.json"):
         course_name = metadata_file.parent.name
         try:
             payload = json_lib.loads(metadata_file.read_text(encoding="utf-8"))
-        except Exception as e:
-            logger.error(f"Lỗi đọc metadata tại {metadata_file}: {e}")
+        except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+            logger.warning(
+                "Lỗi đọc metadata tại %s: %s", metadata_file, type(exc).__name__
+            )
             continue
 
-        for video in payload.get("videos", []):
-            title = str(video.get("title", "")).strip()
-            video_id = str(video.get("video_id", "")).strip()
-            video_url = str(video.get("url", "")).strip()
-            if not title:
+        videos = payload.get("videos") if isinstance(payload, dict) else None
+        if not isinstance(videos, list):
+            logger.warning("Danh sách video không hợp lệ tại %s", metadata_file)
+            continue
+
+        skipped = 0
+        for video in videos:
+            raw_title = video.get("title") if isinstance(video, dict) else None
+            title = raw_title.strip() if isinstance(raw_title, str) else ""
+            normalized_title = _normalize_video_title(title)
+            if not normalized_title or re.search(r"[\ud800-\udfff]", normalized_title):
+                skipped += 1
                 continue
 
-            normalized_title = _normalize_video_title(title)
-            # Khóa duy nhất để tránh trùng lặp: course::title
-            dedupe_key = f"{course_name.lower()}::{_normalize_text(normalized_title)}"
-            stable_id = _stable_video_uuid(dedupe_key)
+            video_id = _video_id(video.get("video_id"))
+            parsed_url = _video_url(video.get("url"))
+            video_url = str(parsed_url) if parsed_url is not None else None
+            identity = (course_name, *_source_key(video_id, parsed_url, title))
+            # Ưu tiên bản sao có ID nguồn và URL hợp lệ, kể cả khi đảo thứ tự metadata.
+            rank = (video_id is None, video_url is None, normalized_title, video_url or "")
+            if identity in deduped and deduped[identity]["_rank"] <= rank:
+                continue
+
             thumbnail_url = (
-                f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" if video_id else ""
+                f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" if video_id else None
             )
 
-            deduped[dedupe_key] = {
-                "id": stable_id,
-                "video_id": video_id or None,
+            deduped[identity] = {
+                "video_id": video_id,
                 "title": normalized_title,
-                "course": course_name or None,
-                "thumbnail_url": _optional_url(thumbnail_url),
-                "video_url": _optional_url(video_url),
+                "course": course_name,
+                "thumbnail_url": thumbnail_url,
+                "video_url": video_url,
                 "file_name": None,  # Không dùng file local
                 "relative_path": None,
                 "file_size_mb": None,
+                "_rank": rank,
+                "_legacy_key": f"{course_name.lower()}::{_normalize_text(normalized_title)}",
                 "_search_key": _normalize_text(
-                    f"{normalized_title} {course_name} {video_id}"
+                    f"{normalized_title} {course_name} {video_id or ''}"
                 ),
             }
 
+        if skipped:
+            logger.warning(
+                "Bỏ qua %d bản ghi video không hợp lệ tại %s", skipped, metadata_file
+            )
+
+    legacy_counts = Counter(item["_legacy_key"] for item in deduped.values())
+    for identity, item in deduped.items():
+        # Giữ UUID cũ khi khóa theo tiêu đề chỉ trỏ tới một video.
+        legacy_key = item["_legacy_key"]
+        key = legacy_key if legacy_counts[legacy_key] == 1 else json_lib.dumps(identity)
+        item["id"] = _stable_video_uuid(key)
+
     return sorted(
         deduped.values(),
-        key=lambda item: (item["course"].lower(), item["title"].lower()),
+        key=lambda item: (item["course"].lower(), item["title"].lower(), item["id"]),
     )
 
 
-def list_videos(query: str = "", page: int = 1, page_size: int = 20) -> Dict[str, Any]:
+def list_videos(query: str = "", page: int = 1, page_size: int = 20) -> dict[str, Any]:
     all_videos = _build_video_index()
     safe_page = max(1, page)
     safe_page_size = max(1, min(page_size, 100))
