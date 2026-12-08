@@ -30,7 +30,10 @@ role = "user"      -> question
 role = "assistant" -> response
 ```
 
-Nhờ vậy PostgreSQL luôn giữ lịch sử đầy đủ, kể cả khi Redis cache hit.
+Migration [thêm mã lượt chat](../../alembic/versions/c762d4742a3e_add_chat_turn_id.py)
+cho phép dòng cũ để trống `turn_id` và đảm bảo mỗi vai trò chỉ có một dòng
+cho mỗi lượt trong hội thoại của một người dùng.
+Xem [luồng chat](../services/README.md#chat-service) để biết cách lưu cặp hỏi đáp.
 
 ---
 

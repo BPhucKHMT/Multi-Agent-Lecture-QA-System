@@ -28,14 +28,7 @@ fetch/EventSource/stream parser
 FastAPI backend
 ```
 
-Chat streaming cần parse SSE event:
-
-- `status`;
-- `token`;
-- `context`;
-- `metadata`;
-- `error`;
-- `[DONE]`.
+Parser trong `chat.ts` xử lý [các frame SSE của API chat](../../../backend/README.md#chat-streaming-contract).
 
 ### Làm mới phiên đăng nhập
 

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 import uuid
 
-from sqlalchemy import ForeignKey, String, Boolean, DateTime, Text, JSON, BigInteger
+from sqlalchemy import ForeignKey, Index, String, Boolean, DateTime, Text, JSON, BigInteger
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -70,10 +70,15 @@ class UserSession(Base):
 class ChatHistory(Base):
     """Lưu trữ lịch sử hội thoại của user."""
     __tablename__ = "chat_history"
+    __table_args__ = (
+        Index("uq_chat_history_turn_role", "user_id", "session_id", "turn_id", "role", unique=True),
+        Index("ix_chat_history_user_session_recent", "user_id", "session_id", "created_at", "id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     session_id: Mapped[str] = mapped_column(String(100), index=True)  # Nhóm các tin nhắn theo conversation
+    turn_id: Mapped[Optional[str]] = mapped_column(String(100))
     role: Mapped[str] = mapped_column(String(20))  # 'user' | 'assistant'
     content: Mapped[str] = mapped_column(Text, nullable=False)
     agent_type: Mapped[Optional[str]] = mapped_column(String(50))  # 'rag' | 'coding' | 'math' | 'direct'

@@ -2,11 +2,11 @@ import { timestampToSeconds } from "./timestamp";
 
 export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
   const matches = [...text.matchAll(/\[(\d+)\]/g)];
-  
+
   // Deduplicate by index
   const uniqueIndices = new Set<number>();
   const uniqueMatches: { index: number, marker: string }[] = [];
-  
+
   for (const match of matches) {
     const index = Number(match[1]);
     if (!uniqueIndices.has(index)) {
@@ -112,7 +112,7 @@ export function buildCitationItems(text: string, metadata: CitationMetadata): Ci
   // Deduplicate by index
   const uniqueIndices = new Set<number>();
   const uniqueMatches: { index: number, marker: string }[] = [];
-  
+
   for (const match of matches) {
     const index = Number(match[1]);
     if (!uniqueIndices.has(index)) {

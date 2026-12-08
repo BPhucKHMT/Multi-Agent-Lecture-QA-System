@@ -43,12 +43,11 @@ backend/
 │   │   └── cache/
 │   │       ├── __init__.py
 │   │       ├── README.md
-│   │       ├── prewarm.py    # Cache prewarming on startup
 │   │       └── semantic.py   # Semantic cache logic (Redis)
 │   ├── db/
 │   │   ├── __init__.py
 │   │   ├── README.md
-│   │   ├── session.py        # SQLAlchemy async DB session
+│   │   ├── session.py        # SQLAlchemy DB session đồng bộ
 │   │   └── redis.py          # Redis client
 │   ├── models/
 │   │   ├── __init__.py
@@ -73,7 +72,7 @@ backend/
 ## Dependencies chính
 
 - FastAPI 0.115.0 + uvicorn
-- SQLAlchemy 2.0 + asyncpg + Alembic (PostgreSQL)
+- SQLAlchemy 2.0 + psycopg2 + Alembic (PostgreSQL)
 - redis 5.1.1
 - python-jose + passlib (JWT + bcrypt)
 - pydantic 2.9.2 + pydantic-settings
@@ -85,39 +84,74 @@ backend/
 
 | Endpoint | Mô tả |
 |---|---|
-| `POST /api/v1/auth/register` | Đăng ký user mới |
+| `POST /api/v1/auth/register` | Trả `201 Created` khi tạo tài khoản. Trả `409 Conflict` nếu email hoặc tên đăng nhập đã được sử dụng, kể cả khi yêu cầu đăng ký gửi đồng thời. Trường `detail` cho biết trường bị trùng. |
 | `POST /api/v1/auth/login` | Đăng nhập, nhận access + refresh token |
 | `POST /api/v1/auth/refresh` | Làm mới access token |
 | `POST /api/v1/auth/logout` | Đăng xuất |
-| `POST /api/v1/chat/stream` | Stream chat SSE (status, token, context, metadata) |
+| `POST /api/v1/chat/stream` | Stream phản hồi chat qua SSE |
+| `GET /api/v1/chat/history` | Đọc lịch sử của một hội thoại |
+| `GET /api/v1/chat/sessions` | Liệt kê hội thoại theo hoạt động gần nhất |
 | `GET /api/v1/videos` | Danh sách video bài giảng |
+| `POST /api/v1/videos/summary` | Tóm tắt video bài giảng. Xem hợp đồng API tại `/docs`. |
 
 ---
 
 ## Chat streaming contract
 
-Backend gửi SSE events về frontend:
+Để thử lại an toàn, gửi cùng `conversation_id`, `user_message` và `turn_id`.
+Khi gửi `turn_id`, request phải có `conversation_id`. Client cũ có thể
+bỏ `turn_id`. Nếu cũng bỏ `conversation_id`, server tạo mã hội thoại mới. Xem
+[ChatRequest](app/schemas/api.py) và [luồng xử lý chat](app/services/README.md#chat-service).
 
-```json
-{"type":"status","status":"Đang truy hồi tri thức..."}
-{"type":"token","content":"Nội dung trả lời..."}
-{"type":"context","docs":[...]}
-{"type":"metadata","conversation_id":"...","response":{...}}
-{"type":"error","content":"..."}
-{"type":"[DONE]"}
+Mỗi frame SSE có dòng `data:` và kết thúc bằng một dòng trống. Các frame
+`status`, `token` và `context` có thể xen kẽ. Một luồng thành công có đúng
+một frame `metadata` hợp lệ theo sau bởi `data: [DONE]`.
+
+```text
+data: {"type":"metadata","conversation_id":"...","response":{"type":"direct","text":"Chào bạn!"}}
+
+data: [DONE]
+
 ```
+
+Khi xử lý thất bại, backend gửi frame JSON `{"type":"error","content":"..."}`
+rồi gửi `[DONE]`. Nếu luồng kết thúc trước khi nhận đủ metadata hợp lệ và
+`[DONE]`, client coi lượt chat là thất bại.
+
+`GET /api/v1/chat/history?session_id=...` trả tối đa 50 tin nhắn mới nhất của
+hội thoại thuộc người dùng hiện tại theo thứ tự đọc. Nếu bỏ `session_id`,
+API chọn hội thoại có hoạt động gần nhất. Response tuân theo
+[ChatHistoryEntry](app/schemas/api.py).
+
+`GET /api/v1/chat/sessions` trả tối đa 20 hội thoại theo hoạt động gần nhất.
+Tiêu đề và `created_at` lấy từ tin nhắn đầu tiên của mỗi hội thoại.
 
 ---
 
 ## Chạy backend
 
-```powershell
-# Backend import trực tiếp AI engine; cài đủ dependencies CPU từ thư mục gốc.
-pip install -r requirements.cpu.txt
+Cấu hình `JWT_SECRET` trước khi chạy API. [Hướng dẫn chạy trực tiếp](../README.md#step-2-configure-environment-variables)
 
-# Chạy dev server
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+Khi khởi động, API yêu cầu `JWT_SECRET` ký và xác minh được JWT với
+`JWT_ALGORITHM`. API từ chối giá trị trống, giá trị giữ chỗ và khóa mẫu đã
+công khai. Với HMAC, `HS256`, `HS384` và `HS512` cần khóa bí mật dài tối thiểu
+lần lượt 32, 48 và 64 byte khi mã hóa UTF-8. API từ chối khóa công khai ở
+định dạng PEM hoặc SSH và chứng chỉ X.509 ở dạng PEM hoặc DER mã hóa Base64
+khi dùng HMAC.
+
+Khi thay khóa ký, access token và refresh token đã cấp bằng khóa cũ mất hiệu
+lực. Người dùng cần đăng nhập lại.
+
+Backend import trực tiếp AI engine. Cài dependencies CPU từ thư mục gốc
+bằng `pip install -r requirements.cpu.txt`, sau đó làm theo hướng dẫn
+[chạy migration](../README.md#step-3-run-database-migrations) và
+[khởi động backend](../README.md#step-4-run-the-services).
+
+### Prewarm
+
+Backend nhận request trong khi RAG prewarm chạy nền. Prewarm tạo embedding cục bộ cho một truy vấn Chroma rồi chấm một cặp truy vấn và tài liệu bằng reranker cục bộ. Nếu prewarm lỗi, backend ghi log và tiếp tục nhận request. Khi shutdown, worker kiểm tra tín hiệu dừng giữa các bước prewarm RAG.
+
+Xem [cách lấy tài nguyên RAG trong request](../src/rag_core/README.md#tài-nguyên-rag-dùng-chung).
 
 ---
 
@@ -125,7 +159,8 @@ python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
 - Alembic quản lý migrations trong `backend/alembic/`.
-- Redis chỉ là cache; mất Redis thì rebuild từ DB bằng prewarm.
+- [Khôi phục cache chat và quyền Redis](app/core/cache/README.md#vòng-đời-và-quyền-redis).
+- Xem [các chức năng dùng Redis](app/db/README.md#redis).
 
 ---
 

@@ -3,7 +3,9 @@ import torch
 import re
 from pathlib import Path
 from typing import Dict, Any
+from src.data_pipeline.combine_content import read_ocr_frames
 from .llm_utils import correct_ocr_text
+from .utils import atomic_write, keyframe_path, read_keyframe
 
 class OCRProcessor:
     """OCR keyframes bằng EasyOCR + advanced cleaning."""
@@ -41,20 +43,10 @@ class OCRProcessor:
             
         return text.strip()
 
-    def process_image(self, img_path: str) -> str:
+    def process_image(self, img) -> str:
         """OCR một ảnh."""
         self._load_reader()
-        # OCR with Unicode path support
-        import numpy as np
-        import cv2
-        with open(img_path, "rb") as f:
-            img_array = np.frombuffer(f.read(), np.uint8)
-            img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-        
-        if img is not None:
-            results = self.reader.readtext(img)
-        else:
-            results = []
+        results = self.reader.readtext(img)
         texts = [res[1] for res in results if res[2] > 0.4]
         full_text = " ".join(texts)
         cleaned_text = self.clean_ocr_text(full_text)
@@ -69,7 +61,9 @@ class OCRProcessor:
             
         return cleaned_text
 
-    def process_playlist(self, keyframe_root: str, folder_name: str, video_info: Dict[str, Any]) -> Dict[str, Any]:
+    def process_playlist(
+        self, keyframe_root: str, folder_name: str, frame_times: dict[str, dict[int, float]],
+    ) -> Dict[str, Any]:
         """Process playlist."""
         keyframe_dir = Path(keyframe_root) / folder_name
         output_dir = self.output_root / folder_name
@@ -77,55 +71,40 @@ class OCRProcessor:
         
         results = {"total_ocr_files": 0, "processed_videos": 0}
         
-        # Duyệt qua từng folder video ID
-        for v_folder in keyframe_dir.iterdir():
-            if not v_folder.is_dir(): continue
-            
-            video_id = v_folder.name
+        for video_id, timestamps in sorted(frame_times.items()):
+            v_folder = keyframe_dir / video_id
             out_json = output_dir / f"{video_id}.json"
-            
-            if out_json.exists():
+
+            if not timestamps:
+                continue
+            try:
+                read_ocr_frames(out_json, timestamps)
+            except (OSError, ValueError, TypeError, KeyError, ArithmeticError):
+                pass
+            else:
                 continue
                 
             print(f"📖 Đang OCR video: {video_id}")
             ocr_data = []
-            # Tìm tất cả định dạng ảnh phổ biến
-            img_files = []
-            for ext in ("*.webp", "*.jpg", "*.png", "*.jpeg"):
-                img_files.extend(list(v_folder.glob(ext)))
-            img_files = sorted(img_files)
-            
-            # Lấy FPS để tính timestamp
-            # Cần map video_id với video_name trong video_info.json
-            v_info = None
-            for v_name, info in video_info.items():
-                if video_id in v_name:
-                    v_info = info
+            for frame_idx in sorted(timestamps):
+                img = read_keyframe(keyframe_path(v_folder, frame_idx))
+                if img is None:
+                    print(f"⚠️ Không đọc được keyframe {frame_idx} của video {video_id}.")
                     break
-            
-            fps = v_info["fps"] if v_info else 30.0 # fallback
-            
-            for img in img_files:
-                try:
-                    frame_idx = int(img.stem)
-                except ValueError:
-                    frame_idx = 0
-                    
-                text = self.process_image(str(img))
+                text = self.process_image(img)
                 if len(text) >= 2: # Giảm ngưỡng tối thiểu để không bỏ lỡ từ ngắn (ví dụ: Vũ Liz)
-                    timestamp_sec = frame_idx / fps
+                    timestamp_sec = timestamps[frame_idx]
                     ocr_data.append({
                         "frame_idx": frame_idx,
                         "timestamp": self._format_timestamp(timestamp_sec),
                         "timestamp_s": timestamp_sec,
                         "text": text
                     })
-            
-            with open(out_json, "w", encoding="utf-8") as f:
-                json.dump(ocr_data, f, indent=2, ensure_ascii=False)
-            
-            results["total_ocr_files"] += 1
-            results["processed_videos"] += 1
+            else:
+                atomic_write(out_json, json.dumps(ocr_data, indent=2, ensure_ascii=False).encode("utf-8"))
+
+                results["total_ocr_files"] += 1
+                results["processed_videos"] += 1
             
         return results
 

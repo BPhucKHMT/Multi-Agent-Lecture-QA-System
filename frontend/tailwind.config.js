@@ -90,5 +90,6 @@ export default {
   },
   plugins: [
     require('@tailwindcss/typography'),
+    ({ addVariant }) => addVariant("summary-split", "@media (min-width: 1024px) and (min-height: 600px)"),
   ],
 };

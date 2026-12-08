@@ -5,6 +5,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -13,6 +14,9 @@ sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
 from backend.app import main
 from src.shared.metrics import CHAT_ACTIVE, CHAT_REQUESTS
+
+
+pytestmark = pytest.mark.usefixtures("jwt_secret")
 
 
 def _free_port() -> int:
@@ -48,12 +52,13 @@ async def _wait_for_scrape(port: int) -> str:
 
 
 def _patch_lightweight_startup(monkeypatch) -> None:
+    monkeypatch.setattr(main.resource_manager, "_request_loads_stop", Event())
     monkeypatch.setattr(main.Base.metadata, "create_all", lambda *args, **kwargs: None)
     monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", False)
     monkeypatch.setattr(main, "initialize_langfuse", lambda: None)
     monkeypatch.setattr(
         "src.rag_core.resource_manager.prewarm_all_resources",
-        lambda: None,
+        lambda _stop: None,
     )
 
 

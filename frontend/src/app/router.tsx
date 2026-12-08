@@ -1,9 +1,13 @@
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, Outlet } from "react-router-dom";
 import MainLayout from "./layouts/MainLayout";
 import LoginPage from "../pages/LoginPage";
 import RegisterPage from "../pages/RegisterPage";
 import GatewayPage from "../pages/GatewayPage";
-import WorkspacePage from "../pages/WorkspacePage";
+import WorkspacePage from "../pages/WorkspaceRoute";
+
+function RequireSession() {
+  return localStorage.getItem("access_token") ? <Outlet /> : <Navigate to="/login" replace />;
+}
 
 export function AppRouter() {
   return (
@@ -12,9 +16,11 @@ export function AppRouter() {
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
-        <Route path="/gateway" element={<GatewayPage />} />
-        <Route path="/workspace/:section" element={<WorkspacePage />} />
-        <Route path="/workspace" element={<Navigate to="/workspace/chatspace" replace />} />
+        <Route element={<RequireSession />}>
+          <Route path="/gateway" element={<GatewayPage />} />
+          <Route path="/workspace/:section" element={<WorkspacePage />} />
+          <Route path="/workspace" element={<Navigate to="/workspace/chatspace" replace />} />
+        </Route>
         {/* Catch-all redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Route>

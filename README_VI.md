@@ -36,8 +36,19 @@ pipeline-gpu -> Data pipeline GPU, chạy khi cần ingest dữ liệu bằng GP
 Copy-Item .env.example .env
 ```
 
-Sau đó điền `myAPIKey`, `DATABASE_URL`, `JWT_SECRET`, `REDIS_URL`. Nếu dùng
-monitoring, đặt thêm `GRAFANA_ADMIN_PASSWORD` đủ mạnh trong `.env`; chạy
+Sau đó điền `myAPIKey`, `DATABASE_URL` và `REDIS_URL`. Dùng Docker để tạo
+khóa `JWT_SECRET` bắt buộc cho `HS256` mặc định.
+
+```powershell
+docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Bỏ dấu `#` ở dòng `JWT_SECRET` trong `.env` ở thư mục gốc rồi điền khóa vừa tạo.
+Nếu đã có stack, chạy lại `.\dev.ps1 up` với cùng tùy chọn hoặc chạy lại lệnh
+Compose `up -d` với cùng các tệp cấu hình và profile để tạo lại container API
+với biến môi trường mới. [Docker Compose `up`](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+Nếu dùng monitoring, đặt thêm `GRAFANA_ADMIN_PASSWORD` đủ mạnh trong `.env`; chạy
 `-NoMonitoring` thì không cần. `.env` không được Git theo dõi. Trên Windows,
 cài `windows_exporter` native (cổng 9182) rồi đặt
 `PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` để theo dõi CPU/RAM host;
@@ -55,6 +66,8 @@ PowerShell dùng một lệnh gốc để chọn CPU + frontend + Redis + monito
 .\dev.ps1 logs api-cpu       # theo dõi log API; bỏ tên service để xem tất cả
 .\dev.ps1 down               # dừng toàn bộ project, giữ data volumes
 ```
+
+Xem [cách nâng cấp stack CPU với PostgreSQL đã có dữ liệu](README.md#2-run-the-local-cpu-stack).
 
 Grafana: http://127.0.0.1:3001 (tài khoản trong `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
@@ -94,6 +107,7 @@ Cần NVIDIA GPU và Docker GPU runtime. Dừng stack CPU trước
 ```
 
 Thêm `-NoMonitoring` vào mỗi lệnh nếu không cần Prometheus/Grafana.
+Xem [cách nâng cấp stack GPU đang chạy](README.md#3-run-the-local-gpu-stack).
 
 Image GPU đã test build local:
 
@@ -116,6 +130,8 @@ docker compose --profile pipeline-gpu run --rm pipeline-gpu
 ```
 
 Pipeline image chứa OCR/Whisper/video dependencies nặng, được tách riêng khỏi image deploy API.
+
+Để cập nhật corpus đã index, xem [hướng dẫn làm mới transcript và chuyển API](src/data_pipeline/README.md#3-làm-mới-transcript-đã-index).
 
 ### 5. Chạy Python tests trong virtual environment local
 
@@ -194,16 +210,11 @@ Mở file `.env` và cập nhật các thông số cần thiết:
 - `DATABASE_URL`: Connection string đến PostgreSQL database của bạn (ví dụ: `postgresql://postgres:password@localhost:5432/rag_qabot`)
 - `myAPIKey`: OpenAI API key của bạn
 - `REDIS_URL`: URL kết nối tới Redis của bạn (ví dụ: `redis://localhost:6379/0`)
+- `JWT_SECRET`: [Tạo và cấu hình khóa khi chạy API trực tiếp](README.md#step-2-configure-environment-variables).
 
 ### Bước 3: Chạy Database Migration
 
-Áp dụng database schema vào PostgreSQL của bạn bằng Alembic:
-
-```powershell
-cd backend
-alembic upgrade head
-cd ..
-```
+Làm theo [hướng dẫn chạy Alembic từ thư mục gốc](README.md#step-3-run-database-migrations) trước khi khởi động backend.
 
 ### Bước 4: Khởi chạy các dịch vụ
 
@@ -233,7 +244,7 @@ Bây giờ bạn có thể truy cập giao diện ứng dụng tại: `http://lo
 
 ## Tính năng chính
 
-- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng.
+- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng. Xem [cách thử lại khi phản hồi bị gián đoạn](README.md#key-features).
 - **Citation video**: trả link/timestamp nguồn khi có context phù hợp.
 - **Multi-Agent Supervisor**: tự route sang tutor, coding, math, quiz hoặc direct.
 - **Math Agent**: dùng SymPy để tính toán rồi trình bày lại bằng LaTeX.
@@ -262,7 +273,7 @@ final_project/
 │   │   │       ├── router.py       # API v1 router
 │   │   │       └── endpoints/      # auth, chat, videos, schemas
 │   │   ├── core/       # Config, security, Redis semantic cache
-│   │   │   └── cache/   # prewarm, semantic cache logic
+│   │   │   └── cache/   # Semantic cache cho chat
 │   │   ├── db/         # PostgreSQL session, Redis client
 │   │   ├── models/     # SQLAlchemy User model
 │   │   ├── schemas/    # Pydantic schemas
@@ -397,7 +408,7 @@ Copy `.env.example` thành `.env`, rồi điền các biến thực tế.
 | Biến | Mục đích |
 |---|---|
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
-| `JWT_SECRET` | Secret ký access/refresh token |
+| `JWT_SECRET` | [Yêu cầu đối với khóa ký JWT](backend/README.md#chạy-backend) |
 | `myAPIKey` | OpenAI API key cho LLM/embedding |
 | `OPENAI_MODEL` | Model chat chính |
 | `REDIS_URL` | Redis Stack URL, mặc định `redis://localhost:6379/0` |
@@ -411,25 +422,7 @@ Copy `.env.example` thành `.env`, rồi điền các biến thực tế.
 
 ## Workflow request chat
 
-```txt
-User gửi câu hỏi
-↓
-Frontend stream request tới /api/v1/chat/stream
-↓
-Backend lưu user message vào PostgreSQL
-↓
-Redis exact/semantic cache lookup
-├─ Hit: stream response cache + lưu assistant vào DB
-└─ Miss: gọi LangGraph workflow
-↓
-Supervisor route agent
-↓
-Agent tạo response
-↓
-Lưu assistant vào DB
-↓
-Nếu cacheable thì ghi Redis
-```
+Xem [luồng xử lý chat](backend/app/services/README.md#chat-service) để biết cách tải lịch sử, thử lại và lưu lượt chat.
 
 ---
 
@@ -464,9 +457,7 @@ pip install -r backend/requirements.txt
 
 ### Chạy backend
 
-```powershell
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+Xem [bước chạy migration](#bước-3-chạy-database-migration) và [bước khởi chạy dịch vụ](#bước-4-khởi-chạy-các-dịch-vụ).
 
 ### Chạy frontend
 
@@ -513,9 +504,10 @@ python -m compileall backend/app src
 ## Lưu ý vận hành
 
 - PostgreSQL là **source of truth** cho user, session và chat history.
-- Redis chỉ là cache; mất Redis thì có thể rebuild từ DB bằng prewarm.
+- [Khôi phục cache chat và quyền Redis](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
+- Xem [các chức năng dùng Redis](backend/app/db/README.md#redis).
 - `artifacts/` là runtime data lớn, thường không commit toàn bộ.
-- Backend startup sẽ prewarm RAG resources và Redis cache ở background.
+- [Khởi động backend và prewarm](backend/README.md#prewarm).
 - Prompt/response/UI ưu tiên tiếng Việt.
 
 ---

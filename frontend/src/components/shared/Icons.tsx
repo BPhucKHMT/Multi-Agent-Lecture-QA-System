@@ -33,7 +33,7 @@ export function LockIcon() {
 
 export function EyeIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4.5 w-4.5 text-slate-500">
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[18px] w-[18px] text-slate-500">
       <path
         fill="currentColor"
         d="M12 5.2c4.9 0 8.6 3.1 10 6.8-1.4 3.7-5.1 6.8-10 6.8S3.4 15.7 2 12c1.4-3.7 5.1-6.8 10-6.8Zm0 2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6Zm0 2.2a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z"

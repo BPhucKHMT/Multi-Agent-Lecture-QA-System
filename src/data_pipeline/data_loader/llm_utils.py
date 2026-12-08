@@ -5,7 +5,13 @@ from dotenv import load_dotenv
 # Load env variables
 load_dotenv()
 
-def call_llm_api(text: str, system_prompt: str, history: Optional[List[Dict[str, str]]] = None) -> Optional[str]:
+def call_llm_api(
+    text: str,
+    system_prompt: str,
+    history: Optional[List[Dict[str, str]]] = None,
+    *,
+    require_complete: bool = False,
+) -> Optional[str]:
     """
     Hàm core gọi LLM qua LangChain để xử lý văn bản.
     """
@@ -34,6 +40,10 @@ def call_llm_api(text: str, system_prompt: str, history: Optional[List[Dict[str,
 
     try:
         response = llm.invoke(messages)
+        if require_complete:
+            metadata = getattr(response, "response_metadata", None) or {}
+            if metadata.get("finish_reason") not in (None, "stop"):
+                return None
         content = getattr(response, "content", None)
         if isinstance(content, str):
             return content.strip()
@@ -51,7 +61,7 @@ def correct_transcript_spelling(text: str) -> Optional[str]:
         "YÊU CẦU: Giữ nguyên TUYỆT ĐỐI các mốc thời gian (timestamp) dạng H:MM:SS - H:MM:SS. "
         "Không thêm bớt nội dung, không giải thích. Chỉ trả về văn bản đã sửa."
     )
-    return call_llm_api(text, system_prompt)
+    return call_llm_api(text, system_prompt, require_complete=True)
 
 def correct_ocr_text(text: str) -> Optional[str]:
     """Chuyên dụng cho sửa lỗi nhận dạng OCR từ Slide bài giảng."""

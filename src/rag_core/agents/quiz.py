@@ -6,8 +6,10 @@ metadata citation để frontend có thể render nguồn tham khảo.
 """
 
 import json
+import logging
 import re
 from typing import List, Literal, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import ChatPromptTemplate
@@ -17,6 +19,13 @@ from src.generation.llm_model import get_llm
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
+from src.rag_core.utils import (
+    has_visible_text,
+    normalize_source_url,
+    strip_directional_overrides,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class QuizQuestion(BaseModel):
@@ -30,10 +39,10 @@ class QuizQuestion(BaseModel):
         description="Các lựa chọn; rỗng với câu trả lời ngắn",
     )
     correct_answer: str = Field(description="Đáp án tham khảo nội bộ")
-    explanation: str = Field(description="Giải thích ngắn gọn bám sát transcript")
-    video_url: str = Field(description="URL video tương ứng")
-    video_title: str = Field(description="Tiêu đề bài giảng chứa kiến thức")
-    timestamp: str = Field(description="Thời điểm trong video (HH:MM:SS)")
+    explanation: str = Field(default="", description="Giải thích ngắn gọn bám sát transcript")
+    video_url: str = Field(default="", description="URL video tương ứng")
+    video_title: str = Field(default="", description="Tiêu đề bài giảng chứa kiến thức")
+    timestamp: str = Field(default="", description="Thời điểm trong video (HH:MM:SS)")
 
 class QuizOutput(BaseModel):
     quizzes: List[QuizQuestion] = Field(description="Danh sách các câu trắc nghiệm")
@@ -56,11 +65,15 @@ _OPTION_COUNT_PATTERN = re.compile(
     r"\b([1-9]\d*)\s*(?:lựa\s*chọn|phương\s*án|options?|choices?)\b",
     re.IGNORECASE,
 )
+QUIZ_INPUT_ERRORS = {
+    "num_questions": "Lỗi tạo quiz: Không xác định được số câu yêu cầu.",
+    "options_per_question": "Lỗi tạo quiz: Không xác định được số lựa chọn yêu cầu.",
+}
 
 
-def _quiz_error_response(reason: str) -> dict:
+def _quiz_error_response(message: str) -> dict:
     return {
-        "text": f"Lỗi tạo quiz: {reason}",
+        "text": message,
         "video_url": [],
         "title": [],
         "filename": [],
@@ -70,6 +83,44 @@ def _quiz_error_response(reason: str) -> dict:
         "type": "error",
     }
 
+
+
+def normalize_quiz_question(question: object) -> dict | None:
+    if not isinstance(question, dict):
+        return None
+    prompt = question.get("question")
+    kind = question.get("question_type", "multiple_choice")
+    options = question.get("options")
+    if not isinstance(prompt, str) or not has_visible_text(prompt):
+        return None
+    if kind not in ("multiple_choice", "true_false", "short_answer"):
+        return None
+    if not isinstance(options, list) or not all(
+        isinstance(option, str) and has_visible_text(option) for option in options
+    ):
+        return None
+    if kind != "short_answer" and not options:
+        return None
+    normalized = {**question, "question": strip_directional_overrides(prompt)}
+    if "correct_answer" in question:
+        answer = question["correct_answer"]
+        if not isinstance(answer, str) or not has_visible_text(answer):
+            return None
+    for key in ("explanation", "video_title"):
+        if key in question:
+            if not isinstance(question[key], str):
+                return None
+            value = question[key]
+            normalized[key] = strip_directional_overrides(value) if has_visible_text(value) else ""
+    url, timestamp = question.get("video_url", ""), question.get("timestamp", "")
+    if not isinstance(url, str) or not isinstance(timestamp, str):
+        return None
+    url, timestamp = normalize_source_url(url), timestamp.strip(" \t\n\r\f\v")
+    if url is None:
+        return None
+    if timestamp and not re.fullmatch(r"(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]", timestamp):
+        return None
+    return {**normalized, "video_url": url, "timestamp": timestamp}
 
 
 def _canonical_correct_answer(options: list[str], answer: object) -> Optional[str]:
@@ -234,12 +285,12 @@ async def node_quiz(state: State):
         )
     settings = _quiz_settings(quiz_args, query)
     if quiz_args.get("num_questions_from_query") is True and settings["num_questions"] is None:
-        return {"response": _quiz_error_response("Không xác định được số câu yêu cầu.")}
+        return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["num_questions"])}
     if quiz_args.get("options_per_question_from_query") is True and settings["options_per_question"] is None:
-        return {"response": _quiz_error_response("Không xác định được số lựa chọn yêu cầu.")}
+        return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["options_per_question"])}
 
-    retriever = resource_manager.get_vector_retriever()
-    reranker = resource_manager.get_reranker()
+    retriever = await resource_manager.acquire_resource(resource_manager.get_vector_retriever)
+    reranker = await resource_manager.acquire_resource(resource_manager.get_reranker)
     from langchain_core.runnables import RunnableLambda
 
     with measure_rag_stage("retrieval"):
@@ -310,7 +361,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             result = await chain.ainvoke(
                 invoke_input, config={"tags": ["final_answer_json"]}
             )
-    except Exception as parse_error:
+    except Exception:
         try:
             with measure_rag_stage("answer"):
                 raw_result = await llm_chain.ainvoke(
@@ -326,7 +377,8 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                 raise ValueError("Invalid json output")
             result = QuizOutput.model_validate(repaired).model_dump()
         except Exception as fallback_error:
-            return {"response": _quiz_error_response(str(fallback_error or parse_error))}
+            logger.error("Không thể sinh quiz (%s)", type(fallback_error).__name__)
+            return {"response": _quiz_error_response("Lỗi tạo quiz. Vui lòng thử lại.")}
 
     try:
         questions = result["quizzes"]
@@ -358,30 +410,38 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                     if expected_options is not None
                     else "Câu hỏi nhiều lựa chọn phải có options dạng danh sách"
                 )
+            question["question_type"] = question_type
+            question["options"] = options
+            question = normalize_quiz_question(question)
+            if question is None:
+                raise ValueError("Câu hỏi, lựa chọn hoặc nguồn quiz không hợp lệ")
             if question_type != "short_answer":
                 correct_answer = _canonical_correct_answer(
-                    options, question.get("correct_answer")
+                    question["options"], question.get("correct_answer")
                 )
                 if correct_answer is None:
                     raise ValueError("Đáp án đúng phải trùng một trong các lựa chọn")
                 question["correct_answer"] = correct_answer
-
-            question["question_type"] = question_type
-            question["options"] = options
             text_parts.append(f"**Câu {index}:** {question['question']}\n")
-            text_parts.extend(f"- {option}\n" for option in options)
+            text_parts.extend(f"- {strip_directional_overrides(option)}\n" for option in question["options"])
 
             display_title = question.get("video_title") or "bài giảng"
             timestamp = question["timestamp"]
             video_url = question["video_url"]
-            video_timestamp = timestamp.replace(":", "m", 1).replace(":", "s") if ":" in timestamp else timestamp
-            text_parts.append(
-                f"\n> 📖 *Gợi ý: Xem lại [{display_title} tại {timestamp}]"
-                f"({video_url}&t={video_timestamp})*\n"
-            )
+            if video_url:
+                link = video_url
+                if timestamp:
+                    parts = urlsplit(video_url)
+                    seconds = sum(int(part) * 60 ** index for index, part in enumerate(reversed(timestamp.split(":"))))
+                    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "t"]
+                    query.append(("t", str(seconds)))
+                    link = urlunsplit(parts._replace(query=urlencode(query)))
+                    display_title += f" tại {timestamp}"
+                text_parts.append(f"\n> 📖 *Gợi ý: Xem lại [{display_title}]({link})*\n")
             if settings["include_answers"]:
-                text_parts.append(f"\n**Đáp án tham khảo:** {question['correct_answer']}\n")
-            if settings["include_explanations"]:
+                answer = strip_directional_overrides(question["correct_answer"])
+                text_parts.append(f"\n**Đáp án tham khảo:** {answer}\n")
+            if settings["include_explanations"] and question.get("explanation"):
                 text_parts.append(f"\n**Giải thích:** {question['explanation']}\n")
             text_parts.append("\n---\n")
 
@@ -392,9 +452,9 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                 public_question.pop("explanation", None)
             public_questions.append(public_question)
 
-            if video_url not in urls:
+            if video_url and video_url not in urls:
                 urls.append(video_url)
-                titles.append(question.get("video_title", f"Video bài giảng cho câu {index}"))
+                titles.append(question.get("video_title") or f"Video bài giảng cho câu {index}")
                 timestamps.append(timestamp)
 
         data = {
@@ -409,6 +469,6 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             "quizzes": public_questions,
         }
     except Exception as error:
-        data = _quiz_error_response(str(error))
+        data = _quiz_error_response(f"Lỗi tạo quiz: {error}")
 
     return {"response": data}

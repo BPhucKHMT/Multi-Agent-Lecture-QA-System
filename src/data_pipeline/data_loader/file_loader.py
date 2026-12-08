@@ -2,16 +2,16 @@ from typing import List, Union
 import glob
 import json
 import os
-import re
 from tqdm import tqdm
 import multiprocessing
 
 
 from dotenv import load_dotenv
 
+from src.data_pipeline.data_loader.utils import CAPTION_LINE, is_indexable_caption
 from src.storage.vectorstore import VectorDB # để kiểm tra các file đã chunk chưa
 from src.shared.config import get_path
-from src.retrieval.text_splitters.chunker import TranscriptChunker # để chunk transcript
+from src.retrieval.text_splitters.chunker import TranscriptChunker, timestamp_to_seconds
 
 # ==========================================================
 '''
@@ -46,34 +46,33 @@ def get_num_cpu() -> int:
     return multiprocessing.cpu_count()
 
 def parse_transcript(file_path: str) -> tuple[str, list[dict], str]:
-        """Đọc file transcript, tách từng dòng thành block có start-end-text"""
-        try: 
-            full_text = ""
-            position_map = []  # lưu vị trí start của mỗi đoạn text trong full_text
+    """Đọc transcript đã xử lý và từ chối dòng không đúng định dạng."""
+    filename = os.path.splitext(os.path.basename(file_path))[0]
+    full_text = ""
+    position_map = []
+    with open(file_path, "r", encoding="utf-8") as file:
+        for line_number, line in enumerate(file, start=1):
+            line = line.strip()
+            if not is_indexable_caption(line):
+                continue
+            match = CAPTION_LINE.fullmatch(line)
+            if not match:
+                raise ValueError(f"Transcript sai định dạng tại {file_path}:{line_number}")
+            start, end, text = match.groups()
+            if timestamp_to_seconds(end) < timestamp_to_seconds(start):
+                raise ValueError(f"Timestamp kết thúc trước timestamp bắt đầu tại {file_path}:{line_number}")
+            pos = len(full_text)
+            full_text += text + " "
+            position_map.append({
+                "start": start,
+                "end": end,
+                "text": text,
+                "pos_start": pos,
+                "pos_end": len(full_text),
+            })
 
-            with open(file_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or "[âm nhạc]" in line.lower():
-                        continue
-                    filename = os.path.basename(file_path).replace(".txt", "") # lấy file name
-                    match = re.match(r"(\d+:\d+:\d+)\s*-\s*(\d+:\d+:\d+),\s*(.+)", line)
-                    if match:
-                        start, end, text = match.groups()
-                        pos = len(full_text)
-                        full_text += text + " "
-                        position_map.append({
-                            "start": start,
-                            "end": end,
-                            "text": text,
-                            "pos_start": pos, # vị trí bắt đầu của đoạn text trong full_text
-                            "pos_end": len(full_text) # vị trí kết thúc của đoạn text trong full_text
-                        })
-        except Exception as e:
-            print(f"Lỗi khi phân tích file {file_path}: {e}")
-            return "", [], ""
+    return full_text.strip(), position_map, filename
 
-        return full_text.strip(), position_map, filename
 
 def map_metadata(metadata_path: str, filename: str) -> tuple[Union[str, None], Union[str, None]]:
     """Đọc file metadata và ánh xạ filename sang title và url."""
@@ -184,8 +183,17 @@ class Loader:
 
         for playlist_folder in tqdm(playlists, desc="Playlists", unit="playlist"):
             try:
-                playlist_path = os.path.join(root_data_dir, playlist_folder)
                 output_path = os.path.join(output_dir, playlist_folder)
+                artifact = self.chunker.output_path(output_path)
+                if artifact.is_file() and any(
+                    "transcript_sha256" in chunk["metadata"]
+                    for chunk in json.loads(artifact.read_text(encoding="utf-8"))
+                ):
+                    raise ValueError(
+                        f"Artifact {artifact} do pipeline quản lý. "
+                        "Chạy src.data_pipeline.data_loader.pipeline hoặc chọn PUQ_CHUNKS_DIR khác để xuất chunks."
+                    )
+                playlist_path = os.path.join(root_data_dir, playlist_folder)
                 os.makedirs(output_path, exist_ok=True)
 
                 metadata_path = os.path.join(playlist_path, metadata_dir)

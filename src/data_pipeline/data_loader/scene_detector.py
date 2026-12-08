@@ -5,6 +5,7 @@ import numpy as np
 import cv2
 from pathlib import Path
 from typing import List, Dict, Any
+from .utils import atomic_write, read_scenes
 
 class SceneDetector:
     """Phát hiện scene boundaries bằng TransNetV2 hoặc fallback."""
@@ -107,34 +108,39 @@ class SceneDetector:
             scenes.append([start, end])
         return scenes
 
-    def process_playlist(self, video_dir: str, folder_name: str) -> Dict[str, Any]:
-        """Process tất cả video mp4 trong thư mục."""
+    def process_playlist(self, video_dir: str, folder_name: str, video_ids: set[str]) -> Dict[str, Any]:
+        """Phát hiện cảnh cho các video được chọn theo ID."""
         video_dir = Path(video_dir)
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        video_files = list(video_dir.glob("*.mp4"))
+        video_files = [path for path in video_dir.glob("*.mp4") if path.stem in video_ids]
         results = {"processed": 0, "skipped": 0}
 
         for v_path in video_files:
             video_id = v_path.stem
             out_json = output_dir / f"{video_id}.json"
 
-            if out_json.exists():
+            try:
+                read_scenes(out_json)
+            except (OSError, ValueError):
+                pass
+            else:
                 results["skipped"] += 1
                 continue
 
             print(f"🎬 Detect scenes cho: {v_path.name}")
             try:
                 scenes = self.detect_scenes(str(v_path))
+                if not scenes:
+                    raise ValueError("Không tìm thấy scene trong video")
 
                 payload = {
                     "video_filename": v_path.name,
                     "total_scenes": len(scenes),
                     "scenes": scenes,
                 }
-                with open(out_json, "w", encoding="utf-8") as f:
-                    json.dump(payload, f, ensure_ascii=False, indent=2)
+                atomic_write(out_json, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
                 results["processed"] += 1
             except Exception as e:
                 print(f"❌ Lỗi xử lý {v_path.name}: {e}")

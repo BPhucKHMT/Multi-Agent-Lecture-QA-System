@@ -4,7 +4,7 @@ Pydantic schemas cho Backend (Auth, Chat, Video, Summary).
 - Kiểm tra tính hợp lệ của dữ liệu và chuyển đổi dữ liệu giữa Client và Server
 """
 
-from pydantic import BaseModel, EmailStr, AnyHttpUrl
+from pydantic import BaseModel, EmailStr, AnyHttpUrl, Field, JsonValue
 from pydantic import field_validator, model_validator
 import uuid
 from datetime import datetime
@@ -101,6 +101,14 @@ class VideoListResponse(BaseModel):
 class VideoSummaryRequest(BaseModel):
     video_id: str
 
+    @field_validator("video_id")
+    @classmethod
+    def video_id_not_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Mã video không được để trống.")
+        return value
+
 
 class VideoSummaryResponse(BaseModel):
     video_id: str
@@ -110,9 +118,29 @@ class VideoSummaryResponse(BaseModel):
 # --- Chat Schemas ---
 
 
+class ChatHistoryEntry(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    session_id: str
+    role: str
+    content: str
+    agent_type: Optional[str]
+    metadata_json: JsonValue
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class ChatRequest(BaseModel):
     user_message: str
-    conversation_id: Optional[str] = None
+    conversation_id: Optional[str] = Field(default=None, max_length=100)
+    turn_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def turn_requires_conversation(self) -> "ChatRequest":
+        if self.turn_id is not None and not (self.conversation_id or "").strip():
+            raise ValueError("Cần cung cấp conversation_id khi gửi turn_id.")
+        return self
 
     @field_validator("user_message")
     @classmethod

@@ -1,8 +1,12 @@
+import asyncio
 import json
 import os
 import sys
 from pathlib import Path
+
 import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
@@ -23,6 +27,148 @@ class _FakeDoc:
             "end_timestamp": "00:00:05",
         }
 
+
+@pytest.fixture
+def make_rag(monkeypatch):
+    monkeypatch.setenv("RAG_CONTEXT_TOP_K", "5")
+
+    def build(content, retriever):
+        expansion_calls = []
+        rerank_calls = []
+
+        async def expand(prompt):
+            expansion_calls.append(prompt)
+            return AIMessage(content=content)
+
+        class Reranker:
+            def rerank(self, docs, query):
+                rerank_calls.append((query, [doc.page_content for doc in docs]))
+                return list(reversed(docs))
+
+        rag = Offline_RAG(
+            llm=object(),
+            llm_internal=RunnableLambda(expand),
+            retriever=retriever,
+            reranker=Reranker(),
+        )
+        return rag, expansion_calls, rerank_calls
+
+    return build
+
+
+@pytest.mark.parametrize(
+    ("content", "expand_query", "variants"),
+    [
+        ('["  cây  ", null, 17]', True, ["cây"]),
+        (
+            '["", "  ", " câu gốc ", " cây ", "cây", "rễ", "lá", "cành"]',
+            True,
+            ["cây", "rễ", "lá"],
+        ),
+        ('["cây",]', True, []),
+        ("[]", True, []),
+        ('["cây"]', False, []),
+    ],
+)
+def test_context_validates_expansion_before_retrieval(
+    make_rag, content, expand_query, variants
+):
+    original = " câu gốc "
+    retrieved = []
+
+    class Retriever:
+        async def ainvoke(self, query):
+            retrieved.append(query)
+            return [_FakeDoc(query)]
+
+    rag, expansion_calls, rerank_calls = make_rag(content, Retriever())
+    payload = json.loads(asyncio.run(rag.get_context(original, expand_query=expand_query)))
+
+    queries = [original, *variants]
+    assert len(expansion_calls) == int(expand_query)
+    assert retrieved == queries
+    assert rerank_calls == [(original, queries)]
+    assert [item["content"] for item in payload] == queries[::-1]
+
+
+@pytest.mark.parametrize("use_async", [True, False])
+def test_context_keeps_successful_retrievals_when_variant_times_out(
+    make_rag, caplog, use_async
+):
+    def retrieve(query):
+        if query == "biến thể lỗi":
+            raise TimeoutError("chi tiết nội bộ")
+        return [_FakeDoc(query)]
+
+    class AsyncRetriever:
+        async def ainvoke(self, query):
+            return retrieve(query)
+
+    class SyncRetriever:
+        def get_relevant_documents(self, query):
+            return retrieve(query)
+
+    rag, _, rerank_calls = make_rag(
+        '["biến thể lỗi", "cây"]', AsyncRetriever() if use_async else SyncRetriever()
+    )
+    payload = json.loads(asyncio.run(rag.get_context("câu gốc")))
+
+    assert rerank_calls == [("câu gốc", ["câu gốc", "cây"])]
+    assert [item["content"] for item in payload] == ["cây", "câu gốc"]
+    assert "TimeoutError" in caplog.text
+    assert "chi tiết nội bộ" not in caplog.text
+    assert "biến thể lỗi" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("failed_query", "error"),
+    [
+        ("câu gốc", TimeoutError("lỗi gốc")),
+        ("câu gốc", asyncio.CancelledError()),
+        ("cây", asyncio.CancelledError()),
+    ],
+)
+def test_context_propagates_original_errors_and_retrieval_cancellation(
+    make_rag, failed_query, error
+):
+    class Retriever:
+        async def ainvoke(self, query):
+            if query == failed_query:
+                raise error
+            return [_FakeDoc(query)]
+
+    rag, _, rerank_calls = make_rag('["cây"]', Retriever())
+    with pytest.raises(type(error)) as caught:
+        asyncio.run(rag.get_context("câu gốc"))
+    assert caught.value is error
+    assert rerank_calls == []
+
+
+def test_context_propagates_request_cancellation(make_rag):
+    async def run():
+        variant_started = asyncio.Event()
+        variant_cancelled = asyncio.Event()
+
+        class Retriever:
+            async def ainvoke(self, query):
+                if query == "câu gốc":
+                    return [_FakeDoc(query)]
+                variant_started.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    variant_cancelled.set()
+
+        rag, _, rerank_calls = make_rag('["cây"]', Retriever())
+        task = asyncio.create_task(rag.get_context("câu gốc"))
+        await asyncio.wait_for(variant_started.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert variant_cancelled.is_set()
+        assert rerank_calls == []
+
+    asyncio.run(run())
 
 
 

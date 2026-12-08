@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useState, type Ref } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
 type ChatContextPill = {
@@ -8,6 +8,7 @@ type ChatContextPill = {
 
 type ChatInputProps = {
   disabled?: boolean;
+  inputRef?: Ref<HTMLInputElement>;
   onSubmit: (prompt: string) => Promise<void>;
   contextPill?: ChatContextPill | null;
   onClearContextPill?: () => void;
@@ -15,6 +16,7 @@ type ChatInputProps = {
 
 export default function ChatInput({
   disabled = false,
+  inputRef,
   onSubmit,
   contextPill = null,
   onClearContextPill,
@@ -69,15 +71,18 @@ export default function ChatInput({
         </AnimatePresence>
         
         <input
+          aria-label="Câu hỏi"
+          ref={inputRef}
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder={contextPill ? "Đặt câu hỏi về context này..." : "Hỏi bất cứ điều gì về tài liệu học tập của bạn..."}
           className={`flex-1 bg-transparent py-5 text-[15px] font-semibold outline-none placeholder:text-slate-400/70 ${contextPill ? 'pl-3' : 'pl-7'} pr-16 text-slate-800`}
-          disabled={blocked}
+          readOnly={blocked}
         />
         
         <motion.button
           type="submit"
+          aria-label="Gửi câu hỏi"
           disabled={blocked || !value.trim()}
           whileHover={blocked || !value.trim() ? {} : { scale: 1.05 }}
           whileTap={blocked || !value.trim() ? {} : { scale: 0.95 }}

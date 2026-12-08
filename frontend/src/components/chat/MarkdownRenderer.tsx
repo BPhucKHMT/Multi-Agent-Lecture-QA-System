@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -18,12 +18,35 @@ type MarkdownRendererProps = {
 };
 
 const CodeBlock = ({ language, value }: { language: string; value: string }) => {
-  const [copied, setCopied] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    phase: 'idle' | 'copying' | 'copied' | 'failed';
+  }>({ phase: 'idle' });
+  const copying = copyFeedback.phase === 'copying';
+  const copied = copyFeedback.phase === 'copied';
+  const copyFailed = copyFeedback.phase === 'failed';
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  useEffect(() => {
+    if (copyFeedback.phase !== 'copied') return;
+    const timeout = window.setTimeout(() => setCopyFeedback({ phase: 'idle' }), 2000);
+    return () => window.clearTimeout(timeout);
+  }, [copyFeedback]);
+
+  const handleCopy = async () => {
+    if (copying) return;
+
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) {
+      setCopyFeedback({ phase: 'failed' });
+      return;
+    }
+
+    setCopyFeedback({ phase: 'copying' });
+    try {
+      await clipboard.writeText(value);
+      setCopyFeedback({ phase: 'copied' });
+    } catch {
+      setCopyFeedback({ phase: 'failed' });
+    }
   };
 
   const isOutput = language === 'output';
@@ -68,8 +91,11 @@ const CodeBlock = ({ language, value }: { language: string; value: string }) => 
         </div>
 
         <button
+          type="button"
+          aria-label="Sao chép mã"
+          aria-disabled={copying}
           onClick={handleCopy}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-400 transition-all hover:bg-white/5 hover:text-white active:scale-95"
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-400 transition-all hover:bg-white/5 hover:text-white active:scale-95 aria-disabled:cursor-wait"
         >
           {copied ? (
             <>
@@ -79,14 +105,20 @@ const CodeBlock = ({ language, value }: { language: string; value: string }) => 
           ) : (
             <>
               <Copy className="h-3 w-3" />
-              <span>Sao chép</span>
+              <span>{copying ? 'Đang sao chép…' : 'Sao chép'}</span>
             </>
           )}
         </button>
       </div>
 
+      <p role="status" className={copyFailed ? 'px-4 pt-3 text-xs text-rose-300' : 'sr-only'}>
+        {copyFailed
+          ? 'Không thể sao chép. Hãy chọn đoạn mã để sao chép thủ công.'
+          : copied ? 'Đã sao chép!' : ''}
+      </p>
+
       {/* Content */}
-      <div className="p-1">
+      <div className="select-text p-1">
         <SyntaxHighlighter
           language={isTerminal ? 'text' : (language || 'text')}
           style={vscDarkPlus}
@@ -121,14 +153,14 @@ export default function MarkdownRenderer({
 
   const processedContent = useMemo(() => {
     if (!content) return "";
-    
+
     // Tìm tất cả các trích dẫn [n]
     const matches = Array.from(content.matchAll(/\[(\d+)\]/g));
     if (matches.length === 0) return content;
 
     // Lấy danh sách citation items để có URL thật
-    const citationItems = response 
-      ? buildCitationItems(content, response) 
+    const citationItems = response
+      ? buildCitationItems(content, response)
       : (tempContext && tempContext.length > 0 ? buildCitationItemsFromContext(content, tempContext) : []);
 
     let result = content;
@@ -138,12 +170,12 @@ export default function MarkdownRenderer({
       const fullMatch = match[0];
       const index = parseInt(match[1], 10);
       const citation = citationItems.find(c => c.index === index);
-      
+
       if (citation && citation.video_url) {
         const startIdx = match.index!;
         // Thay [n] bằng [ [n] ](url) để hiển thị đẹp và clickable
-        result = result.substring(0, startIdx) + 
-                 `[\\[${index}\\]](${citation.video_url})` + 
+        result = result.substring(0, startIdx) +
+                 `[\\[${index}\\]](${citation.video_url})` +
                  result.substring(startIdx + fullMatch.length);
       }
     }
@@ -159,6 +191,8 @@ export default function MarkdownRenderer({
 
 
   const displayContent = useMemo(() => {
+    if (!isStreaming) return processedContent;
+
     let fixed = processedContent;
     const codeBlockMatches = fixed.match(/```/g) || [];
     if (codeBlockMatches.length % 2 !== 0) {
@@ -173,7 +207,7 @@ export default function MarkdownRenderer({
        fixed += "**";
     }
     return fixed;
-  }, [processedContent]);
+  }, [processedContent, isStreaming]);
 
   return (
     <div className="relative min-w-0 max-w-full overflow-hidden">
@@ -214,11 +248,11 @@ export default function MarkdownRenderer({
           },
           a: ({ href, children }) => {
             const isCitation = href?.startsWith('cite:');
-            
+
             if (isCitation) {
               const index = parseInt(href!.split(':')[1], 10);
               const citation = citations.find(c => c.index === index);
-              
+
               if (citation && citation.video_url) {
                 return (
                   <a
@@ -238,7 +272,7 @@ export default function MarkdownRenderer({
                 </span>
               );
             }
-            
+
             return (
               <a href={href} target="_blank" rel="noreferrer">
                 {children}

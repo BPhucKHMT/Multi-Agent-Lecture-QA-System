@@ -4,6 +4,7 @@ import os
 import sys
 import uuid
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import numpy as np
 from pathlib import Path
@@ -38,8 +39,8 @@ class _MockQuery:
     def order_by(self, *args, **kwargs):
         return self
 
-    def limit(self, *args, **kwargs):
-        return self
+    def limit(self, limit):
+        return _MockQuery(list(reversed(self.results))[:limit])
 
     def all(self):
         return self.results
@@ -59,6 +60,9 @@ class _MockDBSession:
 
     def commit(self):
         self.committed = True
+
+    def rollback(self):
+        pass
 
 
 async def _collect_stream(gen):
@@ -154,22 +158,61 @@ def test_semantic_cache_get_keeps_event_loop_responsive():
     started = threading.Event()
     release = threading.Event()
 
-    def blocking_get(_prompt):
+    def blocking_get(_prompt, _scope):
         started.set()
         release.wait(timeout=1)
-        return {"text": "cached"}
+        return {"text": "cached"}, None
 
     cache._get_sync = blocking_get
 
     async def exercise():
-        lookup = asyncio.create_task(cache.get("query"))
+        lookup = asyncio.create_task(cache.get("query", scope="fixture-scope"))
         await asyncio.sleep(0.01)
         assert started.is_set()
         assert not lookup.done()
         release.set()
         return await asyncio.wait_for(lookup, timeout=1)
 
-    assert asyncio.run(exercise()) == {"text": "cached"}
+    assert asyncio.run(exercise()) == ({"text": "cached"}, None)
+
+
+@pytest.mark.parametrize("device", [None, "cpu", "cuda"])
+def test_concurrent_semantic_cache_initialization_shares_embeddings(monkeypatch, device):
+    ready = threading.Barrier(2)
+    duplicate = threading.Event()
+    instances = []
+
+    def create_embeddings(**kwargs):
+        if device is not None:
+            assert kwargs["model_kwargs"] == {"device": device}
+        instance = object()
+        instances.append(instance)
+        if len(instances) > 1:
+            duplicate.set()
+        duplicate.wait(0.2)
+        return instance
+
+    monkeypatch.setattr(semantic_cache_module, "_shared_embeddings", {}, raising=False)
+    model_name = "text-embedding-fixture" if device is None else "local-fixture-model"
+    monkeypatch.setattr(semantic_cache_module.settings, "SEMANTIC_CACHE_EMBEDDING_MODEL", model_name)
+    if device is None:
+        monkeypatch.setattr(semantic_cache_module, "OpenAIEmbeddings", create_embeddings)
+    else:
+        import torch
+        from langchain_community import embeddings
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: device == "cuda")
+        monkeypatch.setattr(embeddings, "HuggingFaceEmbeddings", create_embeddings)
+
+    def construct_cache(_):
+        ready.wait(timeout=2)
+        return SemanticCache(object())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(construct_cache, range(2))
+
+    assert instances == [first.embeddings]
+    assert second.embeddings is first.embeddings
 
 
 class _BrokenWorkflow:
@@ -385,9 +428,9 @@ def test_generate_stream_returns_error_when_response_payload_is_empty(monkeypatc
 
     assert payloads, "Expected at least one SSE payload"
     body = json.loads(payloads[-1][6:])
-    assert body["type"] == "metadata"
-    assert body["response"]["type"] == "error"
-    assert "Không nhận được phản hồi từ AI" in body["response"]["text"]
+    assert body["type"] == "error"
+    assert "Không nhận được phản hồi từ AI" in body["content"]
+    assert not db.added_items
 
 
 def test_generate_stream_returns_error_when_direct_payload_text_is_empty(monkeypatch):
@@ -404,9 +447,9 @@ def test_generate_stream_returns_error_when_direct_payload_text_is_empty(monkeyp
 
     assert payloads, "Expected at least one SSE payload"
     body = json.loads(payloads[-1][6:])
-    assert body["type"] == "metadata"
-    assert body["response"]["type"] == "error"
-    assert "Không nhận được phản hồi từ AI" in body["response"]["text"]
+    assert body["type"] == "error"
+    assert "Không nhận được phản hồi từ AI" in body["content"]
+    assert not db.added_items
 
 
 def test_generate_stream_caps_history_before_invoking_workflow(monkeypatch):
@@ -449,15 +492,18 @@ def test_chat_stream_cache_hit_saves_user_and_assistant_to_db(monkeypatch):
         "text": "Đây là câu trả lời được lấy từ cache, rất nhanh chóng và chính xác.",
         "type": "rag",
         "video_url": ["https://youtube.com/watch?v=abcdef123"],
+        "title": ["RAG"],
+        "filename": ["rag.json"],
+        "start_timestamp": ["00:01"],
+        "end_timestamp": ["00:10"],
+        "confidence": ["high"],
     }
 
     class FakeSemanticCache:
         def __init__(self, client):
             self.client = client
-        async def get(self, prompt):
-            return cached_response
-        async def set(self, prompt, response):
-            pass
+        async def get(self, prompt, *, scope):
+            return cached_response, None
 
     monkeypatch.setattr(chat_service, "SemanticCache", FakeSemanticCache)
 
@@ -565,7 +611,7 @@ def test_semantic_cache_decision_logic():
     candidate = {
         "quality_status": "ok",
         "cacheable": True,
-        "cache_scope": "global",
+        "cache_scope": "fixture-scope",
         "response_text": "RAG là viết tắt của Retrieval-Augmented Generation...",
         "response_json": {"text": "RAG là viết tắt của Retrieval-Augmented Generation..."},
         "prompt": "RAG là gì?",
@@ -573,13 +619,13 @@ def test_semantic_cache_decision_logic():
     }
 
     # Similarity cao vượt threshold -> Hit
-    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", candidate)
+    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", candidate, "fixture-scope")
     assert decision.hit is True
     assert decision.reason == "strong_semantic_hit"
 
     # Similarity thấp dưới threshold -> Miss
     low_sim_candidate = dict(candidate, similarity=0.80)
-    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", low_sim_candidate)
+    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", low_sim_candidate, "fixture-scope")
     assert decision.hit is False
     assert decision.reason == "below_vector_threshold"
 
@@ -592,9 +638,9 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
     class TrackingSemanticCache:
         def __init__(self, client):
             self.client = client
-        async def get(self, prompt):
-            return None
-        async def set(self, prompt, response):
+        async def get(self, prompt, *, scope):
+            return None, np.ones(2, dtype=np.float32)
+        async def set(self, prompt, response, *, scope, query_vector):
             nonlocal set_called
             set_called = True
 
@@ -632,32 +678,30 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
     assert set_called is True
 
     # Kiểm tra trực tiếp lớp SemanticCache với client Redis giả để chắc chắn nó không ghi xuống Redis
-    redis_hset_called = False
+    redis_write_called = False
     class FakeRedisClient:
-        def hset(self, *args, **kwargs):
-            nonlocal redis_hset_called
-            redis_hset_called = True
-        def get(self, *args, **kwargs):
-            return None
+        def eval(self, *args):
+            nonlocal redis_write_called
+            redis_write_called = True
         def ft(self, *args, **kwargs):
             class FakeFt:
                 def info(self):
                     pass
             return FakeFt()
 
-    cache = SemanticCache(FakeRedisClient())
+    cache = SemanticCache.__new__(SemanticCache)
+    cache.redis = FakeRedisClient()
+    vector = np.ones(2, dtype=np.float32)
     # Lưu câu ngắn -> Không ghi
-    cache.set_sync("RAG là gì?", {"text": "Ngắn.", "type": "rag"})
-    assert redis_hset_called is False
+    cache.set_sync("RAG là gì?", {"text": "Ngắn.", "type": "rag"}, scope="fixture-scope", query_vector=vector)
+    assert redis_write_called is False
 
     # Lưu câu tốt -> Ghi thành công
-    # Mock embed để trả về numpy array thích hợp
-    monkeypatch.setattr(cache, "_embed", lambda p: np.zeros(1536, dtype=np.float32))
     cache.set_sync("Giải thích RAG chi tiết?", {
         "text": "RAG là viết tắt của Retrieval-Augmented Generation, một giải pháp kết hợp tìm kiếm ngữ cảnh ngoài để trả lời.",
         "type": "rag"
-    })
-    assert redis_hset_called is True
+    }, scope="fixture-scope", query_vector=vector)
+    assert redis_write_called is True
 
 
 def test_cancelled_stream_closes_request_without_done(monkeypatch):
@@ -722,7 +766,7 @@ def test_status_only_stream_does_not_record_first_answer_token(monkeypatch):
     assert (REGISTRY.get_sample_value("puq_chat_ttft_seconds_count", labels) or 0) == before
 
 
-def test_metadata_only_trace_uses_stable_opaque_session_id(monkeypatch):
+def test_metadata_only_trace_uses_stable_opaque_session_id(monkeypatch, jwt_secret):
     from langfuse import Langfuse
     from langfuse.langchain import CallbackHandler
     from opentelemetry.sdk.trace import TracerProvider

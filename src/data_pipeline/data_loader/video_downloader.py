@@ -1,84 +1,78 @@
 import subprocess
 import json
+from fractions import Fraction
 from pathlib import Path
 from typing import Dict, Any
-import cv2
 
 class VideoDownloader:
     """Download videos từ YouTube playlist và lấy metadata kỹ thuật."""
     
     def __init__(self, output_root: str = "artifacts/videos"):
         self.output_root = Path(output_root)
-        self.output_root.mkdir(parents=True, exist_ok=True)
 
-    def download_playlist(self, playlist_url: str, folder_name: str, limit: int = None) -> Dict[str, Any]:
+    def download_videos(self, video_urls: dict[str, str], folder_name: str) -> Dict[str, Any]:
         """
-        Download tất cả video trong playlist.
+        Download các video cần cập nhật.
         """
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        archive_file = output_dir / "download_archive.txt"
-        
-        # Build command yt-dlp
-        # Format: "idx - title.mp4"
-        template = str(output_dir / "%(playlist_index)s - %(title)s.%(ext)s")
+        missing = {name: url for name, url in video_urls.items() if not (output_dir / f"{name}.mp4").is_file()}
+        if not missing:
+            return {"status": "success", "output": output_dir}
+        template = str(output_dir / "%(id)s.%(ext)s")
         
         cmd = [
             "yt-dlp",
             "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]",
             "--merge-output-format", "mp4",
             "-o", template,
-            "--download-archive", str(archive_file),
             "--no-post-overwrites",
-            playlist_url
+            "--no-playlist", "--", *missing.values(),
         ]
-        
-        if limit:
-            cmd.extend(["--playlist-end", str(limit)])
             
         print(f"🎬 Đang tải playlist vào: {output_dir}")
         try:
             subprocess.run(cmd, check=True, capture_output=True, text=True, encoding='utf-8', errors='ignore')
+            absent = [name for name in missing if not (output_dir / f"{name}.mp4").is_file()]
+            if absent:
+                print(f"❌ Thiếu tệp video đã tải: {', '.join(absent)}")
+                return {"status": "failed"}
             return {"status": "success", "output": output_dir}
-        except subprocess.CalledProcessError as e:
-            print(f"❌ Lỗi tải video: {e.stderr}")
-            return {"status": "failed", "error": str(e)}
+        except (OSError, subprocess.CalledProcessError) as e:
+            print(f"❌ Lỗi tải video: {getattr(e, 'stderr', None) or e}")
+            return {"status": "failed"}
 
-    def get_technical_data(self, folder_name: str) -> Dict[str, Any]:
-        """
-        Lấy FPS và thời lượng của tất cả video đã tải.
-        Lưu vào video_info.json trong folder_name.
-        """
+    def get_frame_times(
+        self, folder_name: str, requested: dict[str, set[int]], *, require_constant_spacing: bool = False,
+    ) -> dict[str, dict[int, float]]:
+        """Đọc mốc trình chiếu của các frame OCR được yêu cầu."""
         video_dir = self.output_root / folder_name
-        info_file = video_dir / "video_info.json"
-        
-        data = {}
-        if info_file.exists():
-            with open(info_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        
-        video_files = list(video_dir.glob("*.mp4"))
-        updated = False
-        
-        for v_path in video_files:
-            v_name = v_path.name
-            if v_name not in data:
-                cap = cv2.VideoCapture(str(v_path))
-                if cap.isOpened():
-                    fps = cap.get(cv2.CAP_PROP_FPS)
-                    frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-                    duration = frame_count / fps if fps > 0 else 0
-                    data[v_name] = {
-                        "fps": fps,
-                        "frame_count": int(frame_count),
-                        "duration": duration
-                    }
-                    updated = True
-                cap.release()
-        
-        if updated:
-            with open(info_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-        
-        return data
+        timelines = {}
+        for video_id, indices in sorted(requested.items()):
+            v_path = video_dir / f"{video_id}.mp4"
+            if not v_path.is_file():
+                continue
+            try:
+                probe = subprocess.run(
+                    ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_streams",
+                     "-show_entries", "stream=time_base:frame=pts,pkt_pts", "-of", "json", str(v_path)],
+                    check=True, capture_output=True, text=True,
+                )
+                data = json.loads(probe.stdout)
+                time_base = Fraction(data["streams"][0]["time_base"])
+                # FFprobe 4.4 có thể chỉ trả mốc trình chiếu trong pkt_pts.
+                ticks = [frame["pts"] if "pts" in frame else frame["pkt_pts"] for frame in data["frames"]]
+                if (
+                    probe.stderr or time_base <= 0 or not ticks or ticks[0] != 0
+                    or not all(type(tick) is int for tick in ticks)
+                    or any(current <= previous for previous, current in zip(ticks, ticks[1:]))
+                    or not all(0 <= index < len(ticks) for index in indices)
+                ):
+                    raise ValueError("Mốc trình chiếu thiếu hoặc không hợp lệ")
+                if require_constant_spacing and len({b - a for a, b in zip(ticks, ticks[1:])}) > 1:
+                    raise ValueError("Không thể trích xuất keyframe khi nhịp frame thay đổi")
+                timelines[video_id] = {index: float(ticks[index] * time_base) for index in indices}
+            except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
+                print(f"⚠️ Không xác minh được mốc frame của {video_id}: {exc}")
+        return timelines

@@ -38,14 +38,24 @@ pipeline-gpu -> GPU data pipeline, used when ingesting data with GPU support
 Copy-Item .env.example .env
 ```
 
-Then fill in `myAPIKey`, `DATABASE_URL`, `JWT_SECRET`, and `REDIS_URL`. For
-monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
+Then fill in `myAPIKey`, `DATABASE_URL`, and `REDIS_URL`. Generate the required
+`JWT_SECRET` for the default `HS256` using Docker.
+
+```powershell
+docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Uncomment `JWT_SECRET` in the project-root `.env` and paste the generated value.
+For an existing stack, rerun `.\dev.ps1 up` with the same options or rerun your
+Compose `up -d` command with the same files and profiles. This recreates the API
+container with the new environment. [Docker Compose `up`](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+For monitoring, also set a strong `GRAFANA_ADMIN_PASSWORD` in `.env`. It is not
 needed when using `-NoMonitoring`. The password stays local (`.env` is ignored
-by Git). On Windows, install native `windows_exporter` on port 9182 and set
-`PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` to collect host CPU/RAM
-metrics (GPU only if the exporter/driver exposes them); otherwise Prometheus
-only scrapes the API. Langfuse traces remain
-hosted in Langfuse Cloud and require their own keys.
+by Git). The default monitoring config scrapes the API and works without a
+host exporter. On Windows, use native `windows_exporter` on port 9182 and set
+`PUQ_PROMETHEUS_CONFIG=prometheus-windows.yml` in `.env` for host metrics.
+Langfuse traces are hosted in Langfuse Cloud and require their own keys.
 
 ### 2. Run the local CPU stack
 
@@ -59,8 +69,20 @@ From PowerShell, one entry point selects CPU + frontend + Redis + monitoring:
 .\dev.ps1 down               # stop all project services; keep data volumes
 ```
 
+When upgrading an existing PostgreSQL database, use `up` so Compose picks
+up the updated API command. Both CPU and GPU services run Alembic before
+starting Uvicorn.
+
 Grafana: http://127.0.0.1:3001 (credentials from `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
+
+With the Windows config selected, `.\dev.ps1 up` and `.\dev.ps1 status`
+report the local exporter HTTP check, the Prometheus scrape, and the CPU/RAM
+and GPU series used by Grafana. The warnings are advisory. If the first scrape
+is pending after startup, wait one scrape interval (15 seconds) and rerun
+`.\dev.ps1 status`. Use `.\scripts\setup-windows-exporter.ps1 -Action Status`
+to check the Windows service and Prometheus `/targets` to inspect scrape
+errors. GPU series depend on the Windows performance counters and driver.
 
 To run only the app without Grafana or a Grafana password, run
 `.\dev.ps1 down` when changing modes, then add `-NoMonitoring` to `up`,
@@ -98,6 +120,9 @@ before switching (`.\dev.ps1 down`); both APIs use port 8000.
 ```
 
 Add `-NoMonitoring` to either command if you do not need Prometheus/Grafana.
+When upgrading a running GPU stack, run `.\dev.ps1 down` before updating the
+bind-mounted code so a reload-enabled API cannot start against the old schema.
+Then run `.\dev.ps1 up -Gpu` with your usual options.
 
 Locally tested GPU image size:
 
@@ -120,6 +145,8 @@ docker compose --profile pipeline-gpu run --rm pipeline-gpu
 ```
 
 The pipeline image contains heavy OCR/Whisper/video dependencies and is separated from the API deployment image.
+
+For existing corpora, follow the [transcript refresh and API cutover guide](src/data_pipeline/README.md#3-làm-mới-transcript-đã-index).
 
 ### 5. Run Python tests in a local virtual environment
 
@@ -198,15 +225,15 @@ Open `.env` and fill in the necessary values:
 - `DATABASE_URL`: Your PostgreSQL connection string (e.g. `postgresql://postgres:password@localhost:5432/rag_qabot`)
 - `myAPIKey`: Your OpenAI API key
 - `REDIS_URL`: Your Redis connection URL (e.g. `redis://localhost:6379/0`)
+- `JWT_SECRET`: For the default `HS256`, run `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Set the generated value in the project-root `.env`, or leave that entry unset and set `JWT_SECRET` in the API process environment.
 
 ### Step 3: Run Database Migrations
 
-Apply the database schema to your PostgreSQL instance using Alembic:
+From the repository root, apply the Alembic migrations before starting the
+backend. Run this step again when upgrading an existing database.
 
 ```powershell
-cd backend
-alembic upgrade head
-cd ..
+python -m alembic -c backend/alembic.ini upgrade head
 ```
 
 ### Step 4: Run the Services
@@ -237,13 +264,13 @@ Create a test account at `/register`. Never commit credentials to this repositor
 
 ## Key Features
 
-- **Vietnamese RAG chat**: answer questions from lecture transcripts.
+- **Vietnamese RAG chat**: answer questions from lecture transcripts. If a reply is interrupted, select **Thử lại** in the error banner to retry the same question in the current conversation.
 - **Video citations**: return source links/timestamps when relevant context is found.
 - **Multi-Agent Supervisor**: routes requests to tutor, coding, math, quiz, or direct agents.
 - **Math Agent**: uses SymPy for calculation and explains results with LaTeX.
 - **Coding Agent**: generates, executes, and self-corrects code in a sandbox when appropriate.
 - **Quiz Agent**: generates multiple-choice questions from learning content.
-- **Summary Hub**: browse videos and lecture summaries.
+- **Summary Hub**: search and browse lecture videos, then select one to summarize. On narrow or short screens, scroll the page to reach the catalog’s pagination controls. After selecting a lecture, use **Đến video đang chọn** to jump to its summary controls. After updating a transcript, request the summary again to see the updated version.
 - **Auth + History**: login, sessions, and chat history stored in PostgreSQL.
 - **Redis semantic cache**: exact/semantic response caching to reduce latency and token usage.
 
@@ -325,7 +352,7 @@ Copy `.env.example` to `.env`, then fill in real values.
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
-| `JWT_SECRET` | Secret used to sign access/refresh tokens |
+| `JWT_SECRET` | [JWT signing key requirements](backend/README.md#chạy-backend) |
 | `myAPIKey` | OpenAI API key for LLM/embedding |
 | `OPENAI_MODEL` | Main chat model |
 | `REDIS_URL` | Redis Stack URL, default `redis://localhost:6379/0` |
@@ -339,25 +366,7 @@ Copy `.env.example` to `.env`, then fill in real values.
 
 ## Chat Request Workflow
 
-```txt
-User sends a question
-↓
-Frontend streams request to /api/v1/chat/stream
-↓
-Backend stores user message in PostgreSQL
-↓
-Redis exact/semantic cache lookup
-├─ Hit: stream cached response + store assistant message in DB
-└─ Miss: call LangGraph workflow
-↓
-Supervisor routes to an agent
-↓
-Agent generates response
-↓
-Store assistant message in DB
-↓
-Cache in Redis when cacheable
-```
+See the [chat service workflow](backend/app/services/README.md#chat-service) for history loading, retries, and persistence.
 
 ---
 
@@ -392,9 +401,7 @@ pip install -r backend/requirements.txt
 
 ### Run backend
 
-```powershell
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+See [Run Database Migrations](#step-3-run-database-migrations) and [Run the Services](#step-4-run-the-services).
 
 ### Run frontend
 
@@ -441,9 +448,10 @@ python -m compileall backend/app src
 ## Operational Notes
 
 - PostgreSQL is the **source of truth** for users, sessions, and chat history.
-- Redis is only a cache; if Redis data is lost, it can be rebuilt from the database via prewarm.
+- [Chat cache recovery and Redis permissions](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
+- See [how the backend uses Redis](backend/app/db/README.md#redis).
 - `artifacts/` stores large runtime data and is usually not fully committed.
-- Backend startup prewarms RAG resources and Redis cache in the background.
+- [Backend startup and prewarm](backend/README.md#prewarm).
 - Prompts, responses, and UI prioritize Vietnamese.
 
 ---

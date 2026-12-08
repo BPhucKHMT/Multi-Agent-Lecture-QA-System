@@ -161,14 +161,7 @@ Frontend gọi backend qua `src/lib/api/`:
 | `chat.ts` | Stream chat, history, sessions (SSE) |
 | `videos.ts` | Danh sách video và metadata |
 
-Chat dùng **SSE streaming**. Backend gửi events:
-
-```json
-{"type":"status","status":"Đang truy hồi tri thức..."}
-{"type":"token","content":"Nội dung trả lời..."}
-{"type":"context","docs":[]}
-{"type":"metadata","conversation_id":"...","response":{}}
-```
+Xem [hợp đồng API chat](../backend/README.md#chat-streaming-contract) để biết định dạng SSE và cách đọc lịch sử.
 
 ---
 

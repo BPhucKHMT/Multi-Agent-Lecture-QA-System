@@ -1,9 +1,9 @@
 """FastAPI entry point cho backend service.
 
 Module này cấu hình application lifecycle, CORS, router API v1 và health check.
-Trong giai đoạn startup, backend tạo bảng DB cho môi trường dev, prewarm RAG
-resources và prewarm Redis semantic cache ở background để request đầu tiên không
-phải gánh toàn bộ chi phí khởi tạo model/vector DB.
+Trong giai đoạn startup, backend tạo bảng DB cho môi trường dev và prewarm RAG
+resources ở background để request đầu tiên không phải gánh toàn bộ chi phí
+khởi tạo model/vector DB.
 """
 
 import warnings
@@ -12,7 +12,9 @@ warnings.filterwarnings("ignore")
 from contextlib import asynccontextmanager
 import logging
 import os
+from threading import Event
 
+import anyio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import start_http_server
@@ -21,7 +23,7 @@ from backend.app.core.config import settings
 from backend.app.api.v1.router import router as api_v1_router
 from backend.app.db.session import engine
 from backend.app.models.user import Base
-from src.shared import metrics as _metrics
+from src.rag_core import resource_manager
 from src.shared.observability import initialize_langfuse, shutdown_langfuse
 
 logging.basicConfig(level=logging.INFO)
@@ -59,11 +61,14 @@ async def lifespan(app: FastAPI):
     """Quản lý vòng đời backend: startup prewarm và shutdown logging.
 
     Các tác vụ nặng được chạy trong background/threadpool để không block event
-    loop chính của FastAPI. Nếu Redis/RAG prewarm lỗi, backend vẫn tiếp tục chạy
+    loop chính của FastAPI. Nếu RAG prewarm lỗi, backend vẫn tiếp tục chạy
     và log nguyên nhân để người vận hành kiểm tra sau.
     """
+    settings.validate_jwt_signing_key()
+
     metrics_server = metrics_thread = None
     close_jev_http_client = None
+    stop_prewarm = Event()
 
     try:
         metrics_server, metrics_thread = _start_metrics_exporter()
@@ -74,54 +79,16 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=engine)
         logger.info("✅ Database tables ready.")
 
-        # Prewarm RAG resources trong background để không block FastAPI startup.
-        import anyio
-
         async def _prewarm():
             try:
-                from src.rag_core.resource_manager import prewarm_all_resources
-
                 logger.info("🧠 Prewarming RAG resources in background...")
                 # Chạy hàm đồng bộ trong threadpool để không block event loop
-                await anyio.to_thread.run_sync(prewarm_all_resources)
+                await anyio.to_thread.run_sync(
+                    resource_manager.prewarm_all_resources, stop_prewarm.is_set, cancellable=True
+                )
                 logger.info("✅ RAG resources ready.")
-            except Exception as e:
-                logger.error(f"❌ Failed to prewarm RAG resources: {e}")
-                logger.exception("❌ Prewarm traceback")
-
-        # Không await để prewarm chạy nền; request vẫn có thể vào backend ngay.
-        import asyncio
-
-        asyncio.create_task(_prewarm())
-
-        async def _prewarm_semantic_cache():
-            """Load các cặp Q/A gần nhất từ PostgreSQL sang Redis semantic cache."""
-            if not settings.SEMANTIC_CACHE_ENABLED or not settings.SEMANTIC_CACHE_PREWARM_ENABLED:
-                return
-            try:
-                from backend.app.core.cache.prewarm import prewarm_semantic_cache
-                from backend.app.core.cache.semantic import SemanticCache
-                from backend.app.db.redis import get_redis_binary
-                from backend.app.db.session import SessionLocal
-
-                def _run_prewarm() -> int:
-                    db = SessionLocal()
-                    try:
-                        cache = SemanticCache(get_redis_binary())
-                        return prewarm_semantic_cache(
-                            db,
-                            cache,
-                            settings.SEMANTIC_CACHE_PREWARM_LIMIT,
-                        )
-                    finally:
-                        db.close()
-
-                indexed = await anyio.to_thread.run_sync(_run_prewarm)
-                logger.info("✅ Redis semantic cache prewarmed: %s items.", indexed)
-            except Exception as e:
-                logger.warning("⚠️ Redis semantic cache prewarm skipped: %s", e)
-
-        asyncio.create_task(_prewarm_semantic_cache())
+            except Exception:
+                logger.exception("❌ Failed to prewarm RAG resources")
 
         from src.generation.jev_router import (
             close_jev_http_client as close_jev_client,
@@ -130,7 +97,14 @@ async def lifespan(app: FastAPI):
 
         close_jev_http_client = close_jev_client
         open_jev_http_client()
-        yield
+        async with anyio.create_task_group() as prewarm_tasks:
+            resource_manager.start_request_loads(stop_prewarm)
+            try:
+                prewarm_tasks.start_soon(_prewarm)
+                yield
+            finally:
+                resource_manager.stop_request_loads()
+            prewarm_tasks.cancel_scope.cancel()
     finally:
         try:
             _stop_metrics_exporter(metrics_server, metrics_thread)

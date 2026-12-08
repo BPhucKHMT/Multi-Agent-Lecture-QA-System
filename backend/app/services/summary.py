@@ -2,20 +2,42 @@
 Service tóm tắt video bằng GPT-6 Luna qua factory `get_llm()`.
 Refactored cho backend structure mới, sẵn sàng cho Redis cache.
 """
+import asyncio
+import hashlib
 import logging
-from pathlib import Path
-from typing import Dict
 import os
+import re
+from collections import OrderedDict
+from glob import escape
+from pathlib import Path
 
 from langchain_core.messages import HumanMessage
+from redis.exceptions import RedisError
 
 from src.generation.llm_model import get_llm
-from backend.app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Cache in-memory (Dự phòng cho Redis)
-_summary_cache_local: Dict[str, str] = {}
+# Cache dự phòng, giới hạn số phiên bản tóm tắt trong mỗi tiến trình.
+_SUMMARY_CACHE_LOCAL_MAX_ENTRIES = 128
+_summary_cache_local: OrderedDict[str, str] = OrderedDict()
+_HOUR = r"(?:0|[1-9][0-9]*)"
+_TIME_PART = r"[0-5][0-9]"
+_TIME = rf"{_HOUR}:{_TIME_PART}:{_TIME_PART}"
+_TIME_PREFIX = rf"{_HOUR}:(?:{_TIME_PART}:)?(?:[0-5][0-9]?)?"
+_TIMESTAMP_ONLY_RANGE = re.compile(
+    rf"^[ \t]*{_TIME} -(?: (?:{_HOUR}|{_TIME_PREFIX}|{_TIME},))?[ \t]*$",
+    re.MULTILINE,
+)
+
+
+class TranscriptNotFoundError(Exception):
+    """Không có bản chép lời để tóm tắt."""
+
+
+class SummaryUnavailableError(Exception):
+    """Dịch vụ không tạo được tóm tắt."""
+
 
 SUMMARY_PROMPT = """\
 Bạn là trợ lý giáo dục chuyên tóm tắt bài giảng video.
@@ -45,86 +67,85 @@ Trả về đúng cấu trúc Markdown sau (dùng ## cho heading, - cho bullet, 
 """
 
 
-def _build_transcript_index() -> Dict[str, str]:
-    """Map video_id -> đường dẫn transcript từ artifacts/data."""
-    # Lấy path từ ENV hoặc default
-    data_dir = os.getenv("PUQ_DATA_DIR", "artifacts/data")
-    data_root = Path(data_dir)
-    index: Dict[str, str] = {}
-    
-    if not data_root.exists() or not data_root.is_dir():
+def _load_transcript(video_id: str) -> tuple[str, str] | None:
+    """Đọc văn bản và tính mã phiên bản từ cùng nội dung tệp."""
+    filename = f"{video_id}.txt"
+    if Path(filename).name != filename:
+        return None
+    pattern = f"{escape(video_id)}.[t]xt"
+
+    data_root = Path(os.getenv("PUQ_DATA_DIR", "artifacts/data"))
+    if not data_root.is_dir():
         logger.warning(f"Data root không tồn tại: {data_root}")
-        return index
+        return None
 
-    for course_dir in data_root.iterdir():
-        if not course_dir.is_dir():
-            continue
-        for sub_dir_name in ("processed_transcripts", "transcripts"):
-            transcript_dir = course_dir / sub_dir_name
-            if not transcript_dir.exists() or not transcript_dir.is_dir():
+    course_dirs = [path for path in data_root.iterdir() if path.is_dir()]
+    for folder, courses, match_index in (
+        ("processed_transcripts", reversed(course_dirs), -1),
+        ("transcripts", course_dirs, 0),
+    ):
+        for course_dir in courses:
+            matches = [path for path in (course_dir / folder).glob(pattern) if path.stem == video_id]
+            if not matches:
                 continue
-            for transcript_file in transcript_dir.glob("*.txt"):
-                video_id = transcript_file.stem
-                if video_id not in index or sub_dir_name == "processed_transcripts":
-                    index[video_id] = str(transcript_file)
-    return index
+            candidate = matches[match_index]
+            try:
+                transcript_bytes = candidate.read_bytes()
+                transcript_text = transcript_bytes.decode("utf-8")
+            except (OSError, UnicodeDecodeError) as error:
+                logger.warning(
+                    "Không đọc được transcript cho video_id=%s (%s).", video_id, type(error).__name__
+                )
+            else:
+                transcript_text = transcript_text.replace("\r\n", "\n").replace("\r", "\n")
+                if _TIMESTAMP_ONLY_RANGE.sub("", transcript_text).strip():
+                    return transcript_text, hashlib.sha256(transcript_bytes).hexdigest()
+            break
+    return None
 
 
-def _load_transcript(video_id: str) -> str:
-    """Đọc transcript text từ artifacts/data theo video_id."""
-    transcript_map = _build_transcript_index()
-    transcript_path = transcript_map.get(video_id)
-    if not transcript_path:
-        return ""
+async def summarize_video(video_id: str, redis_client=None) -> dict[str, str]:
+    """Lấy hoặc tạo bản tóm tắt cho video đã được xác thực mã."""
+    transcript = await asyncio.to_thread(_load_transcript, video_id)
+    if transcript is None:
+        raise TranscriptNotFoundError
+    transcript_text, revision = transcript
+
+    cache_key = f"summary:{video_id}:{revision}"
+    if redis_client is not None:
+        try:
+            cached = await asyncio.to_thread(redis_client.get, cache_key)
+            if isinstance(cached, bytes):
+                cached = cached.decode("utf-8")
+            if isinstance(cached, str) and cached.strip():
+                return {"video_id": video_id, "summary": cached}
+        except (RedisError, UnicodeError) as error:
+            logger.warning("Không đọc được cache tóm tắt Redis (%s).", type(error).__name__)
+
+    cached = _summary_cache_local.get(cache_key)
+    if cached and cached.strip():
+        _summary_cache_local.move_to_end(cache_key)
+        return {"video_id": video_id, "summary": cached}
+
+    prompt = SUMMARY_PROMPT.format(transcript_text=transcript_text[:24000])
     try:
-        return Path(transcript_path).read_text(encoding="utf-8", errors="ignore")
-    except Exception as e:
-        logger.warning(f"Không đọc được transcript cho video_id={video_id}: {e}")
-        return ""
+        response = await get_llm().ainvoke([HumanMessage(content=prompt)])
+        summary = response.text().strip()
+    except Exception as error:
+        logger.error("Không tạo được tóm tắt video (%s).", type(error).__name__)
+        raise SummaryUnavailableError from None
+    if not summary:
+        logger.warning("Dịch vụ trả về tóm tắt rỗng.")
+        raise SummaryUnavailableError
 
+    _summary_cache_local[cache_key] = summary
+    _summary_cache_local.move_to_end(cache_key)
+    if len(_summary_cache_local) > _SUMMARY_CACHE_LOCAL_MAX_ENTRIES:
+        _summary_cache_local.popitem(last=False)
+    if redis_client is not None:
+        try:
+            await asyncio.to_thread(redis_client.setex, cache_key, 86400 * 7, summary)
+        except RedisError as error:
+            logger.warning("Không ghi được cache tóm tắt Redis (%s).", type(error).__name__)
 
-async def summarize_video(video_id: str, redis_client=None) -> Dict[str, str]:
-    """
-    Entry point: tóm tắt video theo video_id.
-    - Hỗ trợ Redis cache (HIT/MISS).
-    """
-    video_id = video_id.strip()
-    if not video_id:
-        return {"video_id": "", "summary": "Thiếu video_id."}
-
-    # 1. Kiểm tra Cache (Redis -> Local)
-    cache_key = f"summary:{video_id}"
-    if redis_client:
-        cached = redis_client.get(cache_key)
-        if cached:
-            logger.info(f"Summary cache HIT (Redis) cho {video_id}")
-            return {"video_id": video_id, "summary": cached.decode("utf-8") if isinstance(cached, bytes) else cached}
-    
-    if video_id in _summary_cache_local:
-        logger.info(f"Summary cache HIT (Local) cho {video_id}")
-        return {"video_id": video_id, "summary": _summary_cache_local[video_id]}
-
-    # 2. Load Transcript
-    transcript_text = _load_transcript(video_id)
-    if not transcript_text:
-        return {"video_id": video_id, "summary": "Không tìm thấy transcript."}
-
-    # 3. Gọi LLM
-    llm = get_llm()
-    # Trim transcript nếu quá dài (bcrypt limit 72 ko liên quan ở đây, nhưng LLM có context limit)
-    trimmed = transcript_text[:24000] 
-    prompt = SUMMARY_PROMPT.format(transcript_text=trimmed)
-    
-    try:
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
-        summary = response.content.strip()
-        
-        # 4. Lưu Cache
-        if redis_client:
-            redis_client.setex(cache_key, 86400 * 7, summary) # Cache 7 ngày
-        _summary_cache_local[video_id] = summary
-        
-        return {"video_id": video_id, "summary": summary}
-    except Exception as e:
-        logger.error(f"LLM summary error: {e}")
-        return {"video_id": video_id, "summary": "Lỗi khi tạo tóm tắt."}
+    return {"video_id": video_id, "summary": summary}

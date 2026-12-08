@@ -6,9 +6,10 @@ Hỗ trợ Streaming SSE, Semantic Caching, và lưu trữ lịch sử vào DB.
 import asyncio
 import hashlib
 import hmac
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import aclosing, contextmanager, nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 import json as json_lib
 import logging
 import os
@@ -17,13 +18,16 @@ import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 import redis
 from langchain_core.messages import HumanMessage, AIMessage
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
-
+from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS, normalize_quiz_question
 from src.rag_core.lang_graph_rag import workflow
+from src.rag_core.utils import has_visible_text, normalize_source_url
 from src.shared.metrics import (
     CHAT_ACTIVE,
     CHAT_DURATION,
@@ -34,7 +38,7 @@ from src.shared.metrics import (
 from src.shared.observability import get_langfuse_client, trace_content_enabled
 from backend.app.models.user import ChatHistory
 from backend.app.core.config import settings
-from backend.app.core.cache.semantic import SemanticCache
+from backend.app.core.cache.semantic import SemanticCache, conversation_cache_scope
 
 SEMANTIC_CACHE_ENABLED = settings.SEMANTIC_CACHE_ENABLED
 
@@ -369,6 +373,125 @@ class _StreamTelemetry:
 
 
 
+class _ChatTurnError(Exception):
+    """Lỗi lượt chat có thể hiển thị trực tiếp cho người dùng."""
+
+
+def _saved_turn_response(
+    db: Session, user_id: Any, session_id: str, turn_id: str, user_message: str,
+) -> dict | None:
+    rows = db.query(ChatHistory).filter(
+        ChatHistory.user_id == user_id,
+        ChatHistory.session_id == session_id,
+        ChatHistory.turn_id == turn_id,
+    ).all()
+    if not rows:
+        return None
+
+    messages = {row.role: row for row in rows}
+    if messages["user"].content != user_message:
+        raise _ChatTurnError("Mã lượt chat đã được dùng cho một câu hỏi khác.")
+    return messages["assistant"].metadata_json or {}
+
+
+def _save_completed_turn(
+    db: Session,
+    user_id: Any,
+    session_id: str,
+    turn_id: str | None,
+    user_message: str,
+    response: dict,
+    route: str,
+) -> tuple[dict, bool]:
+    # Lưu cả cặp trong một transaction ngắn để lần thử lại không để lại câu hỏi trùng.
+    completed_at = datetime.now(timezone.utc)
+    db.add(ChatHistory(
+        user_id=user_id, session_id=session_id, turn_id=turn_id,
+        role="user", content=user_message, created_at=completed_at,
+    ))
+    db.add(ChatHistory(
+        user_id=user_id, session_id=session_id, turn_id=turn_id,
+        role="assistant", content=response["text"], agent_type=route,
+        metadata_json=response, created_at=completed_at + timedelta(microseconds=1),
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if turn_id is not None:
+            saved = _saved_turn_response(db, user_id, session_id, turn_id, user_message)
+            db.rollback()
+            if saved is not None:
+                return saved, False
+        raise
+    return response, True
+
+
+def _success_frames(
+    telemetry: _StreamTelemetry, trace_client: Any | None, session_id: str, response: dict,
+) -> Iterator[str]:
+    if not _has_answer(response):
+        raise _ChatTurnError("Không nhận được phản hồi hợp lệ từ AI. Vui lòng thử lại.")
+    telemetry.complete(response)
+    with _request_stage(trace_client, "sse_finalize"):
+        yield f"data: {json_lib.dumps({'type': 'metadata', 'conversation_id': session_id, 'response': response})}\n\n"
+        yield "data: [DONE]\n\n"
+
+
+def _is_string_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_nonblank(value: Any) -> bool:
+    return isinstance(value, str) and has_visible_text(value)
+
+
+def _is_math_data(data: Any) -> bool:
+    if not isinstance(data, dict) or not _is_nonblank(data.get("goal")):
+        return False
+    steps = data.get("steps")
+    verification = data.get("verification")
+    return (
+        isinstance(steps, list)
+        and bool(steps)
+        and all(
+            isinstance(step, dict) and isinstance(step.get("title"), str) and _is_nonblank(step.get("content"))
+            for step in steps
+        )
+        and isinstance(verification, dict)
+        and verification.get("status") in ("success", "warning", "error")
+        and isinstance(verification.get("details"), str)
+    )
+
+
+def _has_answer(response: Any) -> bool:
+    if not isinstance(response, dict):
+        return False
+    kind = response.get("type")
+    text = response.get("text")
+    if kind not in ("rag", "quiz", "math", "coding", "direct") or not _is_nonblank(text):
+        return False
+
+    urls = response.get("video_url", [])
+    if not _is_string_list(urls):
+        return False
+    for key in ("title", "filename", "start_timestamp", "end_timestamp", "confidence"):
+        values = response.get(key, [])
+        if not _is_string_list(values) or len(values) != len(urls):
+            return False
+    if any(level not in ("high", "medium", "low", "zero") for level in response.get("confidence", [])):
+        return False
+
+    if kind == "math":
+        return _is_math_data(response.get("math_data"))
+    if kind == "quiz":
+        quizzes = response.get("quizzes")
+        return isinstance(quizzes, list) and bool(quizzes) and all(map(normalize_quiz_question, quizzes))
+    if kind == "rag":
+        return all(url == "" or normalize_source_url(url) for url in urls)
+    return True
+
+
 async def _generate_chat_stream(
     db: Session,
     user_id: Any,
@@ -378,53 +501,45 @@ async def _generate_chat_stream(
     telemetry: _StreamTelemetry,
     callbacks: list,
     trace_client: Any | None,
+    turn_id: str | None,
 ) -> AsyncGenerator[str, None]:
-    """
-    Generator xử lý hội thoại AI:
-    1. Kiểm tra Semantic Cache (Redis).
-    2. Gọi LangGraph workflow.
-    3. Stream từng token về client.
-    4. Lưu kết quả vào PostgreSQL.
-    """
+    """Đọc lịch sử, phát phản hồi và lưu đủ cặp hỏi đáp trước khi báo thành công."""
     with _request_stage(trace_client, "history_load"):
-        history = (
-            db.query(ChatHistory)
-            .filter(
-                ChatHistory.user_id == user_id,
-                ChatHistory.session_id == session_id,
-            )
-            .order_by(ChatHistory.created_at.asc())
-            .all()
+        saved = (
+            _saved_turn_response(db, user_id, session_id, turn_id, user_message)
+            if turn_id is not None else None
         )
-        history = history[-MAX_HISTORY_MESSAGES:]
+        if saved is None:
+            history = get_chat_history(db, user_id, session_id, limit=MAX_HISTORY_MESSAGES)
+            langchain_messages = [
+                HumanMessage(content=msg.content) if msg.role == "user" else AIMessage(content=msg.content)
+                for msg in history
+            ]
+            langchain_messages.append(HumanMessage(content=user_message))
+        db.rollback()
 
-    langchain_messages = []
-    for msg in history:
-        if msg.role == "user":
-            langchain_messages.append(HumanMessage(content=msg.content))
-        else:
-            langchain_messages.append(AIMessage(content=msg.content))
+    if saved is not None:
+        for frame in _success_frames(telemetry, trace_client, session_id, saved):
+            yield frame
+        return
 
-    langchain_messages.append(HumanMessage(content=user_message))
-
-    # 2. Lưu user message trước cache lookup để history không bị thiếu khi cache hit
-    user_chat = ChatHistory(
-        user_id=user_id, session_id=session_id, role="user", content=user_message
-    )
-    with _request_stage(trace_client, "user_message_commit"):
-        db.add(user_chat)
-        db.commit()
-
-    # 3. Kiểm tra Semantic Cache sau khi DB đã có câu hỏi user
+    cache_scope = None
     cache_provider = None
     cached_resp = None
+    query_vector = None
     with _request_stage(trace_client, "semantic_cache_get"):
         if SEMANTIC_CACHE_ENABLED and redis_client:
-            telemetry.cache = "miss"
-            cache_provider = SemanticCache(redis_client)
-            cached_resp = await cache_provider.get(user_message)
+            cache_scope = conversation_cache_scope(user_id, session_id, langchain_messages[:-1])
+            if cache_scope:
+                telemetry.cache = "miss"
+                try:
+                    cache_provider = await asyncio.to_thread(SemanticCache, redis_client)
+                    cached_resp, query_vector = await cache_provider.get(user_message, scope=cache_scope)
+                except Exception as error:
+                    logger.warning("Không thể dùng semantic cache (%s)", type(error).__name__)
+                    cache_provider = None
 
-    if cached_resp:
+    if _has_answer(cached_resp):
         telemetry.cache = "hit"
         telemetry.route = "cache"
         yield f"data: {json_lib.dumps({'type': 'status', 'status': '✨ Đang tổng hợp câu trả lời phù hợp...'})}\n\n"
@@ -437,22 +552,12 @@ async def _generate_chat_stream(
             yield f"data: {json_lib.dumps({'type': 'token', 'content': chunk})}\n\n"
             await asyncio.sleep(0.018 if chunk.strip() else 0.006)
 
-        assistant_chat = ChatHistory(
-            user_id=user_id,
-            session_id=session_id,
-            role="assistant",
-            content=full_text,
-            agent_type="cache",
-            metadata_json=cached_resp,
-        )
         with _request_stage(trace_client, "assistant_message_commit"):
-            db.add(assistant_chat)
-            db.commit()
-        telemetry.complete(cached_resp)
-
-        with _request_stage(trace_client, "sse_finalize"):
-            yield f"data: {json_lib.dumps({'type': 'metadata', 'conversation_id': session_id, 'response': cached_resp})}\n\n"
-            yield "data: [DONE]\n\n"
+            response, _ = _save_completed_turn(
+                db, user_id, session_id, turn_id, user_message, cached_resp, "cache",
+            )
+        for frame in _success_frames(telemetry, trace_client, session_id, response):
+            yield frame
         return
 
     initial_state = {"messages": langchain_messages}
@@ -467,14 +572,14 @@ async def _generate_chat_stream(
         "direct": "💬 Đang chuẩn bị câu trả lời...",
     }
 
-    final_response = {"text": "", "type": "error", "metadata": {}}
+    final_response = None
 
-    try:
-        async for event in workflow.astream_events(
-            initial_state,
-            version="v2",
-            config={"callbacks": callbacks, "run_name": "puq-chat-workflow"},
-        ):
+    async with aclosing(workflow.astream_events(
+        initial_state,
+        version="v2",
+        config={"callbacks": callbacks, "run_name": "puq-chat-workflow"},
+    )) as events:
+        async for event in events:
             node_name = event.get("metadata", {}).get("langgraph_node", "")
             event_type = event.get("event")
             if event_type == "on_chat_model_end":
@@ -537,45 +642,30 @@ async def _generate_chat_stream(
                     final_response = output.get("response")
                     telemetry.route = node_name
 
-        # Fallback nếu câu trả lời trống hoặc chỉ có khoảng trắng
-        if not final_response or not isinstance(final_response, dict) or not final_response.get("text", "").strip():
-            final_response = {
-                "text": "Không nhận được phản hồi từ AI. Vui lòng thử lại.",
-                "type": "error",
-                "metadata": {}
-            }
+    if not _has_answer(final_response):
+        if isinstance(final_response, dict) and final_response.get("type") == "error":
+            message = final_response.get("text")
+            if telemetry.route == "quiz" and message in QUIZ_INPUT_ERRORS.values():
+                raise _ChatTurnError(message)
+            raise _ChatTurnError("Lỗi xử lý câu hỏi. Vui lòng thử lại.")
+        raise _ChatTurnError("Không nhận được phản hồi từ AI. Vui lòng thử lại.")
 
-        # Lưu phản hồi Assistant vào DB
-        if final_response and isinstance(final_response, dict):
-            # Chỉ lưu các câu trả lời thực tế (không lưu lỗi kỹ thuật phát sinh từ luồng)
-            if final_response.get("type") != "error" or final_response.get("text") == "Không nhận được phản hồi từ AI. Vui lòng thử lại.":
-                assistant_chat = ChatHistory(
-                    user_id=user_id,
-                    session_id=session_id,
-                    role="assistant",
-                    content=final_response.get("text", ""),
-                    agent_type=telemetry.route if final_response.get("type") != "error" else "error",
-                    metadata_json=final_response,
+    with _request_stage(trace_client, "assistant_message_commit"):
+        response, saved = _save_completed_turn(
+            db, user_id, session_id, turn_id, user_message, final_response, telemetry.route,
+        )
+
+    if cache_provider and cache_scope and query_vector is not None and saved:
+        try:
+            with _request_stage(trace_client, "semantic_cache_set"):
+                await cache_provider.set(
+                    user_message, response, scope=cache_scope, query_vector=query_vector,
                 )
-                with _request_stage(trace_client, "assistant_message_commit"):
-                    db.add(assistant_chat)
-                    db.commit()
+        except Exception as error:
+            logger.warning("Không thể ghi semantic cache (%s)", type(error).__name__)
 
-            if cache_provider and final_response.get("text"):
-                with _request_stage(trace_client, "semantic_cache_set"):
-                    await cache_provider.set(user_message, final_response)
-        telemetry.complete(final_response)
-
-        with _request_stage(trace_client, "sse_finalize"):
-            yield f"data: {json_lib.dumps({'type': 'metadata', 'conversation_id': session_id, 'response': final_response})}\n\n"
-            yield "data: [DONE]\n\n"
-
-    except Exception as error:
-        telemetry.outcome = "error"
-        logger.error("Chat stream error (%s)", type(error).__name__)
-        with _request_stage(trace_client, "sse_finalize"):
-            yield f"data: {json_lib.dumps({'type': 'error', 'content': 'Lỗi xử lý câu hỏi. Vui lòng thử lại.'})}\n\n"
-            yield "data: [DONE]\n\n"
+    for frame in _success_frames(telemetry, trace_client, session_id, response):
+        yield frame
 
 
 async def generate_chat_stream(
@@ -584,6 +674,8 @@ async def generate_chat_stream(
     session_id: str,
     user_message: str,
     redis_client: Optional[redis.Redis] = None,
+    *,
+    turn_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Giữ một trace và bộ metrics cho đúng một lượt SSE, kể cả cache hit hoặc hủy."""
     telemetry = _StreamTelemetry()
@@ -601,7 +693,7 @@ async def generate_chat_stream(
                 root.update(input={"text": user_message})
             if client is not None:
                 trace_session_id = hmac.new(
-                    settings.JWT_SECRET.encode("utf-8"),
+                    settings.require_jwt_secret().encode("utf-8"),
                     f"{user_id}:{session_id}".encode("utf-8"),
                     hashlib.sha256,
                 ).hexdigest()
@@ -625,6 +717,7 @@ async def generate_chat_stream(
                         telemetry,
                         callbacks,
                         client,
+                        turn_id,
                     )
                     async with aclosing(stream):
                         async for frame in stream:
@@ -632,9 +725,31 @@ async def generate_chat_stream(
                 except (asyncio.CancelledError, GeneratorExit):
                     telemetry.outcome = "cancelled"
                     raise
-                except Exception:
+                except Exception as error:
+                    db.rollback()
+                    if turn_id is not None and telemetry.response is None:
+                        saved = None
+                        try:
+                            saved = _saved_turn_response(db, user_id, session_id, turn_id, user_message)
+                        except _ChatTurnError as conflict:
+                            error = conflict
+                        except Exception as lookup_error:
+                            logger.warning("Không thể đọc lượt chat đã lưu (%s)", type(lookup_error).__name__)
+                        finally:
+                            db.rollback()
+                        if _has_answer(saved):
+                            for frame in _success_frames(telemetry, client, session_id, saved):
+                                yield frame
+                            return
                     telemetry.outcome = "error"
-                    raise
+                    logger.error("Chat stream error (%s)", type(error).__name__)
+                    message = (
+                        str(error) if isinstance(error, _ChatTurnError)
+                        else "Lỗi xử lý câu hỏi. Vui lòng thử lại."
+                    )
+                    with _request_stage(client, "sse_finalize"):
+                        yield f"data: {json_lib.dumps({'type': 'error', 'content': message})}\n\n"
+                        yield "data: [DONE]\n\n"
                 finally:
                     elapsed = time.perf_counter() - telemetry.started
                     CHAT_REQUESTS.labels(
@@ -684,47 +799,56 @@ async def generate_chat_stream(
 def get_chat_history(
     db: Session, user_id: Any, session_id: Optional[str] = None, limit: int = 50
 ) -> List[ChatHistory]:
-    """Lấy lịch sử hội thoại của user. Nếu có session_id thì chỉ lấy của session đó."""
-    query = db.query(ChatHistory).filter(ChatHistory.user_id == user_id)
-    if session_id:
-        query = query.filter(ChatHistory.session_id == session_id)
-    return query.order_by(ChatHistory.created_at.asc()).limit(limit).all()
+    """Lấy trang mới nhất của một phiên và trả theo thứ tự đọc."""
+    if session_id is None:
+        sessions = get_chat_sessions(db, user_id, limit=1)
+        if not sessions:
+            return []
+        session_id = sessions[0]["session_id"]
+
+    newest = (
+        db.query(ChatHistory)
+        .filter(ChatHistory.user_id == user_id, ChatHistory.session_id == session_id)
+        .order_by(ChatHistory.created_at.desc(), ChatHistory.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return list(reversed(newest))
 
 
 def get_chat_sessions(
     db: Session, user_id: Any, limit: int = 20
 ) -> List[Dict[str, Any]]:
-    """Lấy danh sách các phiên hội thoại (session_id) duy nhất của user."""
-    from sqlalchemy import func
-
-    # Lấy tin nhắn đầu tiên của mỗi session để làm tiêu đề
-    subquery = (
+    """Lấy một tiêu đề cho mỗi phiên, ưu tiên phiên có hoạt động gần nhất."""
+    session = (
         db.query(
             ChatHistory.session_id,
-            func.min(ChatHistory.created_at).label("first_msg_time"),
+            ChatHistory.content,
+            ChatHistory.created_at,
+            func.row_number().over(
+                partition_by=ChatHistory.session_id,
+                order_by=(ChatHistory.created_at, ChatHistory.id),
+            ).label("message_number"),
+            func.max(ChatHistory.created_at).over(
+                partition_by=ChatHistory.session_id,
+            ).label("last_message_at"),
         )
         .filter(ChatHistory.user_id == user_id)
-        .group_by(ChatHistory.session_id)
         .subquery()
     )
-
     sessions = (
-        db.query(ChatHistory)
-        .join(
-            subquery,
-            (ChatHistory.session_id == subquery.c.session_id)
-            & (ChatHistory.created_at == subquery.c.first_msg_time),
-        )
-        .order_by(subquery.c.first_msg_time.desc())
+        db.query(session)
+        .filter(session.c.message_number == 1)
+        .order_by(session.c.last_message_at.desc(), session.c.session_id)
         .limit(limit)
         .all()
     )
 
     return [
         {
-            "session_id": s.session_id,
-            "title": s.content[:50] + "..." if len(s.content) > 50 else s.content,
-            "created_at": s.created_at,
+            "session_id": row.session_id,
+            "title": row.content[:50] + ("..." if len(row.content) > 50 else ""),
+            "created_at": row.created_at,
         }
-        for s in sessions
+        for row in sessions
     ]

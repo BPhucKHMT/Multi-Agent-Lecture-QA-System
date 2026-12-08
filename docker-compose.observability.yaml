@@ -15,6 +15,7 @@ services:
     build:
       target: prod-gpu
     environment:
+      UVICORN_RELOAD: "false"
       PUQ_METRICS_ENABLED: "true"
       PUQ_METRICS_BIND_HOST: "0.0.0.0"
       PUQ_METRICS_PORT: "9102"

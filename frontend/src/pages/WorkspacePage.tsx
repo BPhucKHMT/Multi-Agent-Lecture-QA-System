@@ -1,14 +1,30 @@
-import React, { useState, useMemo, useEffect } from "react";
-import { Sparkles, Loader2 } from "lucide-react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { ExternalLink, Sparkles, Loader2, Menu, Video } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import ChatInput from "../components/chat/ChatInput";
+import ChatScrollArea from "../components/chat/ChatScrollArea";
 import MessageList from "../components/chat/MessageList";
 import ConversationSidebar from "../components/sidebar/ConversationSidebar";
 import { useConversationStore } from "../store/conversationStore";
 import { getVideos, summarizeVideo } from "../lib/api/videos";
-import type { VideoItem } from "../types/api";
+import type { VideoItem, VideoListResponse } from "../types/api";
 import type { AppSection, DiscussionContext } from "../types/app";
+import "katex/dist/katex.min.css";
+
+const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
+
+function getLectureSourceUrl(value: VideoItem["video_url"]): string | null {
+  if (typeof value !== "string" || !/^https?:\/\/[^/\\\s]/i.test(value)) {
+    return null;
+  }
+
+  try {
+    return new URL(value).href;
+  } catch {
+    return null;
+  }
+}
 
 const SummaryLoading = () => (
   <div className="space-y-6 p-2 animate-in fade-in duration-700">
@@ -21,11 +37,11 @@ const SummaryLoading = () => (
         <div className="h-4 w-32 animate-pulse rounded-full bg-slate-200" />
         <div className="flex items-center gap-2">
           <Loader2 className="h-3 w-3 animate-spin text-teal-600" />
-          <div className="h-3 w-48 animate-pulse rounded-full bg-slate-100" />
+          <div className="h-3 w-full max-w-48 animate-pulse rounded-full bg-slate-100" />
         </div>
       </div>
     </div>
-    <div className="space-y-4 pl-16">
+    <div className="space-y-4 sm:pl-16">
       <div className="h-3 w-full animate-pulse rounded-full bg-slate-100/80" />
       <div className="h-3 w-[92%] animate-pulse rounded-full bg-slate-100/80 [animation-delay:0.2s]" />
       <div className="h-3 w-[96%] animate-pulse rounded-full bg-slate-100/80 [animation-delay:0.4s]" />
@@ -34,125 +50,240 @@ const SummaryLoading = () => (
   </div>
 );
 
+type CatalogRequest = { query: string; page: number };
+type CatalogResult = { request: CatalogRequest; response: VideoListResponse | null };
+
 function SummaryHubPanel({
   onDiscussInChat,
 }: {
   onDiscussInChat: (context: DiscussionContext) => void;
 }) {
-  const [videos, setVideos] = useState<VideoItem[]>([]);
-  const [isLoadingVideos, setIsLoadingVideos] = useState(true);
-  const [videoError, setVideoError] = useState<string | null>(null);
   const [searchText, setSearchText] = useState("");
-  const [appliedSearch, setAppliedSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize] = useState(12);
-  const [totalVideos, setTotalVideos] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
+  const [catalogRequest, setCatalogRequest] = useState<CatalogRequest>({ query: "", page: 1 });
+  const [catalogResult, setCatalogResult] = useState<CatalogResult | null>(null);
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
-  const [summaryText, setSummaryText] = useState("");
-  const [summarizedVideoId, setSummarizedVideoId] = useState<string | null>(null);
   const [isSummarizing, setIsSummarizing] = useState(false);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
-  const [isRailHovered, setIsRailHovered] = useState(false);
-
-  const getPaneFlexClass = (pane: "summary" | "rail") => {
-    if (isRailHovered) return pane === "summary" ? "flex-[6.5]" : "flex-[3.5]";
-    return pane === "summary" ? "flex-[7.5]" : "flex-[2.5]";
-  };
+  const [summaryOutcome, setSummaryOutcome] = useState<{
+    videoId: string;
+    text?: string;
+    error?: string;
+  } | null>(null);
 
   useEffect(() => {
-    let mounted = true;
-    setIsLoadingVideos(true);
-    setVideoError(null);
-
-    getVideos({ query: appliedSearch, page, pageSize })
+    let active = true;
+    getVideos({ ...catalogRequest, pageSize: 12 })
       .then((response) => {
-        if (!mounted) return;
-        setVideos(response.videos);
-        setTotalVideos(response.total);
-        setTotalPages(response.total_pages);
-        setSelectedVideoId((current) => current ?? response.videos[0]?.id ?? null);
+        if (active) setCatalogResult({ request: catalogRequest, response });
       })
-      .catch((error: unknown) => {
-        if (!mounted) return;
-        setVideoError(error instanceof Error ? error.message : "Không tải được danh sách video.");
-      })
-      .finally(() => {
-        if (mounted) setIsLoadingVideos(false);
+      .catch(() => {
+        if (active) setCatalogResult({ request: catalogRequest, response: null });
       });
 
     return () => {
-      mounted = false;
+      active = false;
     };
-  }, [appliedSearch, page, pageSize]);
+  }, [catalogRequest]);
 
-  const selectedVideo = useMemo(
-    () => videos.find((video) => video.id === selectedVideoId) ?? videos[0] ?? null,
-    [videos, selectedVideoId],
-  );
-
-  const canGoPrevious = page > 1;
-  const canGoNext = totalPages > 0 && page < totalPages;
+  const { query, page } = catalogRequest;
+  const trimmedSearch = searchText.trim();
+  const isSearchPending = trimmedSearch !== query;
+  const currentResult = !isSearchPending && catalogResult?.request === catalogRequest ? catalogResult : null;
+  const isLoadingVideos = currentResult === null;
+  const catalog = currentResult?.response;
+  const videos = catalog?.videos ?? [];
+  const selectedVideo = videos.find((video) => video.id === selectedVideoId) ?? videos[0] ?? null;
+  const canGoPrevious = !isSearchPending && page > 1;
+  const canGoNext = Boolean(catalog && page < catalog.total_pages);
 
   const applySearch = () => {
-    setPage(1);
-    setAppliedSearch(searchText.trim());
+    if (isSearchPending || page !== 1) {
+      setCatalogRequest({ query: trimmedSearch, page: 1 });
+    }
   };
 
   useEffect(() => {
+    if (!isSearchPending) return;
     const timeoutId = window.setTimeout(() => {
-      setPage(1);
-      setAppliedSearch(searchText.trim());
+      setCatalogRequest({ query: trimmedSearch, page: 1 });
     }, 250);
     return () => window.clearTimeout(timeoutId);
-  }, [searchText]);
+  }, [isSearchPending, trimmedSearch]);
 
   useEffect(() => {
-    if (!selectedVideo) return;
-    if (summarizedVideoId && summarizedVideoId !== selectedVideo.id) {
-      setSummaryText("");
-      setSummaryError(null);
-      setSummarizedVideoId(null);
-    }
-  }, [selectedVideo, summarizedVideoId]);
+    setSummaryOutcome(null);
+  }, [selectedVideo?.id]);
 
   const handleSummarize = async () => {
-    if (!selectedVideo || !selectedVideo.video_id) {
-      setSummaryError("Video hiện tại chưa có video_id để tóm tắt.");
+    if (!selectedVideo) return;
+    if (!selectedVideo.video_id?.trim()) {
+      setSummaryOutcome({ videoId: selectedVideo.id, error: "Video này chưa có mã để tóm tắt." });
       return;
     }
 
     setIsSummarizing(true);
-    setSummaryError(null);
+    setSummaryOutcome(null);
     try {
       const result = await summarizeVideo({ video_id: selectedVideo.video_id });
-      setSummaryText(result.summary);
-      setSummarizedVideoId(selectedVideo.id);
+      setSummaryOutcome({ videoId: selectedVideo.id, text: result.summary });
     } catch (error: unknown) {
-      setSummaryError(error instanceof Error ? error.message : "Không thể tóm tắt video.");
-      setSummaryText("");
-      setSummarizedVideoId(null);
+      setSummaryOutcome({
+        videoId: selectedVideo.id,
+        error: error instanceof Error ? error.message : "Không thể tóm tắt video.",
+      });
     } finally {
       setIsSummarizing(false);
     }
   };
 
-  const canDiscussInChat = Boolean(selectedVideo && summarizedVideoId === selectedVideo.id && summaryText.trim());
+  const currentSummary = summaryOutcome?.videoId === selectedVideo?.id ? summaryOutcome : null;
+  const summaryText = currentSummary?.text;
+  const summaryError = currentSummary?.error;
+  const canDiscussInChat = !isSummarizing && Boolean(summaryText);
+  const lectureSourceUrl = getLectureSourceUrl(selectedVideo?.video_url);
 
   return (
-    <motion.div 
-      layout
-      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-      className="puq-split flex flex-col lg:flex-row h-full gap-4"
-    >
-      <div 
-        className={`transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] flex flex-col space-y-4 overflow-y-auto ${getPaneFlexClass("summary")}`} 
+    <div className="puq-split flex flex-col gap-4 summary-split:h-full summary-split:flex-row">
+      <aside
+        aria-labelledby="summaryhub-catalog"
+        className="puq-pane flex min-w-0 flex-col rounded-xl bg-white p-4 summary-split:order-last summary-split:w-[clamp(18rem,33%,23rem)] summary-split:shrink-0"
+      >
+        <h3 id="summaryhub-catalog" className="text-sm font-semibold text-slate-900">Danh sách video</h3>
+        <label htmlFor="summaryhub-search" className="mb-1 mt-3 text-sm font-medium text-slate-700">
+          Tìm video
+        </label>
+        <div className="flex gap-2">
+          <input
+            id="summaryhub-search"
+            name="query"
+            type="search"
+            autoComplete="off"
+            value={searchText}
+            onChange={(event) => setSearchText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                applySearch();
+              }
+            }}
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50/50 px-3 text-base text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 sm:text-sm"
+          />
+          <button
+            type="button"
+            onClick={applySearch}
+            className="min-h-11 shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+          >
+            Tìm
+          </button>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2">
+          <p role="status" className="text-xs text-slate-600">
+            {isLoadingVideos ? "Đang tải danh sách video…" : catalog && `Tổng: ${catalog.total} video`}
+          </p>
+          {selectedVideo && (
+            <a href="#summaryhub-selection" className="inline-flex min-h-11 items-center rounded text-xs font-semibold text-teal-800 underline underline-offset-2 hover:text-teal-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 summary-split:hidden">
+              Đến video đang chọn
+            </a>
+          )}
+        </div>
+
+        <div className="mt-3 space-y-2.5 summary-split:min-h-0 summary-split:flex-1 summary-split:overflow-y-auto summary-split:p-1">
+          {isLoadingVideos ? (
+            <div aria-hidden="true" className="space-y-2">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div key={idx} className="rounded-xl border border-slate-200 p-2.5">
+                  <div className="flex items-start gap-3">
+                    <div className="puq-skeleton h-12 w-20 rounded-md bg-slate-100" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="puq-skeleton h-3 w-full rounded bg-slate-100" />
+                      <div className="puq-skeleton h-3 w-2/3 rounded bg-slate-100" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {catalog === null ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+              <p role="alert" className="break-words text-sm text-red-700">Không tải được danh sách video.</p>
+              <button
+                type="button"
+                onClick={() => setCatalogRequest({ query, page })}
+                className="mt-2 min-h-11 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-800 hover:bg-red-100"
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : null}
+          {catalog && videos.length === 0 ? (
+            <p role="status" className="text-sm text-slate-600">Không tìm thấy video phù hợp.</p>
+          ) : null}
+
+          {videos.map((video) => {
+            const isActive = selectedVideo?.id === video.id;
+            return (
+              <button
+                key={video.id}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => setSelectedVideoId(video.id)}
+                className={`group w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 ${
+                  isActive
+                    ? "border-teal-600 bg-teal-50"
+                    : "border-slate-200/80 bg-white hover:border-slate-300 hover:bg-slate-50/80 hover:shadow-sm"
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div aria-hidden="true" className="grid h-12 w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-100 sm:w-20">
+                    {video.thumbnail_url ? (
+                      <img src={video.thumbnail_url} alt="" className="h-full w-full object-cover" loading="lazy" />
+                    ) : (
+                      <Video className="h-5 w-5 text-slate-500" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className={`break-words text-sm font-bold leading-snug transition-colors duration-300 ${isActive ? "text-teal-950" : "text-slate-800 group-hover:text-black"}`}>{video.title}</p>
+                    <p className={`mt-1 break-words text-xs font-medium ${isActive ? "text-teal-800" : "text-slate-600"}`}>{video.course}</p>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/60 pt-3">
+          <button
+            type="button"
+            disabled={!canGoPrevious}
+            onClick={() => setCatalogRequest({ query, page: page - 1 })}
+            className="min-h-11 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50 transition-colors duration-200"
+          >
+            Trang trước
+          </button>
+          <span className="text-xs font-semibold tabular-nums text-slate-600">
+            {catalog ? `Trang ${catalog.total_pages === 0 ? 0 : page}/${catalog.total_pages}` : !isSearchPending && `Trang ${page}`}
+          </span>
+          <button
+            type="button"
+            disabled={!canGoNext}
+            onClick={() => setCatalogRequest({ query, page: page + 1 })}
+            className="min-h-11 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50 transition-colors duration-200"
+          >
+            Trang sau
+          </button>
+        </div>
+      </aside>
+
+      <div
+        id="summaryhub-selection"
+        tabIndex={-1}
+        className="min-w-0 space-y-4 scroll-mt-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 summary-split:flex-1 summary-split:overflow-y-auto summary-split:p-1"
       >
         <div className="puq-pane puq-message-enter rounded-xl bg-white p-5 shadow-sm" style={{ animationDelay: "40ms" }}>
           <p className="text-sm font-semibold text-slate-900">Video đang chọn</p>
           {selectedVideo ? (
-            <div className="mt-3 space-y-1.5 text-sm text-slate-700">
-              <p className="text-[15px] font-bold text-slate-900 leading-tight mb-2">{selectedVideo.title}</p>
+            <div className="mt-3 min-w-0 space-y-1.5 text-sm text-slate-700">
+              <p className="mb-2 break-words text-[15px] font-bold leading-tight text-slate-900">{selectedVideo.title}</p>
               <div className="flex items-center gap-2 text-[13px] text-slate-500">
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-600">{selectedVideo.course}</span>
                 <span>•</span>
@@ -183,11 +314,11 @@ function SummaryHubPanel({
             <button
               type="button"
               onClick={() => {
-                if (!selectedVideo) return;
+                if (!canDiscussInChat || !selectedVideo) return;
                 onDiscussInChat({
                   title: selectedVideo.title,
                   subtitle: `video_id=${selectedVideo.video_id}`,
-                  summaryText: summaryText || undefined,
+                  summaryText,
                 });
               }}
               disabled={!canDiscussInChat}
@@ -195,17 +326,30 @@ function SummaryHubPanel({
             >
                Thảo luận trong Chatspace &rarr;
             </button>
+
+            {lectureSourceUrl ? (
+              <a
+                href={lectureSourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
+              >
+                <ExternalLink aria-hidden="true" className="h-4 w-4" />
+                Xem bài giảng gốc
+                <span className="sr-only"> (mở trong thẻ mới)</span>
+              </a>
+            ) : null}
           </div>
 
-          {!canDiscussInChat ? (
-            <p className="mt-2 text-[13px] text-slate-400">Tóm tắt để kích hoạt chế độ thảo luận sâu.</p>
+          {!canDiscussInChat && !summaryError ? (
+            <p className="mt-2 text-[13px] text-slate-600">Tóm tắt để kích hoạt chế độ thảo luận sâu.</p>
           ) : null}
 
-          {summaryError ? <p className="mt-2 text-sm text-red-500">{summaryError}</p> : null}
+          {summaryError ? <p role="alert" className="mt-2 text-sm text-red-700">{summaryError}</p> : null}
         </div>
 
-        {isSummarizing ? (
-          <div className="puq-pane rounded-xl bg-white p-8 shadow-sm border border-slate-200/60">
+        {selectedVideo && isSummarizing ? (
+          <div role="status" aria-label="Đang tạo bản tóm tắt" className="puq-pane rounded-xl border border-slate-200/60 bg-white p-4 shadow-sm sm:p-8">
              <SummaryLoading />
           </div>
         ) : null}
@@ -213,123 +357,13 @@ function SummaryHubPanel({
         {summaryText ? (
           <div className="puq-pane rounded-xl bg-white/80 p-5 shadow-sm pr-2 border border-slate-200/60">
             <p className="mb-2 text-sm font-semibold text-teal-800">Kết quả tóm tắt AI</p>
-            <MessageList 
-              messages={[{ id: "1", role: "assistant", content: summaryText }]} 
+            <MessageList
+              messages={[{ id: "1", role: "assistant", content: summaryText }]}
             />
           </div>
         ) : null}
       </div>
-
-      <motion.aside
-        layout
-        className={`puq-pane puq-message-enter flex min-h-0 flex-col rounded-xl bg-white p-4 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${getPaneFlexClass("rail")}`}
-        style={{ animationDelay: "160ms" }}
-        onMouseEnter={() => setIsRailHovered(true)}
-        onMouseLeave={() => setIsRailHovered(false)}
-      >
-        <p className="text-sm font-semibold text-slate-900">Danh sách video</p>
-        <div className="mt-3 flex gap-2">
-          <input
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                applySearch();
-              }
-            }}
-            placeholder="Tìm video..."
-            className="flex-1 rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2 text-sm outline-none transition-all duration-300 focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-500/10 placeholder:text-slate-400 text-slate-800"
-          />
-          <button
-            type="button"
-            onClick={applySearch}
-            className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition-all duration-300 hover:bg-slate-800 active:scale-95 shadow-sm"
-          >
-            Tìm
-          </button>
-        </div>
-
-        <p className="mt-2 text-xs text-slate-500">Tổng: {totalVideos} video</p>
-
-        <div className="mt-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
-          {isLoadingVideos ? (
-            <div className="space-y-2">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <div key={idx} className="rounded-xl border border-slate-200 p-2.5">
-                  <div className="flex items-start gap-3">
-                    <div className="puq-skeleton h-12 w-20 rounded-md bg-slate-100" />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="puq-skeleton h-3 w-full rounded bg-slate-100" />
-                      <div className="puq-skeleton h-3 w-2/3 rounded bg-slate-100" />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {videoError ? <p className="text-sm text-red-600">{videoError}</p> : null}
-          {!isLoadingVideos && !videoError && videos.length === 0 ? (
-            <p className="text-sm text-slate-500">Không tìm thấy video phù hợp.</p>
-          ) : null}
-
-          {videos.map((video) => {
-            const isActive = selectedVideo?.id === video.id;
-            return (
-              <button
-                key={video.id}
-                type="button"
-                onClick={() => setSelectedVideoId(video.id)}
-                className={`group w-full rounded-xl border p-3 text-left transition-all duration-300 ease-out active:scale-[0.98] hover:-translate-y-0.5 ${
-                  isActive
-                    ? "border-teal-300/80 bg-teal-50/40 shadow-[0_4px_15px_rgba(20,184,166,0.06)]"
-                    : "border-slate-200/80 bg-white hover:border-slate-300 hover:bg-slate-50/80 hover:shadow-sm"
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <div className="h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-100 border border-slate-200/40 relative">
-                    {video.thumbnail_url ? (
-                      <img src={video.thumbnail_url} alt={video.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110" loading="lazy" />
-                    ) : (
-                      <div className="grid h-full w-full place-items-center text-[10px] font-bold text-slate-400">NO IMAGE</div>
-                    )}
-                    {isActive && (
-                      <div className="absolute inset-0 bg-teal-500/10 backdrop-blur-[0.5px] flex items-center justify-center">
-                        <span className="h-2 w-2 rounded-full bg-teal-500 animate-pulse" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                     <p className={`line-clamp-2 text-[13px] font-bold leading-snug transition-colors duration-300 ${isActive ? "text-teal-950" : "text-slate-800 group-hover:text-black"}`}>{video.title}</p>
-                     <p className={`mt-1 truncate text-[10px] font-bold uppercase tracking-wider ${isActive ? "text-teal-600" : "text-slate-400"}`}>{video.course}</p>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="mt-3 flex items-center justify-between border-t border-slate-200/60 pt-3">
-          <button
-            type="button"
-            disabled={!canGoPrevious}
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50 transition-colors duration-200"
-          >
-            Trang trước
-          </button>
-          <span className="text-xs font-semibold text-slate-500">Trang {totalPages === 0 ? 0 : page}/{totalPages}</span>
-          <button
-            type="button"
-            disabled={!canGoNext}
-            onClick={() => setPage((current) => current + 1)}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50 transition-colors duration-200"
-          >
-            Trang sau
-          </button>
-        </div>
-      </motion.aside>
-    </motion.div>
+    </div>
   );
 }
 
@@ -337,16 +371,20 @@ export default function WorkspacePage() {
   const { section } = useParams<{ section: string }>();
   const navigate = useNavigate();
   const activeSection = (section as AppSection) || "chatspace";
+  const isSummaryHub = activeSection === "summaryhub";
 
   const {
     conversationId,
     messages,
     sessions,
     isLoading,
+    chatTurn,
+    historyLoadFailed,
     error,
     clearError,
     sendPrompt,
     retryLastFailedPrompt,
+    retryConversationLoad,
     canRetryLastFailedPrompt,
     clearConversation,
     addMessage,
@@ -356,7 +394,31 @@ export default function WorkspacePage() {
   } = useConversationStore();
 
   const [summaryContext, setSummaryContext] = useState<DiscussionContext | null>(null);
-  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia(DESKTOP_MEDIA_QUERY).matches);
+  const sidebarDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    const updateLayout = () => {
+      if (media.matches) sidebarDialogRef.current?.close();
+      setIsDesktop(media.matches);
+    };
+    updateLayout();
+    media.addEventListener("change", updateLayout);
+    return () => media.removeEventListener("change", updateLayout);
+  }, []);
+  const chatInputRef = useRef<HTMLInputElement>(null);
+  const isChatBusy = isLoading || chatTurn === "pending";
+  const errorMessage = error && (canRetryLastFailedPrompt ? `Gửi câu hỏi thất bại. ${error}` : error);
+  let chatAnnouncement = "";
+  if (errorMessage) {
+    chatAnnouncement = canRetryLastFailedPrompt ? `${errorMessage} Chọn Thử lại để gửi lại câu hỏi.` : errorMessage;
+    if (historyLoadFailed) chatAnnouncement = `${errorMessage} Chọn Thử lại để tải lại cuộc hội thoại.`;
+  } else if (isChatBusy) {
+    chatAnnouncement = streamingStatus?.trim() || "Đang tạo câu trả lời...";
+  } else if (chatTurn === "complete") {
+    chatAnnouncement = "Câu trả lời đã sẵn sàng.";
+  }
 
   // Chuyển đổi format sessions sang format sidebar mong muốn
   const historyItems = useMemo(() => {
@@ -373,22 +435,10 @@ export default function WorkspacePage() {
     }));
   }, [sessions]);
 
-  // Auto-scroll to bottom when message content changes.
-  useEffect(() => {
-    const container = scrollRef.current;
-    if (!container) return;
-
-    const frameId = window.requestAnimationFrame(() => {
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: "smooth"
-      });
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [messages]);
+  const closeSidebar = () => sidebarDialogRef.current?.close();
 
   const handleSectionChange = (newSection: AppSection) => {
+    closeSidebar();
     navigate(`/workspace/${newSection}`);
   };
 
@@ -397,23 +447,64 @@ export default function WorkspacePage() {
     navigate("/login");
   };
 
+  const sidebar = (
+    <ConversationSidebar
+      activeSection={activeSection}
+      onChangeSection={handleSectionChange}
+      conversationId={conversationId}
+      historyItems={historyItems}
+      onNewConversation={() => {
+        closeSidebar();
+        clearConversation();
+        setSummaryContext(null);
+      }}
+      onSelectConversation={(id) => {
+        closeSidebar();
+        void switchSession(id);
+      }}
+      onClose={isDesktop ? undefined : closeSidebar}
+    />
+  );
+
   return (
-    <div className="relative z-10 flex h-screen overflow-hidden bg-slate-100/40">
-      <ConversationSidebar
-        activeSection={activeSection}
-        onChangeSection={handleSectionChange}
-        conversationId={conversationId}
-        historyItems={historyItems}
-        onNewConversation={() => { clearConversation(); setSummaryContext(null); }}
-        onSelectConversation={(id) => switchSession(id)}
-      />
+    <div className="relative z-10 flex h-screen overflow-hidden bg-slate-100/40 supports-[height:100dvh]:h-dvh">
+      {isDesktop ? (
+        <div className="w-[340px] shrink-0">{sidebar}</div>
+      ) : (
+        <dialog
+          ref={sidebarDialogRef}
+          id="workspace-navigation"
+          aria-label="Điều hướng không gian PUQ"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeSidebar();
+          }}
+          className="fixed inset-y-0 left-0 right-auto m-0 h-full max-h-none w-[calc(100%-2rem)] max-w-[340px] bg-white p-0 shadow-xl backdrop:bg-slate-900/40 supports-[height:100dvh]:h-dvh"
+        >
+          {sidebar}
+        </dialog>
+      )}
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-slate-200/50 bg-white/30 px-8 backdrop-blur-2xl">
-          <div className="flex items-center gap-4">
-            <h2 className="font-['Plus_Jakarta_Sans',sans-serif] text-[1.1rem] font-bold text-slate-800">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200/50 bg-white/30 px-3 backdrop-blur-2xl sm:h-[72px] sm:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+            {!isDesktop && (
+              <button
+                type="button"
+                aria-label="Mở điều hướng"
+                aria-haspopup="dialog"
+                aria-controls="workspace-navigation"
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  sidebarDialogRef.current?.showModal();
+                }}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/80 text-slate-600 shadow-sm transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600"
+              >
+                <Menu aria-hidden="true" className="h-5 w-5" />
+              </button>
+            )}
+            <h2 className="font-['Plus_Jakarta_Sans',sans-serif] text-base font-bold leading-tight text-slate-800 sm:text-[1.1rem]">
               {activeSection === "chatspace" ? "Chatspace" : "Trung tâm tóm tắt"}
             </h2>
-            <div className="flex items-center gap-2 rounded-full border border-slate-200/60 bg-white/60 px-3 py-1 shadow-sm">
+            <div className="hidden items-center gap-2 rounded-full border border-slate-200/60 bg-white/60 px-3 py-1 shadow-sm sm:flex">
               <span className="relative flex h-2 w-2">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
@@ -421,24 +512,26 @@ export default function WorkspacePage() {
               <p className="puq-mono text-[11px] font-semibold text-slate-500">ID: {conversationId.split("-")[0]}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
               onClick={() => navigate("/gateway")}
-              className="flex items-center gap-2 rounded-xl border border-transparent bg-white/80 px-4 py-2 text-[13px] font-semibold text-slate-600 shadow-sm transition hover:border-slate-200 hover:bg-white active:scale-95"
+              aria-label="Không gian"
+              className="flex h-11 w-11 items-center justify-center gap-2 rounded-xl border border-transparent bg-white/80 text-[13px] font-semibold text-slate-600 shadow-sm transition hover:border-slate-200 hover:bg-white active:scale-95 sm:h-auto sm:w-auto sm:px-4 sm:py-2"
             >
-              <svg className="h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg aria-hidden="true" className="h-4 w-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
               </svg>
-              Không gian
+              <span className="hidden sm:inline">Không gian</span>
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="flex h-[36px] w-[36px] items-center justify-center rounded-xl bg-slate-200/50 text-slate-500 transition hover:bg-red-50 hover:text-red-500 active:scale-95"
+              className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-200/50 text-slate-500 transition hover:bg-red-50 hover:text-red-500 active:scale-95 sm:h-9 sm:w-9"
+              aria-label="Đăng xuất"
               title="Đăng xuất"
             >
-              <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
               </svg>
             </button>
@@ -447,14 +540,14 @@ export default function WorkspacePage() {
 
         <div className="min-h-0 flex-1 relative overflow-hidden">
           <AnimatePresence mode="wait">
-            {activeSection === "summaryhub" ? (
+            {isSummaryHub ? (
               <motion.div
                 key="summaryhub"
                 initial={{ opacity: 0, scale: 0.98, y: 8 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.98, y: -8 }}
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full p-6"
+                className="h-full overflow-y-auto p-3 sm:p-6 summary-split:overflow-hidden"
               >
                 <SummaryHubPanel
                   onDiscussInChat={(context) => {
@@ -480,23 +573,32 @@ export default function WorkspacePage() {
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="flex h-full flex-col"
               >
-                {error ? (
+                <div role="status" aria-atomic="true" className="sr-only">{chatAnnouncement}</div>
+                {errorMessage ? (
                   <div className="mx-6 mt-6 mb-2 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                    <span>Gửi câu hỏi thất bại: {error}</span>
+                    <span>{errorMessage}</span>
                     <div className="flex items-center gap-3">
-                      {canRetryLastFailedPrompt ? (
-                        <button type="button" onClick={retryLastFailedPrompt} className="text-red-700 underline">
+                      {historyLoadFailed || canRetryLastFailedPrompt ? (
+                        <button type="button" onClick={(event) => {
+                          if (document.activeElement === event.currentTarget) {
+                            chatInputRef.current?.focus({ preventScroll: true });
+                          }
+                          if (historyLoadFailed) void retryConversationLoad();
+                          else void retryLastFailedPrompt();
+                        }} className="text-red-700 underline">
                           Thử lại
                         </button>
                       ) : null}
-                      <button type="button" onClick={clearError} className="text-red-700 underline">
-                        Đóng
-                      </button>
+                      {!historyLoadFailed && (
+                        <button type="button" onClick={clearError} className="text-red-700 underline">
+                          Đóng
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : null}
 
-                <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
+                <ChatScrollArea key={messages[0]?.id} className="px-3 py-4 sm:px-6 sm:py-8" busy={isChatBusy}>
                   {summaryContext ? (
                     <div className="mx-auto max-w-4xl mb-4 rounded-xl border border-cyan-200 bg-cyan-50/50 p-4 text-sm text-cyan-900 shadow-sm backdrop-blur-sm">
                       <div className="flex items-center gap-2 mb-1">
@@ -510,10 +612,11 @@ export default function WorkspacePage() {
                   <div className="mx-auto max-w-4xl">
                     <MessageList messages={messages} isLoading={isLoading} streamingStatus={streamingStatus} />
                   </div>
-                </div>
-                <div className="w-full max-w-4xl mx-auto px-6 pb-8 pt-2">
+                </ChatScrollArea>
+                <div className="mx-auto w-full max-w-4xl px-3 pb-4 pt-2 sm:px-6 sm:pb-8 [&_input]:min-w-0">
                   <ChatInput
-                    disabled={isLoading}
+                    inputRef={chatInputRef}
+                    disabled={isChatBusy || historyLoadFailed}
                     onSubmit={sendPrompt}
                     contextPill={summaryContext}
                     onClearContextPill={() => setSummaryContext(null)}

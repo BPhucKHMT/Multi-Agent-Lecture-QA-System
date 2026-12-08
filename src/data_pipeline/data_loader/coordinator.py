@@ -35,6 +35,7 @@ import time
 import yaml
 
 from src.shared.config import get_path
+from .utils import atomic_write, playlist_folder, write_transcript
 
 # ================================================================
 # Import từ youtube_fetchers.py
@@ -49,7 +50,6 @@ from .youtube_fetchers import (
     normalize_whisper_segments,
     segments_to_txt_with_timestamp,
     extract_playlist_id,
-    save_json,
 )
 
 # =====================================================================
@@ -138,7 +138,7 @@ def save_txt(content: str, path: str | Path) -> str:
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    write_transcript(path, content)
     print(f"💾 Đã lưu transcript TXT: {path}")
     return str(path)
 
@@ -168,7 +168,7 @@ class DataCoordinator:
     # ------------------------------------------------------------
     # Run pipeline cho 1 playlist
     # ------------------------------------------------------------
-    def process_playlist(self, playlist_url_or_id: str, limit: Optional[int] = None):
+    def process_playlist(self, playlist_url_or_id: str, limit: Optional[int] = None) -> str:
         """
         playlist_url_or_id: URL hoặc ID playlist
         limit: nếu muốn giới hạn số video xử lý (vd: 10), còn None thì xử lý hết
@@ -180,22 +180,24 @@ class DataCoordinator:
         print(f"🔎 Đang xử lý playlist: {pid}")
         meta_fetcher = PlaylistMetadataFetch(pid)
         playlist_data = meta_fetcher.convert_to_json_data()
-        folder_name = meta_fetcher.playlist_name
+        if playlist_data.get("playlist_id") != pid:
+            raise ValueError(f"Metadata không khớp với playlist: {pid}")
 
         # Thư mục playlist: data/<playlist_folder>/
-        playlist_folder = DATA_ROOT / folder_name
-        playlist_folder.mkdir(parents=True, exist_ok=True)
+        playlist_dir = playlist_folder(DATA_ROOT, pid, meta_fetcher.playlist_name)
+        folder_name = playlist_dir.name
+        playlist_dir.mkdir(parents=True, exist_ok=True)
 
         # Lưu metadata.json
-        metadata_path = playlist_folder / "metadata.json"
-        save_json(playlist_data, metadata_path)
+        metadata_path = playlist_dir / "metadata.json"
+        atomic_write(metadata_path, json.dumps(playlist_data, ensure_ascii=False, indent=2).encode("utf-8"))
 
         # Thư mục transcripts: data/<playlist_folder>/transcripts/
-        transcripts_dir = playlist_folder / "transcripts"
+        transcripts_dir = playlist_dir / "transcripts"
         transcripts_dir.mkdir(exist_ok=True)
 
         # Thư mục audio riêng cho playlist: data/<playlist_folder>/audio/
-        audio_dir = playlist_folder / "audio"
+        audio_dir = playlist_dir / "audio"
         audio_dir.mkdir(exist_ok=True)
 
         # Whisper fetcher dùng audio_dir của playlist này
@@ -259,15 +261,15 @@ class DataCoordinator:
                     blocked_by_youtube = True
 
             if api_segments and not blocked_by_youtube:
-                log_f.write("✓ API transcript OK\n")
-                print("📄 Lấy transcript API thành công.")
-
                 segments = normalize_api_segments(api_segments)
                 txt = segments_to_txt_with_timestamp(segments)
-                save_txt(txt, txt_path)
-                success_count += 1
-                time.sleep(self.sleep_between_videos)
-                continue
+                if txt.strip():
+                    save_txt(txt, txt_path)
+                    log_f.write("✓ API transcript OK\n")
+                    print("📄 Lấy transcript API thành công.")
+                    success_count += 1
+                    time.sleep(self.sleep_between_videos)
+                    continue
 
             # --------------------------------------------------------
             # 2) Fallback → Whisper
@@ -288,6 +290,8 @@ class DataCoordinator:
                 )
                 segments = normalize_whisper_segments(whisper_data["segments"])
                 txt = segments_to_txt_with_timestamp(segments)
+                if not txt.strip():
+                    raise ValueError("Whisper trả về transcript rỗng.")
                 save_txt(txt, txt_path)
                 success_count += 1
                 log_f.write("✓ Whisper transcript OK\n")
@@ -317,12 +321,14 @@ class DataCoordinator:
         log_f.close()
 
         print("\n🎉 Hoàn tất pipeline cho playlist!")
-        print(f"📁 Lưu tại: {playlist_folder}")
+        print(f"📁 Lưu tại: {playlist_dir}")
         print(f"📄 Log: {log_file}")
         if blocked_by_youtube:
             print(
                 "⛔ Lưu ý: Có dấu hiệu YouTube block IP, nên nghỉ một thời gian trước khi chạy lại."
             )
+
+        return folder_name
 
 
 # =====================================================================

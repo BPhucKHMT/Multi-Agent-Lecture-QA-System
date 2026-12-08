@@ -6,7 +6,7 @@ Tài liệu này mô tả chi tiết các quyết định kiến trúc, luồng 
 
 ## 1. Luồng dữ liệu (State Management Flow)
 
-Dự án sử dụng **Zustand** được bọc trong một **React Context Provider** (`ConversationStoreProvider`) để quản lý trạng thái hội thoại. 
+Dự án quản lý trạng thái hội thoại bằng React Context và hooks trong `ConversationStoreProvider`.
 
 ### Sơ đồ tương tác:
 ```mermaid
@@ -21,8 +21,8 @@ graph TD
 ### Các tính năng đặc biệt của Store:
 - **Streaming Real-time**: Sử dụng `TextDecoder` để giải mã stream từ Backend và cập nhật từng token vào tin nhắn Assistant.
 - **Optimistic UI**: Hiển thị tin nhắn của người dùng ngay lập tức trước khi nhận phản hồi từ server.
-- **Auto-retry**: Cơ chế lưu trữ `failedPromptState` để cho phép người dùng thử lại khi có lỗi mạng.
-- **Session Management**: Tự động quản lý `conversationId` để duy trì ngữ cảnh cho Supervisor Agent ở Backend.
+- **Thử lại**: Khi luồng chat bị gián đoạn, store xóa cặp tin nhắn tạm và giữ payload gốc để gửi lại khi người dùng chọn **Thử lại**.
+- **Lịch sử**: Khi khởi tạo workspace, store tải lịch sử của hội thoại có hoạt động gần nhất nếu có. Khi đổi hội thoại, store hủy luồng đang chạy và bỏ qua kết quả lịch sử hoặc stream của yêu cầu cũ. Nếu tải lịch sử thất bại, người dùng cần thử tải lại hoặc tạo hội thoại mới trước khi gửi câu hỏi.
 
 ---
 
@@ -30,9 +30,9 @@ graph TD
 
 Frontend được thiết kế để hỗ trợ luồng làm việc của nhiều Agent chuyên trách:
 
-- **Supervisor Routing**: Mọi câu hỏi từ Chatspace đều đi qua Supervisor Agent. Frontend hiển thị trạng thái `streamingStatus` để người dùng biết Agent nào đang xử lý (ví dụ: "Tutor đang tìm kiếm...", "Math Agent đang giải toán...").
+- **Supervisor Routing**: Các lượt cần tạo câu trả lời mới đi qua Supervisor Agent theo [luồng xử lý chat](../backend/app/services/README.md#chat-service). Frontend hiển thị `streamingStatus` khi nhận trạng thái xử lý.
 - **Context Injection**: 
-    - Khi chuyển từ **Summary Hub** sang **Chatspace**, bản tóm tắt được tự động "tiêm" (inject) vào lịch sử tin nhắn.
+    - **Summary Hub** hiển thị kết quả hoặc lỗi của video đang chọn. Khi người dùng chọn **Thảo luận trong Chatspace** với bản tóm tắt đã tạo thành công, **Chatspace** thêm bản đó vào lịch sử tin nhắn.
     - Điều này đảm bảo Supervisor Agent nhận diện được ngữ cảnh video mà không cần người dùng phải cung cấp lại thông tin.
 
 ---
@@ -60,7 +60,7 @@ Khi Tutor Agent trả về kết quả RAG, dữ liệu bao gồm các `citation
 
 Toàn bộ các cuộc gọi API được tập trung trong thư mục `src/lib/api/`:
 - **Base Client**: Cấu hình Fetch API với các headers mặc định.
-- **Streaming Parser**: Logic đặc biệt để tách JSON metadata khỏi luồng văn bản thuần túy của LLM, giúp UI có thể hiển thị cả nội dung tóm tắt và các metadata kèm theo đồng thời.
+- **Streaming Parser**: Đọc [frame SSE](../backend/README.md#chat-streaming-contract) và chỉ chuyển metadata cuối cho store khi lượt chat hoàn thành.
 
 ---
 

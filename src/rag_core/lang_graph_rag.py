@@ -383,23 +383,8 @@ async def node_math_wrapper(
     args = _extract_tool_args_from_state(state, "MathSolver")
     query = args.get("query", "")
     invoke_kwargs = {"config": config} if config is not None else {}
-    try:
-        res = await math_subgraph.ainvoke({"query": query}, **invoke_kwargs)
-        response = res.get("response", {})
-        
-        # Đảm bảo type luôn là math cho agent này
-        if isinstance(response, dict):
-            response["type"] = "math"
-    except Exception as e:
-        logger.error(f"Error in node_math_wrapper: {e}")
-        response = {
-            "text": f"Gặp lỗi khi giải toán: {str(e)}",
-            "type": "math",
-            "video_url": [], "title": [], "filename": [],
-            "start_timestamp": [], "end_timestamp": [], "confidence": [],
-        }
-        
-    return {"response": response}
+    res = await math_subgraph.ainvoke({"query": query}, **invoke_kwargs)
+    return {"response": res.get("response", {})}
 
 
 graph = StateGraph(State)

@@ -183,7 +183,7 @@ describe("automatic token refresh", () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/auth/refresh")) return Response.json(refreshedTokens);
       return authHeader(init) === "Bearer access-new"
-        ? new Response('data: {"type":"token","content":"Xin chào"}\n\ndata: [DONE]\n\n')
+        ? new Response('data: {"type":"token","content":"Xin chào"}\n\ndata: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Kết quả"}}\n\ndata: [DONE]\n\n')
         : new Response(null, { status: 401 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -217,7 +217,7 @@ describe("automatic token refresh", () => {
       }
       if (authHeader(init) !== "Bearer access-new") return new Response(null, { status: 401 });
       return url.endsWith("/stream")
-        ? new Response('data: {"type":"token","content":"Kết quả"}\n\n')
+        ? new Response('data: {"type":"token","content":"Kết quả"}\n\ndata: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Kết quả"}}\n\ndata: [DONE]\n\n')
         : Response.json(["session-1"]);
     });
     vi.stubGlobal("fetch", fetchMock);

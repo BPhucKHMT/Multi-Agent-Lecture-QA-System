@@ -22,6 +22,14 @@ Backend dùng stream events từ graph để gửi status/token/context về fro
 
 ---
 
+## Tài nguyên RAG dùng chung
+
+Tutor, Quiz và Coding gọi `await resource_manager.acquire_resource(...)` với getter tương ứng. Lệnh này trả ngay tài nguyên đã sẵn sàng. Các request cùng chờ một tài nguyên dùng chung một lượt khởi tạo trên worker riêng. Coding cũng chạy truy hồi và tái xếp hạng trên worker thread.
+
+Worker kiểm tra còn request đợi sau khi lấy khóa khởi tạo. Khi request cuối cùng hủy hoặc khi backend shutdown, lượt khởi tạo chưa bắt đầu sẽ bị bỏ qua. Builder đã bắt đầu có thể hoàn tất. Xem [test vòng đời khởi tạo](../../tests/api/test_server_startup.py).
+
+---
+
 ## Cấu trúc
 
 ```txt
@@ -65,16 +73,18 @@ Các agent nên trả dict có dạng gần như:
 ```python
 {
     "text": "Nội dung Markdown tiếng Việt",
-    "video_url": ["https://..."],
-    "type": "rag" | "direct" | "coding" | "math"
+    "video_url": [],
+    "type": "rag" | "direct" | "coding" | "math" | "quiz"
 }
 ```
 
-Backend sẽ lấy response này để:
-
-1. stream metadata về frontend;
-2. lưu assistant message vào PostgreSQL;
-3. ghi Redis semantic cache nếu response cacheable.
+Phản hồi hoàn chỉnh cần có nội dung hiển thị được và các mảng nguồn cùng độ
+dài. Với phản hồi `rag`, URL nguồn có giá trị phải là HTTP(S) tuyệt đối.
+Agent Math cần trả `math_data` hợp lệ gồm mục tiêu, các bước và trạng thái
+kiểm chứng. Kết quả Math thiếu cấu trúc hợp lệ được xử lý như lỗi lượt chat.
+Agent Quiz cần trả `quizzes` hợp lệ. Xem
+[quy tắc của Quiz](agents/README.md#quiz) và
+[luồng xử lý backend](../../backend/app/services/README.md#chat-service).
 
 ---
 

@@ -144,3 +144,20 @@ it("retains the indexed source when a video URL is unavailable", () => {
     warning: "missing_url",
   });
 });
+
+it("keeps legacy shorthand citation URLs usable", () => {
+  const text = "Đọc [0] và [1].";
+  const first = { video_url: "example.test/lecture" };
+  const second = { video_url: "//example.test/other" };
+  const metadata = {
+    video_url: [first.video_url, second.video_url],
+    title: ["", ""], filename: ["", ""], start_timestamp: ["", ""],
+    end_timestamp: ["", ""], confidence: ["high", "high"],
+  };
+  const indexes = (items: { index: number }[]) => items.map(({ index }) => index);
+  expect(indexes(buildCitationItemsFromContext(text, [first, second]))).toEqual([0, 1]);
+  expect(indexes(buildCitationItems(text, metadata))).toEqual([0, 1]);
+  expect(buildCitationItems(text, metadata).map(({ video_url }) => video_url)).toEqual([
+    "https://example.test/lecture", "https://example.test/other",
+  ]);
+});

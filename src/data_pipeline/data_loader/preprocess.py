@@ -39,6 +39,7 @@ from .youtube_fetchers import (
     save_json,
 )
 from .llm_utils import correct_transcript_spelling
+from .utils import CAPTION_LINE, is_indexable_caption, write_transcript
 
 # =====================================================================
 # Đường dẫn
@@ -181,16 +182,25 @@ class LLMSpellChecker:
     def __init__(self):
         print("[OK] LLM spell checker (OpenAI) da san sang")
 
-    def correct_text(self, text: str, language: str = "vi") -> Optional[str]:
-        """Sửa chính tả theo từng batch để tránh bị LLM cắt cụt văn bản."""
-        if not text:
-            return text
-
+    def correct_text(self, text: str) -> tuple[str, bool]:
+        """Trả về văn bản và trạng thái sửa thành công mọi batch."""
         lines = text.split('\n')
         batch_size = 20  # Sửa 20 dòng một lần
         corrected_lines = []
+        all_batches_corrected = True
 
         print(f"   (Batching: {len(lines)} dòng -> {len(lines)//batch_size + 1} đợt)")
+
+        def caption_times(batch: str):
+            timestamps = []
+            for line in batch.splitlines():
+                if not line.strip():
+                    continue
+                match = CAPTION_LINE.fullmatch(line.strip())
+                if not match:
+                    return None
+                timestamps.append((*match.group(1, 2), is_indexable_caption(line)))
+            return timestamps
 
         for i in range(0, len(lines), batch_size):
             batch = "\n".join(lines[i:i + batch_size])
@@ -198,13 +208,15 @@ class LLMSpellChecker:
                 continue
 
             corrected_batch = correct_transcript_spelling(batch)
-            if corrected_batch:
+            original_times = caption_times(batch)
+            if corrected_batch and original_times and caption_times(corrected_batch) == original_times:
                 corrected_lines.append(corrected_batch)
             else:
                 # Nếu API lỗi, lấy lại bản gốc của batch đó để không mất dữ liệu
                 corrected_lines.append(batch)
+                all_batches_corrected = False
 
-        return "\n".join(corrected_lines)
+        return "\n".join(corrected_lines), all_batches_corrected
 
 
 # =====================================================================
@@ -315,7 +327,7 @@ class TranscriptPreprocessor:
                         "video_index": info["index"],
                         "title": info["title"],
                         "reason": reason,
-                        "source_path": str(txt_file.relative_to(DATA_ROOT)),
+                        "source_path": str(txt_file.relative_to(playlist_folder.parent)),
                     }
                 )
 
@@ -325,8 +337,7 @@ class TranscriptPreprocessor:
 
                     if refetched_text:
                         # Lưu vào processed
-                        output_file = processed_dir / f"{video_id}.txt"
-                        output_file.write_text(refetched_text, encoding="utf-8")
+                        write_transcript(output_file, refetched_text)
                         print(f"💾 Saved: {output_file.resolve()}")
                         processed_count += 1
                     else:
@@ -340,10 +351,11 @@ class TranscriptPreprocessor:
             # 2. File OK - Sửa chính tả bằng LLM
             print(f"[OK] File OK")
             final_text = text
+            correction_succeeded = True
 
             if self.spell_checker:
                 print(f"[EDIT] Đang sửa chính tả với LLM...")
-                corrected = self.spell_checker.correct_text(text)
+                corrected, correction_succeeded = self.spell_checker.correct_text(text)
 
                 if corrected:
                     # Validate lại sau khi sửa
@@ -352,8 +364,8 @@ class TranscriptPreprocessor:
                     )
 
                     if is_corrupted_after:
-                        print(f"[WARN] LLM sửa bị lỗi ({reason_after}), dùng bản gốc")
-                        final_text = text
+                        print(f"[WARN] LLM sửa bị lỗi ({reason_after})")
+                        correction_succeeded = False
                     else:
                         if corrected != text:
                             print(f"[OK] Đã sửa chính tả")
@@ -361,14 +373,16 @@ class TranscriptPreprocessor:
                             print(f"[SKIP] Không cần sửa")
                         final_text = corrected
                 else:
-                    print(f"[WARN] LLM lỗi, dùng bản gốc")
-                    final_text = text
+                    print(f"[WARN] LLM lỗi")
+                    correction_succeeded = False
             else:
                 print(f"[SKIP] Bỏ qua sửa chính tả (không có OpenAI API key)")
 
             # 3. Lưu vào processed_transcripts
-            output_file = processed_dir / f"{video_id}.txt"
-            output_file.write_text(final_text, encoding="utf-8")
+            if not write_transcript(output_file, final_text, replace_existing=correction_succeeded):
+                print("[SKIP] Giữ bản transcript đã xử lý")
+                skipped_count += 1
+                continue
             print(f"💾 Saved: {output_file.resolve()}")
             processed_count += 1
 

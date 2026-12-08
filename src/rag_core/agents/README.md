@@ -19,17 +19,17 @@
 
 ## Contract với graph/backend
 
-Agent nên trả response dạng dict:
+Xem [hợp đồng phản hồi của graph](../README.md#response-contract).
 
-```python
-{
-    "text": "Markdown tiếng Việt",
-    "type": "rag" | "coding" | "math" | "direct",
-    "video_url": []
-}
-```
+### Quiz
 
-Backend sẽ lưu `text` vào DB và có thể lưu toàn bộ dict vào `metadata_json`.
+Giữ nguyên chuỗi lựa chọn và đáp án để chấm điểm. Khi tạo quiz, ưu tiên
+khớp đáp án chính xác với lựa chọn trước khi dùng các dạng nhãn được hỗ trợ.
+Kiểm tra nội dung hiển thị cho câu hỏi, các lựa chọn và đáp án nếu có.
+Tiêu đề video hoặc lời giải thích tùy chọn được đặt thành chuỗi rỗng nếu bộ
+kiểm tra không tìm thấy nội dung hiển thị. Giao diện dùng nhãn mặc định cho
+link video và ẩn lời giải thích rỗng. Xem [bộ kiểm tra Quiz](quiz.py) để biết
+ràng buộc URL và timestamp.
 
 ---
 

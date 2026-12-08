@@ -3,6 +3,7 @@ import type { RagResponse } from "./rag";
 export type ChatRequest = {
   conversation_id: string;
   user_message: string;
+  turn_id?: string;
 };
 
 type ChatStreamTokenEvent = {
@@ -42,7 +43,7 @@ export type VideoItem = {
   relative_path: string;
   file_size_mb: number;
   thumbnail_url: string;
-  video_url: string;
+  video_url?: string | null;
 };
 
 export type VideoListResponse = {
