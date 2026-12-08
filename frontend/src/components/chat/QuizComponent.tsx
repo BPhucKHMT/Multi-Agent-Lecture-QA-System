@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, Info, ExternalLink, RotateCcw } from "lucide-react";
 import type { QuizQuestion } from "../../types/rag";
+import { stripDirectionalOverrides } from "../../lib/utils/visibleText";
 
 interface QuizComponentProps {
   questions: QuizQuestion[];
@@ -71,6 +72,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
         {questions.map((q, qIndex) => {
           const questionType = q.question_type ?? "multiple_choice";
           const hasAnswer = Boolean(q.correct_answer);
+          const displayAnswer = stripDirectionalOverrides(q.correct_answer ?? "");
           const selectedAnswer = answers[qIndex];
           const isCorrect = hasAnswer && selectedAnswer === q.correct_answer;
           const isRevealed = questionType === "short_answer"
@@ -140,7 +142,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                            hasAnswer && selectedAnswer && isOptionSelected ? <XCircle className="h-3.5 w-3.5" /> :
                            String.fromCharCode(65 + oIndex)}
                         </div>
-                        <span className="flex-1 leading-snug">{option}</span>
+                        <span className="flex-1 leading-snug">{stripDirectionalOverrides(option)}</span>
                       </button>
                     );
                   })}
@@ -170,7 +172,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               </p>
                               {q.correct_answer && (
                                 <p className="text-[13px] leading-relaxed text-slate-700">
-                                  Đáp án tham khảo: {q.correct_answer}
+                                  Đáp án tham khảo: {displayAnswer}
                                 </p>
                               )}
                             </>
@@ -179,7 +181,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               hasAnswer && isCorrect ? "text-emerald-800" : "text-blue-800"
                             }`}>
                               {hasAnswer
-                                ? isCorrect ? "Chính xác!" : `Chưa đúng. Đáp án là: ${q.correct_answer}`
+                                ? isCorrect ? "Chính xác!" : `Chưa đúng. Đáp án là: ${displayAnswer}`
                                 : "Đã ghi nhận lựa chọn."}
                             </p>
                           )}

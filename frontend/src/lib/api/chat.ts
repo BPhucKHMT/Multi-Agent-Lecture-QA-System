@@ -54,17 +54,14 @@ function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
   if (time && !/^(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]$/.test(time)) return;
   if ((explanation !== undefined && typeof explanation !== "string")
     || (video_title !== undefined && typeof video_title !== "string")) return;
+  if (inputAnswer !== undefined && !isNonblank(inputAnswer)) return;
 
-  const normalized = {
-    ...value, question: stripDirectionalOverrides(value.question), options: value.options.map(stripDirectionalOverrides),
+  return {
+    ...value, question: stripDirectionalOverrides(value.question), options: value.options,
     video_url: url, timestamp: time,
-    ...(explanation === undefined ? {} : { explanation: stripDirectionalOverrides(explanation) }),
-    ...(video_title === undefined ? {} : { video_title: stripDirectionalOverrides(video_title) }),
+    ...(explanation === undefined ? {} : { explanation: hasVisibleText(explanation) ? stripDirectionalOverrides(explanation) : "" }),
+    ...(video_title === undefined ? {} : { video_title: hasVisibleText(video_title) ? stripDirectionalOverrides(video_title) : "" }),
   };
-  if (inputAnswer === undefined) return normalized;
-  if (isNonblank(inputAnswer)) {
-    return { ...normalized, correct_answer: stripDirectionalOverrides(inputAnswer) };
-  }
 }
 
 function normalizeType(value: unknown): RagResponseType {

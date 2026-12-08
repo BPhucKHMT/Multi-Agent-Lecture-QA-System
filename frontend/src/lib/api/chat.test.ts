@@ -79,20 +79,47 @@ describe("normalizeRagResponse", () => {
 
   it.each([
     [{ options: ["abc", "\u202Ecba\u202C", "xyz"], correct_answer: "abc" },
-      { options: ["abc", "cba", "xyz"], correct_answer: "abc" }],
+      { options: ["abc", "\u202Ecba\u202C", "xyz"], correct_answer: "abc" }],
     [{
       question: "\u202E\u2067اِختر\u2069\u202C",
       options: ["نَعَ\u200Dم", "لا"], correct_answer: "\u202Bنَعَ\u200Dم\u202C",
       explanation: "\u202Dشرح\u202C", video_title: "\u202Aدرس\u202C",
     }, {
-      question: "\u2067اِختر\u2069", options: ["نَعَ\u200Dم", "لا"], correct_answer: "نَعَ\u200Dم",
+      question: "\u2067اِختر\u2069", options: ["نَعَ\u200Dم", "لا"], correct_answer: "\u202Bنَعَ\u200Dم\u202C",
       explanation: "شرح", video_title: "درس",
     }],
-  ])("removes directional overrides from structured Quiz display values", (fields, expected) => {
+  ])("preserves raw Quiz grading values while cleaning display-only fields", (fields, expected) => {
     const text = "Markdown \u202Ecba\u202C";
     expect(normalizeRagResponse({ ...quizResponse(fields), text }))
       .toMatchObject({ text, quizzes: [expected] });
   });
+});
+
+it("preserves the exact Quiz choice in SSE and history and ignores invisible optional text", async () => {
+  const answer = "\u202Eabc\u202C";
+  const options = ["abc", answer];
+  const response = quizResponse({
+    options, correct_answer: answer, video_url: "https://example.test/lecture",
+    video_title: "\u200D", explanation: "\u200C",
+  });
+  const expected = { ...response.quizzes[0], video_title: "", explanation: "" };
+  const metadata = vi.fn();
+  const error = vi.fn();
+  const frame = { type: "metadata", conversation_id: "c1", response };
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)));
+
+  try {
+    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    expect(error).not.toHaveBeenCalled();
+    expect(metadata).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ quizzes: [expected] }), "c1");
+    const history = normalizeRagResponse(response);
+    expect(history.quizzes).toEqual([expected]);
+    const [question] = history.quizzes ?? [];
+    expect(question.options.flatMap((option, index) => option === question.correct_answer ? [index] : [])).toEqual([1]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([

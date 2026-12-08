@@ -39,7 +39,7 @@ class QuizQuestion(BaseModel):
         description="Các lựa chọn; rỗng với câu trả lời ngắn",
     )
     correct_answer: str = Field(description="Đáp án tham khảo nội bộ")
-    explanation: str = Field(description="Giải thích ngắn gọn bám sát transcript")
+    explanation: str = Field(default="", description="Giải thích ngắn gọn bám sát transcript")
     video_url: str = Field(default="", description="URL video tương ứng")
     video_title: str = Field(default="", description="Tiêu đề bài giảng chứa kiến thức")
     timestamp: str = Field(default="", description="Thời điểm trong video (HH:MM:SS)")
@@ -101,20 +101,17 @@ def normalize_quiz_question(question: object) -> dict | None:
         return None
     if kind != "short_answer" and not options:
         return None
-    normalized = {
-        **question, "question": strip_directional_overrides(prompt),
-        "options": [strip_directional_overrides(option) for option in options],
-    }
+    normalized = {**question, "question": strip_directional_overrides(prompt)}
     if "correct_answer" in question:
         answer = question["correct_answer"]
         if not isinstance(answer, str) or not has_visible_text(answer):
             return None
-        normalized["correct_answer"] = strip_directional_overrides(answer)
     for key in ("explanation", "video_title"):
         if key in question:
             if not isinstance(question[key], str):
                 return None
-            normalized[key] = strip_directional_overrides(question[key])
+            value = question[key]
+            normalized[key] = strip_directional_overrides(value) if has_visible_text(value) else ""
     url, timestamp = question.get("video_url", ""), question.get("timestamp", "")
     if not isinstance(url, str) or not isinstance(timestamp, str):
         return None
@@ -426,7 +423,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                     raise ValueError("Đáp án đúng phải trùng một trong các lựa chọn")
                 question["correct_answer"] = correct_answer
             text_parts.append(f"**Câu {index}:** {question['question']}\n")
-            text_parts.extend(f"- {option}\n" for option in question["options"])
+            text_parts.extend(f"- {strip_directional_overrides(option)}\n" for option in question["options"])
 
             display_title = question.get("video_title") or "bài giảng"
             timestamp = question["timestamp"]
@@ -442,8 +439,9 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                     display_title += f" tại {timestamp}"
                 text_parts.append(f"\n> 📖 *Gợi ý: Xem lại [{display_title}]({link})*\n")
             if settings["include_answers"]:
-                text_parts.append(f"\n**Đáp án tham khảo:** {question['correct_answer']}\n")
-            if settings["include_explanations"]:
+                answer = strip_directional_overrides(question["correct_answer"])
+                text_parts.append(f"\n**Đáp án tham khảo:** {answer}\n")
+            if settings["include_explanations"] and question.get("explanation"):
                 text_parts.append(f"\n**Giải thích:** {question['explanation']}\n")
             text_parts.append("\n---\n")
 
@@ -456,7 +454,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
 
             if video_url and video_url not in urls:
                 urls.append(video_url)
-                titles.append(question.get("video_title", f"Video bài giảng cho câu {index}"))
+                titles.append(question.get("video_title") or f"Video bài giảng cho câu {index}")
                 timestamps.append(timestamp)
 
         data = {
