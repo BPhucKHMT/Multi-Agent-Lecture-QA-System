@@ -101,6 +101,14 @@ class VideoListResponse(BaseModel):
 class VideoSummaryRequest(BaseModel):
     video_id: str
 
+    @field_validator("video_id")
+    @classmethod
+    def video_id_not_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Mã video không được để trống.")
+        return value
+
 
 class VideoSummaryResponse(BaseModel):
     video_id: str

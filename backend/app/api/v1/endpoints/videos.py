@@ -43,12 +43,18 @@ async def get_video_summary(
     """
     Lấy tóm tắt bài giảng video (có cache).
     """
-    result = await summary_service.summarize_video(
-        video_id=body.video_id, redis_client=redis_client
-    )
-    if "summary" not in result or not result["summary"]:
-        raise HTTPException(
-            status_code=404, detail="Không thể tạo tóm tắt cho video này."
+    try:
+        result = await summary_service.summarize_video(
+            video_id=body.video_id, redis_client=redis_client
         )
+    except summary_service.TranscriptNotFoundError:
+        raise HTTPException(
+            status_code=404, detail="Không tìm thấy bản chép lời cho video này."
+        ) from None
+    except summary_service.SummaryUnavailableError:
+        raise HTTPException(
+            status_code=503,
+            detail="Dịch vụ tóm tắt tạm thời không khả dụng. Vui lòng thử lại.",
+        ) from None
 
-    return VideoSummaryResponse(video_id=result["video_id"], summary=result["summary"])
+    return VideoSummaryResponse(**result)

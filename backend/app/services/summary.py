@@ -2,20 +2,30 @@
 Service tóm tắt video bằng GPT-6 Luna qua factory `get_llm()`.
 Refactored cho backend structure mới, sẵn sàng cho Redis cache.
 """
+import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import Dict
-import os
 
 from langchain_core.messages import HumanMessage
+from redis.exceptions import RedisError
 
 from src.generation.llm_model import get_llm
-from backend.app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 # Cache in-memory (Dự phòng cho Redis)
 _summary_cache_local: Dict[str, str] = {}
+
+
+class TranscriptNotFoundError(Exception):
+    """Không có bản chép lời để tóm tắt."""
+
+
+class SummaryUnavailableError(Exception):
+    """Dịch vụ không tạo được tóm tắt."""
+
 
 SUMMARY_PROMPT = """\
 Bạn là trợ lý giáo dục chuyên tóm tắt bài giảng video.
@@ -84,47 +94,42 @@ def _load_transcript(video_id: str) -> str:
 
 
 async def summarize_video(video_id: str, redis_client=None) -> Dict[str, str]:
-    """
-    Entry point: tóm tắt video theo video_id.
-    - Hỗ trợ Redis cache (HIT/MISS).
-    """
-    video_id = video_id.strip()
-    if not video_id:
-        return {"video_id": "", "summary": "Thiếu video_id."}
-
-    # 1. Kiểm tra Cache (Redis -> Local)
+    """Lấy hoặc tạo bản tóm tắt cho video đã được xác thực mã."""
     cache_key = f"summary:{video_id}"
-    if redis_client:
-        cached = redis_client.get(cache_key)
-        if cached:
-            logger.info(f"Summary cache HIT (Redis) cho {video_id}")
-            return {"video_id": video_id, "summary": cached.decode("utf-8") if isinstance(cached, bytes) else cached}
-    
-    if video_id in _summary_cache_local:
-        logger.info(f"Summary cache HIT (Local) cho {video_id}")
-        return {"video_id": video_id, "summary": _summary_cache_local[video_id]}
+    if redis_client is not None:
+        try:
+            cached = await asyncio.to_thread(redis_client.get, cache_key)
+            if isinstance(cached, bytes):
+                cached = cached.decode("utf-8")
+            if isinstance(cached, str) and cached.strip():
+                return {"video_id": video_id, "summary": cached}
+        except (RedisError, UnicodeError) as error:
+            logger.warning("Không đọc được cache tóm tắt Redis (%s).", type(error).__name__)
 
-    # 2. Load Transcript
-    transcript_text = _load_transcript(video_id)
-    if not transcript_text:
-        return {"video_id": video_id, "summary": "Không tìm thấy transcript."}
+    cached = _summary_cache_local.get(video_id)
+    if cached and cached.strip():
+        return {"video_id": video_id, "summary": cached}
 
-    # 3. Gọi LLM
-    llm = get_llm()
-    # Trim transcript nếu quá dài (bcrypt limit 72 ko liên quan ở đây, nhưng LLM có context limit)
-    trimmed = transcript_text[:24000] 
-    prompt = SUMMARY_PROMPT.format(transcript_text=trimmed)
-    
+    transcript_text = await asyncio.to_thread(_load_transcript, video_id)
+    if not transcript_text.strip():
+        raise TranscriptNotFoundError
+
+    prompt = SUMMARY_PROMPT.format(transcript_text=transcript_text[:24000])
     try:
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
-        summary = response.content.strip()
-        
-        # 4. Lưu Cache
-        if redis_client:
-            redis_client.setex(cache_key, 86400 * 7, summary) # Cache 7 ngày
-        _summary_cache_local[video_id] = summary
-        
-        return {"video_id": video_id, "summary": summary}
-    except Exception as e:
-        logger.error(f"LLM summary error: {e}")
-        return {"video_id": video_id, "summary": "Lỗi khi tạo tóm tắt."}
+        response = await get_llm().ainvoke([HumanMessage(content=prompt)])
+        summary = response.text().strip()
+    except Exception as error:
+        logger.error("Không tạo được tóm tắt video (%s).", type(error).__name__)
+        raise SummaryUnavailableError from None
+    if not summary:
+        logger.warning("Dịch vụ trả về tóm tắt rỗng.")
+        raise SummaryUnavailableError
+
+    _summary_cache_local[video_id] = summary
+    if redis_client is not None:
+        try:
+            await asyncio.to_thread(redis_client.setex, cache_key, 86400 * 7, summary)
+        except RedisError as error:
+            logger.warning("Không ghi được cache tóm tắt Redis (%s).", type(error).__name__)
+
+    return {"video_id": video_id, "summary": summary}

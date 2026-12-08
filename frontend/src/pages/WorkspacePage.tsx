@@ -49,10 +49,12 @@ function SummaryHubPanel({
   const [totalVideos, setTotalVideos] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
-  const [summaryText, setSummaryText] = useState("");
-  const [summarizedVideoId, setSummarizedVideoId] = useState<string | null>(null);
   const [isSummarizing, setIsSummarizing] = useState(false);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryOutcome, setSummaryOutcome] = useState<{
+    videoId: string;
+    text?: string;
+    error?: string;
+  } | null>(null);
   const [isRailHovered, setIsRailHovered] = useState(false);
 
   const getPaneFlexClass = (pane: "summary" | "rail") => {
@@ -108,36 +110,35 @@ function SummaryHubPanel({
   }, [searchText]);
 
   useEffect(() => {
-    if (!selectedVideo) return;
-    if (summarizedVideoId && summarizedVideoId !== selectedVideo.id) {
-      setSummaryText("");
-      setSummaryError(null);
-      setSummarizedVideoId(null);
-    }
-  }, [selectedVideo, summarizedVideoId]);
+    setSummaryOutcome(null);
+  }, [selectedVideo?.id]);
 
   const handleSummarize = async () => {
-    if (!selectedVideo || !selectedVideo.video_id) {
-      setSummaryError("Video hiện tại chưa có video_id để tóm tắt.");
+    if (!selectedVideo) return;
+    if (!selectedVideo.video_id?.trim()) {
+      setSummaryOutcome({ videoId: selectedVideo.id, error: "Video này chưa có mã để tóm tắt." });
       return;
     }
 
     setIsSummarizing(true);
-    setSummaryError(null);
+    setSummaryOutcome(null);
     try {
       const result = await summarizeVideo({ video_id: selectedVideo.video_id });
-      setSummaryText(result.summary);
-      setSummarizedVideoId(selectedVideo.id);
+      setSummaryOutcome({ videoId: selectedVideo.id, text: result.summary });
     } catch (error: unknown) {
-      setSummaryError(error instanceof Error ? error.message : "Không thể tóm tắt video.");
-      setSummaryText("");
-      setSummarizedVideoId(null);
+      setSummaryOutcome({
+        videoId: selectedVideo.id,
+        error: error instanceof Error ? error.message : "Không thể tóm tắt video.",
+      });
     } finally {
       setIsSummarizing(false);
     }
   };
 
-  const canDiscussInChat = Boolean(selectedVideo && summarizedVideoId === selectedVideo.id && summaryText.trim());
+  const currentSummary = summaryOutcome?.videoId === selectedVideo?.id ? summaryOutcome : null;
+  const summaryText = currentSummary?.text;
+  const summaryError = currentSummary?.error;
+  const canDiscussInChat = !isSummarizing && Boolean(summaryText);
 
   return (
     <motion.div 
@@ -183,11 +184,11 @@ function SummaryHubPanel({
             <button
               type="button"
               onClick={() => {
-                if (!selectedVideo) return;
+                if (!canDiscussInChat || !selectedVideo) return;
                 onDiscussInChat({
                   title: selectedVideo.title,
                   subtitle: `video_id=${selectedVideo.video_id}`,
-                  summaryText: summaryText || undefined,
+                  summaryText,
                 });
               }}
               disabled={!canDiscussInChat}
@@ -197,11 +198,11 @@ function SummaryHubPanel({
             </button>
           </div>
 
-          {!canDiscussInChat ? (
+          {!canDiscussInChat && !summaryError ? (
             <p className="mt-2 text-[13px] text-slate-400">Tóm tắt để kích hoạt chế độ thảo luận sâu.</p>
           ) : null}
 
-          {summaryError ? <p className="mt-2 text-sm text-red-500">{summaryError}</p> : null}
+          {summaryError ? <p role="alert" className="mt-2 text-sm text-red-700">{summaryError}</p> : null}
         </div>
 
         {isSummarizing ? (
