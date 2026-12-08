@@ -28,7 +28,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 try:
-    from src.data_pipeline.data_loader.coordinator import DataCoordinator, extract_playlist_id, PlaylistMetadataFetch
+    from src.data_pipeline.data_loader.coordinator import DataCoordinator, extract_playlist_id
     from src.data_pipeline.data_loader.preprocess import TranscriptPreprocessor
     from src.data_pipeline.data_loader.video_downloader import VideoDownloader
     from src.data_pipeline.data_loader.scene_detector import SceneDetector
@@ -36,7 +36,7 @@ try:
     from src.data_pipeline.data_loader.ocr_processor import OCRProcessor
     from src.data_pipeline.combine_content import ContentCombiner, ocr_span, read_ocr_frames
     from src.data_pipeline.data_loader.pipeline_state import PipelineState
-    from src.data_pipeline.data_loader.utils import load_config, get_playlist_paths, slugify
+    from src.data_pipeline.data_loader.utils import load_config, get_playlist_paths
     from src.data_pipeline.data_loader.file_loader import Loader, parse_transcript
     from src.retrieval.text_splitters.chunker import chunk_output_path, load_chunk_config
     from src.storage.vectorstore import VectorDB
@@ -63,18 +63,10 @@ class DataPipeline:
     def step1_crawl(self, playlist_url: str) -> str:
         """Crawl transcript & metadata. Trả về folder_name."""
         print("\n📥 BƯỚC 1: CRAWL TRANSCRIPTS")
-        coord = DataCoordinator()
-        # Trích xuất folder name trước khi crawl để map
         pid = extract_playlist_id(playlist_url)
-        meta = PlaylistMetadataFetch(pid)
-        meta.convert_to_json_data() # Kích hoạt việc fetch metadata
-        folder_name = meta.playlist_name
-        
+        folder_name = DataCoordinator().process_playlist(playlist_url)
         if not folder_name:
-            # Fallback if playlist_name is still None
-            folder_name = slugify(meta.title) if hasattr(meta, 'title') and meta.title else pid
-
-        coord.process_playlist(playlist_url)
+            raise ValueError(f"Không tìm thấy metadata.json cho playlist {pid}")
         self.state.set_status(pid, "crawl", "done", folder_name=folder_name)
         return folder_name
 
@@ -90,6 +82,31 @@ class DataPipeline:
     def _chunk_id(chunk: dict) -> str:
         payload = json.dumps(chunk, sort_keys=True, ensure_ascii=False).encode("utf-8")
         return f"puq:{sha256(payload).hexdigest()}"
+
+    def _verified_index_rows(self, ids: set[str]) -> dict:
+        stored = self.vector_db.get(ids=sorted(ids), include=["documents", "metadatas"])
+        return {
+            chunk_id: row
+            for chunk_id, text, row in zip(stored["ids"], stored["documents"], stored["metadatas"], strict=True)
+            if row and self._chunk_id({"page_content": text, "metadata": row}) == chunk_id
+        }
+
+    @staticmethod
+    def _check_transcript_digests(transcript_dir: Path, digests: dict[str, str]):
+        current = {path.stem: sha256(path.read_bytes()).hexdigest() for path in transcript_dir.glob("*.txt")}
+        if current != digests:
+            raise ValueError(f"Transcript thay đổi trong lúc cập nhật: {transcript_dir}")
+
+    def _has_only_ocr_predecessors(self, chunks: list[dict], ids: set[str], current_ids: set[str]) -> bool:
+        if not ids < current_ids:
+            return False
+        predecessors = {
+            self._chunk_id({"page_content": chunk["page_content"], "metadata": {
+                key: value for key, value in chunk["metadata"].items() if key != "ocr_content"
+            }})
+            for chunk in chunks if chunk["metadata"].get("ocr_content")
+        }
+        return current_ids - ids <= predecessors and current_ids == self._verified_index_rows(current_ids).keys()
 
     @staticmethod
     def _matches_transcript(chunks: list[dict], digest: str) -> bool:
@@ -256,12 +273,7 @@ class DataPipeline:
                 if name not in affected and name in retiring_names:
                     retained[name].add(self._chunk_id(chunk))
             check_ids = retiring_ocr | set().union(*retained.values())
-            stored = self.vector_db.get(ids=sorted(check_ids), include=["documents", "metadatas"])
-            verified = {
-                chunk_id: row
-                for chunk_id, text, row in zip(stored["ids"], stored["documents"], stored["metadatas"], strict=True)
-                if row and self._chunk_id({"page_content": text, "metadata": row}) == chunk_id
-            }
+            verified = self._verified_index_rows(check_ids)
             eligible = affected | {name for name, ids in retained.items() if ids <= verified.keys()}
             replacements = {
                 ocr_signature(row) for chunk in chunks_data if
@@ -286,9 +298,7 @@ class DataPipeline:
         try:
             if new_docs:
                 self.vector_db.add_documents(list(new_docs.values()), ids=list(new_docs))
-            current = {path.stem: sha256(path.read_bytes()).hexdigest() for path in transcript_dir.glob("*.txt")}
-            if current != digests:
-                raise ValueError(f"Transcript thay đổi trong lúc cập nhật: {transcript_dir}")
+            self._check_transcript_digests(transcript_dir, digests)
             chunks_file.replace(target)
             published = True
             if stale_ids:
@@ -375,8 +385,11 @@ class DataPipeline:
             if (
                 self._matches_transcript(chunks, digest)
                 and all(chunk["metadata"].get("video_url") == video_urls[filename] for chunk in chunks)
-                and ids == current_ids
                 and (not skip_transcript or ids == old.keys())
+                and (
+                    ids == current_ids
+                    or (not skip_transcript and self._has_only_ocr_predecessors(chunks, ids, current_ids))
+                )
             ):
                 text, _, _ = parse_transcript(path)
                 if not text:
@@ -387,6 +400,12 @@ class DataPipeline:
 
         if skip_transcript and (changed or not transcripts):
             raise ValueError(replay_error)
+        if skip_transcript and skip_visual:
+            ids = {self._chunk_id(chunk) for chunk in staged}
+            if ids != self._verified_index_rows(ids).keys():
+                raise ValueError(replay_error)
+            self._check_transcript_digests(transcript_dir, digests)
+            return
 
         affected = {path.stem for path in changed}
         published_ocr = {
@@ -417,14 +436,12 @@ class DataPipeline:
                         indices = set(read_ocr_frames(ocr_file))
                     except (OSError, ValueError, TypeError, KeyError) as exc:
                         print(f"⚠️ Không đọc được frame OCR trong {ocr_file}: {exc}")
+                    else:
+                        if indices:
+                            requested[name] = indices
                         continue
-                elif not skip_visual:
+                if not skip_visual:
                     extract_ids.add(name)
-                    continue
-                else:
-                    continue
-                if indices:
-                    requested[name] = indices
             frame_times = {}
             if requested or extract_ids:
                 downloader = VideoDownloader(output_root=get_path("videos_dir"))

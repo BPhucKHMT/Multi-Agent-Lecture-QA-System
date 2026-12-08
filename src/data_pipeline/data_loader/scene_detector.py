@@ -5,6 +5,7 @@ import numpy as np
 import cv2
 from pathlib import Path
 from typing import List, Dict, Any
+from .utils import atomic_write, read_scenes
 
 class SceneDetector:
     """Phát hiện scene boundaries bằng TransNetV2 hoặc fallback."""
@@ -120,7 +121,11 @@ class SceneDetector:
             video_id = v_path.stem
             out_json = output_dir / f"{video_id}.json"
 
-            if out_json.exists():
+            try:
+                read_scenes(out_json)
+            except (OSError, ValueError):
+                pass
+            else:
                 results["skipped"] += 1
                 continue
 
@@ -133,8 +138,7 @@ class SceneDetector:
                     "total_scenes": len(scenes),
                     "scenes": scenes,
                 }
-                with open(out_json, "w", encoding="utf-8") as f:
-                    json.dump(payload, f, ensure_ascii=False, indent=2)
+                atomic_write(out_json, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
                 results["processed"] += 1
             except Exception as e:
                 print(f"❌ Lỗi xử lý {v_path.name}: {e}")

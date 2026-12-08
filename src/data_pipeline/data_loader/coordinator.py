@@ -35,6 +35,7 @@ import time
 import yaml
 
 from src.shared.config import get_path
+from .utils import playlist_folder
 
 # ================================================================
 # Import từ youtube_fetchers.py
@@ -168,7 +169,7 @@ class DataCoordinator:
     # ------------------------------------------------------------
     # Run pipeline cho 1 playlist
     # ------------------------------------------------------------
-    def process_playlist(self, playlist_url_or_id: str, limit: Optional[int] = None):
+    def process_playlist(self, playlist_url_or_id: str, limit: Optional[int] = None) -> str:
         """
         playlist_url_or_id: URL hoặc ID playlist
         limit: nếu muốn giới hạn số video xử lý (vd: 10), còn None thì xử lý hết
@@ -180,22 +181,24 @@ class DataCoordinator:
         print(f"🔎 Đang xử lý playlist: {pid}")
         meta_fetcher = PlaylistMetadataFetch(pid)
         playlist_data = meta_fetcher.convert_to_json_data()
-        folder_name = meta_fetcher.playlist_name
+        if playlist_data.get("playlist_id") != pid:
+            raise ValueError(f"Metadata không khớp với playlist: {pid}")
 
         # Thư mục playlist: data/<playlist_folder>/
-        playlist_folder = DATA_ROOT / folder_name
-        playlist_folder.mkdir(parents=True, exist_ok=True)
+        playlist_dir = playlist_folder(DATA_ROOT, pid, meta_fetcher.playlist_name)
+        folder_name = playlist_dir.name
+        playlist_dir.mkdir(parents=True, exist_ok=True)
 
         # Lưu metadata.json
-        metadata_path = playlist_folder / "metadata.json"
+        metadata_path = playlist_dir / "metadata.json"
         save_json(playlist_data, metadata_path)
 
         # Thư mục transcripts: data/<playlist_folder>/transcripts/
-        transcripts_dir = playlist_folder / "transcripts"
+        transcripts_dir = playlist_dir / "transcripts"
         transcripts_dir.mkdir(exist_ok=True)
 
         # Thư mục audio riêng cho playlist: data/<playlist_folder>/audio/
-        audio_dir = playlist_folder / "audio"
+        audio_dir = playlist_dir / "audio"
         audio_dir.mkdir(exist_ok=True)
 
         # Whisper fetcher dùng audio_dir của playlist này
@@ -317,12 +320,14 @@ class DataCoordinator:
         log_f.close()
 
         print("\n🎉 Hoàn tất pipeline cho playlist!")
-        print(f"📁 Lưu tại: {playlist_folder}")
+        print(f"📁 Lưu tại: {playlist_dir}")
         print(f"📄 Log: {log_file}")
         if blocked_by_youtube:
             print(
                 "⛔ Lưu ý: Có dấu hiệu YouTube block IP, nên nghỉ một thời gian trước khi chạy lại."
             )
+
+        return folder_name
 
 
 # =====================================================================

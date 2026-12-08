@@ -45,6 +45,7 @@ def write_chunks(path, text):
 
 @pytest.fixture
 def local_pipeline(monkeypatch, tmp_path):
+    from src.data_pipeline.data_loader.utils import playlist_folder
     from src.shared.config import get_path
     from src.storage import vectorstore
 
@@ -59,6 +60,7 @@ def local_pipeline(monkeypatch, tmp_path):
     indexed = []
     existing_metadata = {}
     crawled = []
+    folder_names = {PLAYLIST_ID: FOLDER}
     videos = [
         {"video_id": "video", "title": "Bài học", "url": VIDEO_URL},
         {"video_id": "neighbor", "title": "Bài khác", "url": NEIGHBOR_URL},
@@ -68,19 +70,13 @@ def local_pipeline(monkeypatch, tmp_path):
         def process_playlist(self, url):
             crawled.append(url)
             playlist_id = url
-            folder = PlaylistMetadata(playlist_id).playlist_name
             data_root = Path(get_path("data_dir"))
-            write_json(data_root / folder / "metadata.json", {
+            folder = playlist_folder(data_root, playlist_id, folder_names.get(playlist_id, playlist_id))
+            write_json(folder / "metadata.json", {
                 "playlist_id": playlist_id,
                 "videos": videos,
             })
-
-    class PlaylistMetadata:
-        def __init__(self, playlist_id):
-            self.playlist_name = FOLDER if playlist_id == PLAYLIST_ID else playlist_id
-
-        def convert_to_json_data(self):
-            pass
+            return folder.name
 
     class Preprocessor:
         def __init__(self, use_llm):
@@ -101,7 +97,6 @@ def local_pipeline(monkeypatch, tmp_path):
     fake_module(
         f"{loader_package}.coordinator",
         DataCoordinator=Coordinator,
-        PlaylistMetadataFetch=PlaylistMetadata,
         extract_playlist_id=lambda playlist_id: playlist_id,
     )
     fake_module(f"{loader_package}.preprocess", TranscriptPreprocessor=Preprocessor)
@@ -124,10 +119,15 @@ def local_pipeline(monkeypatch, tmp_path):
         ("ocr_processor", "OCRProcessor"),
     ):
         fake_module(f"{loader_package}.{name}", **{class_name: unexpected_visual_stage})
-    def get_indexed(include, where=None):
+    def get_indexed(include, where=None, ids=None):
         matching = [(id_, metadata) for id_, metadata in existing_metadata.items()
-                    if where is None or metadata.get("playlist") == where["playlist"]]
-        return {"ids": [id_ for id_, _ in matching], "metadatas": [metadata for _, metadata in matching]}
+                    if (where is None or metadata.get("playlist") == where["playlist"])
+                    and (ids is None or id_ in ids)]
+        result = {"ids": [id_ for id_, _ in matching], "metadatas": [metadata for _, metadata in matching]}
+        if "documents" in include:
+            docs = dict(indexed)
+            result["documents"] = [docs[id_].page_content for id_ in result["ids"]]
+        return result
 
     db = SimpleNamespace(
         get=get_indexed,
@@ -144,6 +144,7 @@ def local_pipeline(monkeypatch, tmp_path):
         indexed=indexed,
         existing_metadata=existing_metadata,
         crawled=crawled,
+        folder_names=folder_names,
         videos=videos,
         vector_db_class=vector_db_class,
     )
@@ -164,6 +165,9 @@ def write_config(root, *, strategy=None, playlists=(PLAYLIST_ID,)):
 
 def write_transcript(data_root, text=FRESH_TEXT, *, tail=None, filename="video"):
     transcripts = data_root / FOLDER / "processed_transcripts"
+    metadata = transcripts.parent / "metadata.json"
+    if not metadata.exists():
+        write_json(metadata, {"playlist_id": PLAYLIST_ID})
     transcripts.mkdir(parents=True, exist_ok=True)
     body = f"0:00:00 - 0:00:05, {text}\n"
     if tail:
@@ -264,6 +268,8 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
 
 @pytest.mark.parametrize("has_current_chunks", [True, False])
 def test_cli_reuses_existing_chunks_when_transcript_is_skipped(monkeypatch, refresh_corpus, has_current_chunks):
+    import tempfile
+
     artifact = refresh_corpus.artifact
     legacy = artifact.with_name("semantic_chunks.json")
     if has_current_chunks:
@@ -275,7 +281,13 @@ def test_cli_reuses_existing_chunks_when_transcript_is_skipped(monkeypatch, refr
     embeddings = refresh_corpus.embeddings
     calls = embeddings.calls
 
-    assert run_cli(monkeypatch, "--skip-transcript") == 0
+    def read_only(*args, **kwargs):
+        raise PermissionError("read-only artifact mount")
+
+    with monkeypatch.context() as mount:
+        mount.setattr(tempfile, "TemporaryDirectory", read_only)
+        mount.setattr(Path, "replace", read_only)
+        assert run_cli(monkeypatch, "--skip-transcript") == 0
 
     assert artifact.read_bytes() == before
     assert embeddings.calls == calls
@@ -313,6 +325,35 @@ def test_cli_requires_crawler_metadata(monkeypatch, tmp_path, local_pipeline, ca
     assert run_cli(monkeypatch) == 1
     assert local_pipeline.indexed == []
     assert "metadata.json" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_refresh_resolves_renamed_playlist_by_id(monkeypatch, refresh_corpus, local_pipeline, capsys, ambiguous):
+    root = refresh_corpus.data_root
+    old = write_transcript(root, "capnhat")
+    local_pipeline.folder_names[PLAYLIST_ID] = "ten-moi"
+    new = root / "ten-moi" / "processed_transcripts" / old.name
+    if ambiguous:
+        write_json(new.parent.parent / "metadata.json", {"playlist_id": PLAYLIST_ID})
+        new.parent.mkdir()
+        new.write_text("0:00:00 - 0:00:05, captions moi\n", encoding="utf-8")
+    db = refresh_corpus.db
+    artifact = refresh_corpus.artifact.read_bytes()
+    rows = db.get(include=["documents", "metadatas"])
+    edited = old.read_bytes()
+
+    assert run_cli(monkeypatch) == int(ambiguous)
+    assert old.read_bytes() == edited
+    if ambiguous:
+        error = capsys.readouterr().err
+        assert str(old.parent.parent.relative_to(Path.cwd())) in error
+        assert str(new.parent.parent.relative_to(Path.cwd())) in error
+        assert db.get(include=["documents", "metadatas"]) == rows
+        assert refresh_corpus.artifact.read_bytes() == artifact
+        assert new.read_text(encoding="utf-8") == "0:00:00 - 0:00:05, captions moi\n"
+    else:
+        assert not new.parent.parent.exists()
+        assert set(db.get(include=["documents"])["documents"]) == {"capnhat", "khac", "cungdanhsach"}
 
 
 def test_cli_regenerates_missing_artifact_when_transcript_is_already_indexed(monkeypatch, tmp_path, local_pipeline):
@@ -652,6 +693,34 @@ def test_cli_recovers_interrupted_ocr_refresh(monkeypatch, tmp_path, refresh_cor
     assert {chunk["page_content"] for chunk in json.loads(artifact.read_text())} == {"capnhat", "cungdanhsach"}
 
 
+def test_full_retry_retires_same_hash_ocr_free_predecessor(monkeypatch, tmp_path, refresh_corpus):
+    db = refresh_corpus.db
+    path = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER / "video.json"
+    write_json(path, [ocr_frame(2)])
+    neighbor = path.with_name("neighbor.json")
+    write_json(neighbor, [])
+    downloader = sys.modules["src.data_pipeline.data_loader.video_downloader"].VideoDownloader
+    monkeypatch.setattr(downloader, "download_videos", lambda *args: {"status": "success"})
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as faults:
+        faults.setattr(type(db), "delete", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            run_cli(monkeypatch, skip_visual=False)
+
+    mixed = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
+    [enriched_id] = [id_ for id_, row in zip(mixed["ids"], mixed["metadatas"], strict=True) if row.get("ocr_content")]
+    assert mixed["documents"].count("goc") == 2
+    assert run_cli(monkeypatch, "--skip-transcript") == 1
+    path.unlink()
+    assert run_cli(monkeypatch, skip_visual=False) == 0
+    current = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
+    assert enriched_id in current["ids"]
+    assert sorted(current["documents"]) == ["botailieu", "goc"]
+
+
 @pytest.mark.parametrize("switch_strategy", [False, True])
 def test_cli_restores_unedited_chunks_in_selected_artifact(monkeypatch, tmp_path, refresh_corpus, switch_strategy):
     artifact = refresh_corpus.artifact
@@ -696,22 +765,21 @@ def test_cli_requires_missing_transcript_for_published_source(
 
 @pytest.mark.parametrize("mode", ["regenerated", "retained", "replay"])
 def test_cli_rolls_back_if_any_transcript_changes_before_publication(monkeypatch, refresh_corpus, capsys, mode):
-    from src.data_pipeline.combine_content import ContentCombiner
-
     db = refresh_corpus.db
     old_rows = db.get(include=["documents", "metadatas"])
     previous = refresh_corpus.artifact.read_bytes()
     args = ()
     if mode == "replay":
         args = ("--skip-transcript",)
-        combine = ContentCombiner.combine_for_playlist
+        get_rows = type(db).get
 
-        def edit_during_combine(self, *args, **kwargs):
-            result = combine(self, *args, **kwargs)
-            write_transcript(refresh_corpus.data_root, "capnhat")
+        def edit_during_verification(self, *args, **kwargs):
+            result = get_rows(self, *args, **kwargs)
+            if kwargs.get("ids"):
+                write_transcript(refresh_corpus.data_root, "capnhat")
             return result
 
-        monkeypatch.setattr(ContentCombiner, "combine_for_playlist", edit_during_combine)
+        monkeypatch.setattr(type(db), "get", edit_during_verification)
     else:
         write_transcript(refresh_corpus.data_root, "capnhat")
         embeddings = refresh_corpus.embeddings
@@ -880,6 +948,51 @@ def fake_keyframe_decoder(monkeypatch):
     cv2.imdecode = lambda data, mode: b"webp" if data.tobytes() == b"webp" else None
     monkeypatch.setitem(sys.modules, "cv2", cv2)
     return cv2
+
+
+@pytest.mark.parametrize("kind", ["scene", "ocr"])
+def test_visual_cache_replaces_unreadable_json_atomically(monkeypatch, tmp_path, kind):
+    fake_keyframe_decoder(monkeypatch)
+    output = tmp_path / "cache"
+    target = output / FOLDER / "video.json"
+    target.parent.mkdir(parents=True)
+    target.write_text("[", encoding="utf-8")
+    if kind == "scene":
+        module = runpy.run_module("src.data_pipeline.data_loader.scene_detector")
+        processor = module["SceneDetector"](output_root=str(output))
+        video_dir = tmp_path / "videos"
+        video_dir.mkdir()
+        (video_dir / "video.mp4").touch()
+        monkeypatch.setattr(processor, "detect_scenes", lambda path: [[0, 48]])
+        args = (video_dir, FOLDER, {"video"})
+    else:
+        from src.data_pipeline.data_loader.ocr_processor import OCRProcessor
+
+        processor = OCRProcessor(output_root=str(output), use_llm=False)
+        keyframes = tmp_path / "keyframes" / FOLDER / "video"
+        keyframes.mkdir(parents=True)
+        (keyframes / "000024.webp").write_bytes(b"webp")
+        monkeypatch.setattr(processor, "process_image", lambda image: OCR_TEXT)
+        args = (tmp_path / "keyframes", FOLDER, {"video": {24: 1.0}})
+
+    def interrupt(source, destination):
+        assert destination == target
+        assert json.loads(source.read_text(encoding="utf-8"))
+        assert target.read_text(encoding="utf-8") == "["
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "replace", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            processor.process_playlist(*args)
+    assert target.read_text(encoding="utf-8") == "["
+    assert set(target.parent.iterdir()) == {target}
+    processor.process_playlist(*args)
+    result = json.loads(target.read_text(encoding="utf-8"))
+    if kind == "scene":
+        assert result["scenes"] == [[0, 48]]
+    else:
+        assert result[0]["text"] == OCR_TEXT
 
 
 def test_keyframe_extraction_retries_only_missing_scene_samples(monkeypatch, tmp_path):
@@ -1150,6 +1263,8 @@ def test_full_visual_run_scopes_ocr_to_affected_sources(monkeypatch, tmp_path, r
     monkeypatch.setattr(sys.modules[f"{package}.ocr_processor"], "OCRProcessor",
                         lambda **kwargs: SimpleNamespace(process_playlist=run_ocr))
     if edited:
+        extraction.mkdir(parents=True, exist_ok=True)
+        (extraction / "video.json").write_text("[", encoding="utf-8")
         write_transcript(refresh_corpus.data_root, "capnhat")
 
     assert run_cli(monkeypatch, skip_visual=False) == 0

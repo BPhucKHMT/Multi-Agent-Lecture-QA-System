@@ -1,11 +1,59 @@
 import re
+import json
 import yaml
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Dict, Any
 
 from src.shared.config import get_path
 
 CAPTION_LINE = re.compile(r"(\d+:[0-5]?\d:[0-5]?\d)\s*-\s*(\d+:[0-5]?\d:[0-5]?\d),\s*(\S.*)")
+
+
+def playlist_folder(root: Path, playlist_id: str, folder_name: str) -> Path:
+    matches = []
+    target = root / folder_name
+    for path in sorted(root.glob("*/metadata.json")):
+        try:
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            if path.parent == target:
+                raise
+            continue
+        if isinstance(metadata, dict) and metadata.get("playlist_id") == playlist_id:
+            matches.append(path.parent)
+    if len(matches) > 1:
+        raise ValueError(f"Nhiều thư mục cho playlist {playlist_id}: {', '.join(map(str, matches))}")
+    if matches:
+        return matches[0]
+    if (target / "metadata.json").exists() or any(
+        any((target / name).glob("*.txt")) for name in ("transcripts", "processed_transcripts")
+    ):
+        raise ValueError(f"Không xác minh được playlist {playlist_id} tại {target / 'metadata.json'}")
+    return target
+
+
+def atomic_write(path: Path, data: bytes):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def read_scenes(path: Path) -> list:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    scenes = data.get("scenes") if isinstance(data, dict) else data
+    if not isinstance(scenes, list) or not all(
+        isinstance(scene, list) and len(scene) == 2 and all(type(i) is int for i in scene)
+        and 0 <= scene[0] <= scene[1]
+        for scene in scenes
+    ):
+        raise ValueError(f"Scene không hợp lệ: {path}")
+    return scenes
 
 def load_config(config_path: str = "config.yaml") -> Dict[str, Any]:
     """Load config.yaml file."""
@@ -49,13 +97,3 @@ def read_keyframe(path: Path):
             return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
     except (OSError, cv2.error):
         return None
-
-
-def slugify(text: str) -> str:
-    """Chuyển tiêu đề thành dạng folder-name-chuan."""
-    import re
-    import unicodedata
-    
-    text = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('utf-8')
-    text = re.sub(r'[^\w\s-]', '', text).strip().lower()
-    return re.sub(r'[-\s]+', '-', text)

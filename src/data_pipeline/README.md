@@ -86,6 +86,8 @@ video theo ID, đọc mốc trình chiếu từ đúng tệp và tạo lại key
 - Pipeline lấy ID playlist từ `metadata.json` do crawler ghi. Pipeline chỉ bỏ qua chia chunk khi
   SHA-256 của transcript khớp và artifact của strategy đang dùng chứa cùng tập ID chunk với Chroma.
   Khi có transcript cần cập nhật, pipeline chỉ đọc hoặc tạo OCR cho các video cần tạo lại chunk.
+- Khi playlist đổi tên, crawler giữ thư mục cũ theo ID trong `metadata.json`. Nếu nhiều thư mục
+  cùng khai báo ID đó, crawler liệt kê các đường dẫn và dừng để người vận hành xác minh nguồn.
 - Pipeline dừng nếu không xác minh được playlist sở hữu dữ liệu đã xuất bản hoặc nếu video dùng chung
   còn phiên bản khác trong một playlist khác. Khôi phục các transcript đã xử lý còn thiếu và đối chiếu
   bản transcript của video dùng chung ở các playlist liên quan. Nếu cần xây dựng lại, trước tiên giữ

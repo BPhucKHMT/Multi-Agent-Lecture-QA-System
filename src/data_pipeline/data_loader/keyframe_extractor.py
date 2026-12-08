@@ -1,9 +1,7 @@
 import cv2
-import json
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import List
-from .utils import keyframe_path, read_keyframe
+from .utils import atomic_write, keyframe_path, read_keyframe, read_scenes
 from .video_downloader import VideoDownloader
 
 class KeyframeExtractor:
@@ -47,14 +45,7 @@ class KeyframeExtractor:
                 # Workaround: imencode then write to file
                 ret_enc, buffer = cv2.imencode(".webp", frame, [cv2.IMWRITE_WEBP_QUALITY, 80])
                 if ret_enc:
-                    with NamedTemporaryFile(dir=output_dir, delete=False) as stream:
-                        temp = Path(stream.name)
-                        try:
-                            stream.write(buffer)
-                            stream.close()
-                            temp.replace(out_path)
-                        finally:
-                            temp.unlink(missing_ok=True)
+                    atomic_write(out_path, buffer)
                     count += 1
         
         cap.release()
@@ -76,11 +67,11 @@ class KeyframeExtractor:
             v_output_dir = output_root / video_id
             
             scene_json = scene_dir / f"{video_id}.json"
-            if not scene_json.is_file():
-                print(f"⚠️ Không tìm thấy scene JSON cho: {video_id}")
+            try:
+                scenes = read_scenes(scene_json)
+            except (OSError, ValueError) as exc:
+                print(f"⚠️ Không đọc được scene JSON cho {video_id}: {exc}")
                 continue
-            scene_data = json.loads(scene_json.read_text(encoding="utf-8"))
-            scenes = scene_data.get("scenes", []) if isinstance(scene_data, dict) else scene_data
             indices = {index for start, end in scenes for index in self.sample_frames_from_shot(start, end)}
             if not indices:
                 continue

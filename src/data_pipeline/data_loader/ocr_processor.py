@@ -3,8 +3,9 @@ import torch
 import re
 from pathlib import Path
 from typing import Dict, Any
+from src.data_pipeline.combine_content import read_ocr_frames
 from .llm_utils import correct_ocr_text
-from .utils import keyframe_path, read_keyframe
+from .utils import atomic_write, keyframe_path, read_keyframe
 
 class OCRProcessor:
     """OCR keyframes bằng EasyOCR + advanced cleaning."""
@@ -74,7 +75,13 @@ class OCRProcessor:
             v_folder = keyframe_dir / video_id
             out_json = output_dir / f"{video_id}.json"
 
-            if out_json.exists() or not timestamps:
+            if not timestamps:
+                continue
+            try:
+                read_ocr_frames(out_json)
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            else:
                 continue
                 
             print(f"📖 Đang OCR video: {video_id}")
@@ -94,8 +101,7 @@ class OCRProcessor:
                         "text": text
                     })
             else:
-                with open(out_json, "w", encoding="utf-8") as f:
-                    json.dump(ocr_data, f, indent=2, ensure_ascii=False)
+                atomic_write(out_json, json.dumps(ocr_data, indent=2, ensure_ascii=False).encode("utf-8"))
 
                 results["total_ocr_files"] += 1
                 results["processed_videos"] += 1
