@@ -117,6 +117,8 @@ docker compose --profile pipeline-gpu run --rm pipeline-gpu
 
 Pipeline image chứa OCR/Whisper/video dependencies nặng, được tách riêng khỏi image deploy API.
 
+Để cập nhật corpus đã index, xem [hướng dẫn làm mới transcript và chuyển API](src/data_pipeline/README.md#3-làm-mới-transcript-đã-index).
+
 ### 5. Chạy Python tests trong virtual environment local
 
 Kích hoạt virtual environment Python 3.12 rồi chạy từ thư mục gốc repository:

@@ -109,7 +109,7 @@ class SceneDetector:
         return scenes
 
     def process_playlist(self, video_dir: str, folder_name: str, video_ids: set[str]) -> Dict[str, Any]:
-        """Process tất cả video mp4 trong thư mục."""
+        """Phát hiện cảnh cho các video được chọn theo ID."""
         video_dir = Path(video_dir)
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)

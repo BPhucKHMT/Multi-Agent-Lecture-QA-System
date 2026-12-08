@@ -121,6 +121,8 @@ docker compose --profile pipeline-gpu run --rm pipeline-gpu
 
 The pipeline image contains heavy OCR/Whisper/video dependencies and is separated from the API deployment image.
 
+For existing corpora, follow the [transcript refresh and API cutover guide](src/data_pipeline/README.md#3-làm-mới-transcript-đã-index).
+
 ### 5. Run Python tests in a local virtual environment
 
 Activate a Python 3.12 virtual environment, then run from the repository root:

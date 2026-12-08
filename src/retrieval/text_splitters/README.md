@@ -8,16 +8,16 @@ Chọn strategy qua `pipeline.chunk_strategy` trong `config.yaml`. Cấu hình m
 
 | Strategy | Description | Use Case |
 |----------|-------------|----------|
-| `recursive` | RecursiveCharacterTextSplitter (700 chars, 100 overlap) | Baseline, nhanh, không cần API |
+| `recursive` | Chia đệ quy theo dấu phân cách, giữ vị trí trong transcript (700 ký tự, overlap 100) | Baseline, nhanh, không cần API |
 | `timestamp_150_50` | Sliding window 150 giây, overlap 50 giây | Lecture QA, ổn định theo thời gian |
 | `timestamp_90_30` | Sliding window 90 giây, overlap 30 giây | Các khóa học ngắn, query cục bộ |
 | `semantic` | Semantic boundary detection dựa trên embedding | Khi cần chunk theo ngữ nghĩa |
 
 ## Output
 
-Mỗi strategy ghi `artifacts/chunks/<playlist>/chunks_<strategy>.json`. Có thể đổi thư mục gốc bằng `PUQ_CHUNKS_DIR`. Gộp OCR, index và backup dùng cùng file chunks đã chọn.
+Mỗi strategy ghi `artifacts/chunks/<playlist>/chunks_<strategy>.json`. Có thể đổi thư mục gốc bằng `PUQ_CHUNKS_DIR`.
 
-Khi tái sử dụng chunks với `--skip-transcript`, pipeline ưu tiên file của strategy đã cấu hình và đọc `semantic_chunks.json` nếu file đó chưa có.
+Xem [hướng dẫn làm mới transcript](../../data_pipeline/README.md#3-làm-mới-transcript-đã-index) để biết cách pipeline chọn và xác minh artifact khi tái sử dụng chunk.
 
 ### Metadata fields
 
@@ -45,7 +45,7 @@ Thêm strategy mới:
 1. Tạo class mới kế thừa `BaseChunker` trong `src/retrieval/text_splitters/chunker.py`
 2. Implement method `chunk(self, documents, output_dir) -> List[dict]`
 3. Thêm logic trong `TranscriptChunker.__init__()` để xử lý strategy mới
-4. Test với `test_chunker.py`
+4. Bổ sung kiểm thử đường đi từ transcript đến chunk trong [test_pipeline_chunk_paths.py](../../../tests/data_pipeline/data_loader/test_pipeline_chunk_paths.py)
 
 ## Notes
 

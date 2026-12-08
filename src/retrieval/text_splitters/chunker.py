@@ -122,7 +122,7 @@ class BaseChunker:
 # Recursive Chunker (Baseline)
 # ==========================================================
 class RecursiveChunker(BaseChunker):
-    """RecursiveCharacterTextSplitter - baseline chunking."""
+    """Chia đệ quy theo dấu phân cách và giữ vị trí trong transcript."""
 
     strategy = "recursive"
 

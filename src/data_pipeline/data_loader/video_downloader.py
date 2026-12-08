@@ -61,6 +61,7 @@ class VideoDownloader:
                 )
                 data = json.loads(probe.stdout)
                 time_base = Fraction(data["streams"][0]["time_base"])
+                # FFprobe 4.4 có thể chỉ trả mốc trình chiếu trong pkt_pts.
                 ticks = [frame["pts"] if "pts" in frame else frame["pkt_pts"] for frame in data["frames"]]
                 if (
                     probe.stderr or time_base <= 0 or not ticks or ticks[0] != 0
