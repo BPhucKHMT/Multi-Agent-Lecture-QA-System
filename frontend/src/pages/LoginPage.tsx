@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from "react-router-dom";
 import { ShieldIcon, MailIcon, LockIcon, EyeIcon, SparkIcon } from "../components/shared/Icons";
 import { useConversationStore } from "../store/conversationStore";
 import { readAuthFormErrors, type AuthFormErrors } from "../lib/api/authFormErrors";
+import { resolveApiUrl } from "../lib/api/client";
 
 const loginFailure = "Đăng nhập thất bại. Vui lòng thử lại.";
 
@@ -28,7 +29,7 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const response = await fetch("/api/v1/auth/login", {
+      const response = await fetch(resolveApiUrl("/api/v1/auth/login"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

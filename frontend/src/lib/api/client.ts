@@ -1,6 +1,10 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 const DEFAULT_TIMEOUT_MS = 360000;
 
+export function resolveApiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
+}
+
 export const AUTH_EXPIRED_EVENT = "auth:expired";
 let refreshInFlight: Promise<void> | null = null;
 
@@ -46,7 +50,7 @@ function refreshAccessToken(): Promise<void> {
     try {
       if (!refreshToken) throw new Error("No refresh token available");
       const response = await withTimeout(
-        (signal) => fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        (signal) => fetch(resolveApiUrl("/api/v1/auth/refresh"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ refresh_token: refreshToken }),
@@ -89,7 +93,7 @@ export async function authenticatedFetch(path: string, init: RequestInit = {}): 
   const send = (accessToken: string | null) => {
     const headers = new Headers(init.headers);
     if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-    return fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+    return fetch(resolveApiUrl(path), { ...init, headers });
   };
   const response = await send(token);
   if (

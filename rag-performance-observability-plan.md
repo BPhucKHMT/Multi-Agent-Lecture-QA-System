@@ -47,6 +47,8 @@ Giao Luna Max ALM2 theo thứ tự và prompt trong [`docs/superpowers/plans/202
 
 - [ ] **P1 — Tách cold start và cache overhead.** Chuyển phần sync còn lại của semantic cache khỏi event loop và kiểm tra việc tái sử dụng embedding client khi đo cache hit/miss. Chỉ quyết định background cache write nếu span chứng minh nó nằm sau answer và có cơ chế shutdown an toàn. → Verify: request đầu và 5 request warm có stage spans; vector retrieval cold gần warm, event loop không bị block, cache hit/miss và DB persistence không đổi.
   - [x] [Prewarm cục bộ khi startup](backend/README.md#prewarm) và [khởi tạo tài nguyên RAG ngoài event loop](src/rag_core/README.md#tài-nguyên-rag-dùng-chung). Bài kiểm tra dùng tài nguyên giả lập cho cold start đồng thời, hủy request và lifespan, và retry sau lỗi. [Startup](tests/api/test_server_startup.py) · [Resource manager](tests/rag_core/test_resource_manager.py).
+  - [x] Có lệnh smoke và bằng chứng local cho một lượt cold, năm lượt warm, phân biệt miss/exact/semantic. Xem [Smoke latency cold/warm](#smoke-latency-coldwarm).
+  - [ ] Đo trên runtime RAG đầy đủ và đối chiếu trace, Redis, PostgreSQL cùng kết quả SSE.
 
 - [x] **P2 — Giảm context final LLM sau ablation.** So sánh top 10/7/5 docs dựa trên answer correctness, citation validity, token input, TTFT và generation p95. Chỉ cut over nếu chất lượng đạt gate; không kiểm bằng độ dài output đơn thuần. → Human gate 2 đã duyệt cắt về top 5; production đặt `RAG_CONTEXT_TOP_K=5`.
   - Benchmark 2026-10-03 (candidate cap 24, 20 câu hỏi): citation valid `20/20` cả ba mức; input tokens giảm 39% (mean 2,406 vs 3,944); tổng thời gian giảm 35% (mean 8.95s vs 13.72s). Bảng: `experiments/runs/tutor_context/summary.md`.
@@ -70,3 +72,33 @@ Jev typed decision ────> tutor expansion gate ────────�
 - Sau reboot, `windows_exporter` tự chạy và Grafana có CPU/RAM/GPU.
 - Query đơn giản bỏ được call expansion; query phụ thuộc lịch sử vẫn expand; không phát sinh Jev request thứ hai.
 - Ba query mẫu có warm latency giảm, cold-start spike được loại hoặc giải thích bằng span, toàn bộ test và smoke Docker đều đạt.
+
+## Smoke latency cold/warm
+
+Lệnh dùng `httpx` và `prometheus-client` đã có trong `requirements.runtime.txt`. Chạy từ root với API smoke riêng, một worker, cùng exporter trực tiếp (`PUQ_METRICS_ENABLED=true`, cổng mặc định 9102). Tránh traffic đồng thời. Trỏ API đến PostgreSQL thử nghiệm, corpus/index và model retrieval local, provider giả lập và Redis Stack thử nghiệm nếu đo cache. Startup chỉ prewarm tài nguyên RAG. Chuẩn bị trạng thái cache theo từng ca đo. Cấp access token của tài khoản thử nghiệm qua biến `PUQ_SMOKE_ACCESS_TOKEN`.
+
+```bash
+python -m scripts.rag_latency_smoke \
+  --chat-url http://127.0.0.1:8000/api/v1/chat/stream \
+  --metrics-url http://127.0.0.1:9102/metrics \
+  --cases /tmp/puq-smoke-cases.json > /tmp/puq-smoke-report.json
+```
+
+File JSON gồm sáu object dạng `{"user_message":"Cây quyết định là gì?","expect_cache":"disabled"}` và có thể thêm `conversation_id`. Dùng câu hỏi Tutor phù hợp corpus. Khi tắt cache, đặt `disabled` cho cả sáu lượt. Khi bật cache, chọn `miss` cho cold và ít nhất một lượt warm, và dùng `exact` hoặc `semantic` với dữ liệu cache đã chuẩn bị trong đúng scope tài khoản, hội thoại và lịch sử. Lặp prompt sau khi đã lưu thêm lịch sử có thể tạo scope mới. Dùng `hit_untyped` nếu runtime chỉ xác nhận hit chung qua metric.
+
+Khởi động API bằng process mới và gửi lượt đầu lúc `puq_rag_prewarm_ready=0`. Năm lượt sau cần gauge bằng 1 trước request. Lệnh đợi gauge tối đa 30 giây giữa lượt cold và warm đầu tiên khi gauge vẫn bằng 0. Nếu gauge sai pha, báo cáo đánh dấu lượt đó không đạt điều kiện. Gauge mô tả trạng thái prewarm của process. Tình trạng bộ nhớ đệm của hệ điều hành cần kiểm soát riêng khi đo hiệu năng.
+
+Báo cáo ghi TTFT phía client từ token có nội dung đầu tiên, thời gian tới SSE `[DONE]`, TTFT và tổng thời gian phía API cùng delta histogram theo stage. Tất cả thời gian dùng mili giây. Lệnh scrape sau khi đọc hết stream để thu cả metric ghi ở cuối generator. `missing` chỉ series bắt buộc vắng mặt hoặc mẫu histogram thiếu count/sum. `not_observed` chỉ stage tùy chọn vắng mặt hoặc series có số quan sát không tăng, ví dụ retrieval trên cache hit. Giá trị `0` là một quan sát đo được. Lệnh trả mã lỗi nếu SSE thiếu dữ liệu, case/gauge sai hoặc metric cần thiết thiếu hay không thể quy về đúng một lượt.
+
+Chạy emulator bằng `python -m pytest -q tests/generation/test_rag_latency_smoke.py`. Python 3.12.16 chạy đạt 10 test. CLI qua HTTP loopback ghi đủ sáu lượt sau với trạng thái pass. Các số liệu latency mô tả fixture tổng hợp qua loopback.
+
+| Lượt | Pha | Gauge trước request | Cache |
+| --- | --- | --- | --- |
+| 1 | Cold | 0 | miss |
+| 2 | Warm | 1 | miss |
+| 3 | Warm | 1 | exact |
+| 4 | Warm | 1 | semantic |
+| 5 | Warm | 1 | miss |
+| 6 | Warm | 1 | exact |
+
+Môi trường kiểm chứng có Python và HTTP loopback. Docker socket và thư mục corpus/artifacts vắng mặt, Redis và PostgreSQL server không có trên PATH. Còn chờ smoke trên API đầy đủ, persistent store, provider, Prometheus scrape, Grafana, Langfuse và Windows exporter.
