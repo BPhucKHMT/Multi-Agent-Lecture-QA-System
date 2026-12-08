@@ -136,10 +136,10 @@ function SummaryHubPanel({
   const canDiscussInChat = !isSummarizing && Boolean(summaryText);
 
   return (
-    <div className="puq-split flex flex-col gap-4 lg:h-full lg:flex-row">
+    <div className="puq-split flex flex-col gap-4 summary-split:h-full summary-split:flex-row">
       <aside
         aria-labelledby="summaryhub-catalog"
-        className="puq-pane flex min-w-0 flex-col rounded-xl bg-white p-4 lg:order-last lg:w-[clamp(18rem,33%,23rem)] lg:shrink-0"
+        className="puq-pane flex min-w-0 flex-col rounded-xl bg-white p-4 summary-split:order-last summary-split:w-[clamp(18rem,33%,23rem)] summary-split:shrink-0"
       >
         <h3 id="summaryhub-catalog" className="text-sm font-semibold text-slate-900">Danh sách video</h3>
         <label htmlFor="summaryhub-search" className="mb-1 mt-3 text-sm font-medium text-slate-700">
@@ -175,13 +175,13 @@ function SummaryHubPanel({
             {isLoadingVideos ? "Đang tải danh sách video…" : !videoError && `Tổng: ${totalVideos} video`}
           </p>
           {selectedVideo && (
-            <a href="#summaryhub-selection" className="inline-flex min-h-11 items-center rounded text-xs font-semibold text-teal-800 underline underline-offset-2 hover:text-teal-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 lg:hidden">
+            <a href="#summaryhub-selection" className="inline-flex min-h-11 items-center rounded text-xs font-semibold text-teal-800 underline underline-offset-2 hover:text-teal-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 summary-split:hidden">
               Đến video đang chọn
             </a>
           )}
         </div>
 
-        <div className="mt-3 space-y-2.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:p-1">
+        <div className="mt-3 space-y-2.5 summary-split:min-h-0 summary-split:flex-1 summary-split:overflow-y-auto summary-split:p-1">
           {isLoadingVideos ? (
             <div aria-hidden="true" className="space-y-2">
               {Array.from({ length: 6 }).map((_, idx) => (
@@ -269,7 +269,7 @@ function SummaryHubPanel({
       <div
         id="summaryhub-selection"
         tabIndex={-1}
-        className="min-w-0 space-y-4 scroll-mt-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 lg:flex-1 lg:overflow-y-auto lg:p-1"
+        className="min-w-0 space-y-4 scroll-mt-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 summary-split:flex-1 summary-split:overflow-y-auto summary-split:p-1"
       >
         <div className="puq-pane puq-message-enter rounded-xl bg-white p-5 shadow-sm" style={{ animationDelay: "40ms" }}>
           <p className="text-sm font-semibold text-slate-900">Video đang chọn</p>
@@ -470,7 +470,7 @@ export default function WorkspacePage() {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.98, y: -8 }}
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full overflow-y-auto p-3 sm:p-6 lg:overflow-hidden"
+                className="h-full overflow-y-auto p-3 sm:p-6 summary-split:overflow-hidden"
               >
                 <SummaryHubPanel
                   onDiscussInChat={(context) => {
