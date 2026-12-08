@@ -24,7 +24,8 @@ Flow chính:
 
 ```txt
 Tra lượt chat đã lưu trong PostgreSQL
-  ├─ Thử lại cùng lượt và câu hỏi → phát lại metadata đã lưu và [DONE]
+  ├─ Trùng mã lượt và câu hỏi trong cùng hội thoại → phát lại metadata chứa câu trả lời đã lưu
+  ├─ Trùng mã lượt trong cùng hội thoại nhưng khác câu hỏi → báo lỗi
   └─ Lượt mới → đọc lịch sử phiên và tra cache theo ngữ cảnh
                 ├─ Hit → stream câu trả lời trong cache
                 └─ Miss → chạy LangGraph và stream tokens/context/status
@@ -36,7 +37,12 @@ Tra lượt chat đã lưu trong PostgreSQL
                 Gửi metadata cuối và [DONE]
 ```
 
-Xem [quy tắc cache chat](../core/cache/README.md) để biết cách xác định ngữ cảnh và điều kiện ghi.
+Nếu lần thử lại thất bại, service kiểm tra lại PostgreSQL để phát lại câu
+trả lời hợp lệ mà một request song song đã lưu cho cùng lượt.
+
+Xem [quy tắc cache chat](../core/cache/README.md) để biết cách xác định ngữ cảnh
+và điều kiện ghi, và [hợp đồng SSE](../../README.md#chat-streaming-contract)
+để biết định dạng frame.
 
 ---
 
@@ -45,4 +51,3 @@ Xem [quy tắc cache chat](../core/cache/README.md) để biết cách xác đ�
 - Endpoint không nên chứa business logic phức tạp.
 - Service được phép biết DB model và integration details.
 - Với chat, không bỏ bước lưu DB kể cả khi cache hit.
-- Exception trong stream cần trả event `error` và `[DONE]` để frontend không treo.

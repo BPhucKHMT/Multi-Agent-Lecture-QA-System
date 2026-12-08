@@ -56,10 +56,7 @@ PowerShell dùng một lệnh gốc để chọn CPU + frontend + Redis + monito
 .\dev.ps1 down               # dừng toàn bộ project, giữ data volumes
 ```
 
-Khi nâng cấp PostgreSQL đã có dữ liệu, dùng `up` để Compose nhận lệnh
-khởi động API mới. Service CPU chạy
-`python -m alembic -c backend/alembic.ini upgrade head` trước khi mở Uvicorn.
-Migration thêm `turn_id` và các chỉ mục, đồng thời giữ lịch sử chat cũ.
+Xem [cách nâng cấp stack CPU với PostgreSQL đã có dữ liệu](README.md#2-run-the-local-cpu-stack).
 
 Grafana: http://127.0.0.1:3001 (tài khoản trong `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
@@ -99,10 +96,7 @@ Cần NVIDIA GPU và Docker GPU runtime. Dừng stack CPU trước
 ```
 
 Thêm `-NoMonitoring` vào mỗi lệnh nếu không cần Prometheus/Grafana.
-Khi nâng cấp stack GPU đang chạy, dùng `.\dev.ps1 down` trước khi cập nhật
-mã nguồn được bind mount để API có chế độ reload không chạy với schema cũ.
-Sau đó dùng `.\dev.ps1 up -Gpu` với các tùy chọn thường dùng. Compose áp
-dụng cùng migration trước khi mở Uvicorn.
+Xem [cách nâng cấp stack GPU đang chạy](README.md#3-run-the-local-gpu-stack).
 
 Image GPU đã test build local:
 
@@ -206,12 +200,7 @@ Mở file `.env` và cập nhật các thông số cần thiết:
 
 ### Bước 3: Chạy Database Migration
 
-Từ thư mục gốc, chạy Alembic trước khi khởi động backend. Chạy lại bước
-này khi nâng cấp database đã có dữ liệu.
-
-```powershell
-python -m alembic -c backend/alembic.ini upgrade head
-```
+Làm theo [hướng dẫn chạy Alembic từ thư mục gốc](README.md#step-3-run-database-migrations) trước khi khởi động backend.
 
 ### Bước 4: Khởi chạy các dịch vụ
 
@@ -241,7 +230,7 @@ Bây giờ bạn có thể truy cập giao diện ứng dụng tại: `http://lo
 
 ## Tính năng chính
 
-- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng.
+- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng. Xem [cách thử lại khi phản hồi bị gián đoạn](README.md#key-features).
 - **Citation video**: trả link/timestamp nguồn khi có context phù hợp.
 - **Multi-Agent Supervisor**: tự route sang tutor, coding, math, quiz hoặc direct.
 - **Math Agent**: dùng SymPy để tính toán rồi trình bày lại bằng LaTeX.
@@ -419,27 +408,7 @@ Copy `.env.example` thành `.env`, rồi điền các biến thực tế.
 
 ## Workflow request chat
 
-```txt
-User gửi câu hỏi
-↓
-Frontend stream request tới /api/v1/chat/stream
-↓
-Tra lượt chat đã lưu trong PostgreSQL
-├─ Thử lại cùng lượt và câu hỏi → phát lại metadata đã lưu và [DONE]
-└─ Lượt mới → đọc lịch sử của cuộc hội thoại đang mở
-              ↓
-            Tra Redis exact/semantic cache
-            ├─ Hit → stream câu trả lời trong cache
-            └─ Miss → chọn agent LangGraph và stream câu trả lời
-              ↓
-            Kiểm tra phản hồi, lưu câu hỏi và câu trả lời trong một transaction
-              ↓
-            Áp dụng điều kiện ghi cache cho câu trả lời mới sinh
-              ↓
-            Gửi metadata cuối và [DONE]
-```
-
-Xem [quy tắc cache chat](backend/app/core/cache/README.md) để biết điều kiện tra cứu và ghi.
+Xem [luồng xử lý chat](backend/app/services/README.md#chat-service) để biết cách tải lịch sử, thử lại và lưu lượt chat.
 
 ---
 
@@ -474,12 +443,7 @@ pip install -r backend/requirements.txt
 
 ### Chạy backend
 
-Từ thư mục gốc, chỉ chạy Uvicorn sau khi Alembic thành công.
-
-```powershell
-python -m alembic -c backend/alembic.ini upgrade head
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+Xem [bước chạy migration](#bước-3-chạy-database-migration) và [bước khởi chạy dịch vụ](#bước-4-khởi-chạy-các-dịch-vụ).
 
 ### Chạy frontend
 

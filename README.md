@@ -60,9 +60,8 @@ From PowerShell, one entry point selects CPU + frontend + Redis + monitoring:
 ```
 
 When upgrading an existing PostgreSQL database, use `up` so Compose picks
-up the updated API command. The CPU service runs
-`python -m alembic -c backend/alembic.ini upgrade head` before starting Uvicorn.
-The migration adds `turn_id` and its indexes while keeping old chat rows readable.
+up the updated API command. Both CPU and GPU services run Alembic before
+starting Uvicorn.
 
 Grafana: http://127.0.0.1:3001 (credentials from `.env`) ·
 Prometheus: http://127.0.0.1:9091 · RedisInsight: http://127.0.0.1:8001.
@@ -105,8 +104,7 @@ before switching (`.\dev.ps1 down`); both APIs use port 8000.
 Add `-NoMonitoring` to either command if you do not need Prometheus/Grafana.
 When upgrading a running GPU stack, run `.\dev.ps1 down` before updating the
 bind-mounted code so a reload-enabled API cannot start against the old schema.
-Then run `.\dev.ps1 up -Gpu` with your usual options. Compose applies the
-same migration before starting Uvicorn.
+Then run `.\dev.ps1 up -Gpu` with your usual options.
 
 Locally tested GPU image size:
 
@@ -245,7 +243,7 @@ Create a test account at `/register`. Never commit credentials to this repositor
 
 ## Key Features
 
-- **Vietnamese RAG chat**: answer questions from lecture transcripts.
+- **Vietnamese RAG chat**: answer questions from lecture transcripts. If a reply is interrupted, select **Thử lại** in the error banner to retry the same question in the current conversation.
 - **Video citations**: return source links/timestamps when relevant context is found.
 - **Multi-Agent Supervisor**: routes requests to tutor, coding, math, quiz, or direct agents.
 - **Math Agent**: uses SymPy for calculation and explains results with LaTeX.
@@ -347,27 +345,7 @@ Copy `.env.example` to `.env`, then fill in real values.
 
 ## Chat Request Workflow
 
-```txt
-User sends a question
-↓
-Frontend streams request to /api/v1/chat/stream
-↓
-Look up the saved turn in PostgreSQL
-├─ Identical retry → replay stored metadata and [DONE]
-└─ New turn → load the active conversation's history
-               ↓
-             Check the Redis exact/semantic cache
-             ├─ Hit → stream cached answer
-             └─ Miss → route to a LangGraph agent and stream its answer
-               ↓
-             Validate response and commit question + answer together
-               ↓
-             Apply the cache write policy for newly generated answers
-               ↓
-             Send final metadata and [DONE]
-```
-
-See the [chat cache policy](backend/app/core/cache/README.md) for reuse and write rules.
+See the [chat service workflow](backend/app/services/README.md#chat-service) for history loading, retries, and persistence.
 
 ---
 
@@ -402,12 +380,7 @@ pip install -r backend/requirements.txt
 
 ### Run backend
 
-From the repository root, start Uvicorn after Alembic succeeds.
-
-```powershell
-python -m alembic -c backend/alembic.ini upgrade head
-python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+See [Run Database Migrations](#step-3-run-database-migrations) and [Run the Services](#step-4-run-the-services).
 
 ### Run frontend
 

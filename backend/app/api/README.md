@@ -30,10 +30,4 @@ api/
 
 ## Chat endpoint
 
-`POST /api/v1/chat/stream` trả Server-Sent Events:
-
-```txt
-status -> token -> context -> metadata -> [DONE]
-```
-
-Frontend phải xử lý event stream thay vì chờ JSON response một lần.
+Xem [hợp đồng API chat](../../README.md#chat-streaming-contract) để biết định dạng SSE và cách đọc lịch sử.
