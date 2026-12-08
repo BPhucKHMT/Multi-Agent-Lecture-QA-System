@@ -30,6 +30,17 @@ def timestamp_to_seconds(ts: str) -> float:
     except (ValueError, TypeError):
         return 0.0
 
+
+def ocr_span(metadata):
+    filename = metadata.get("filename")
+    start = metadata.get("start_timestamp")
+    end = metadata.get("end_timestamp")
+    if not filename or not all(re.fullmatch(r"\d+(?::\d+){0,2}(?:\.\d+)?", str(ts)) for ts in (start, end)):
+        return None
+    start, end = timestamp_to_seconds(str(start)), timestamp_to_seconds(str(end))
+    if math.isfinite(end) and start <= end:
+        return filename, start, end
+
 def clean_ocr_text(text: str) -> str:
     """Loại bỏ noise patterns, normalize và fix lỗi marker."""
     if not text:
@@ -134,16 +145,6 @@ class ContentCombiner:
 
         enriched_count = 0
 
-        def span(metadata):
-            filename = metadata.get("filename")
-            start = metadata.get("start_timestamp")
-            end = metadata.get("end_timestamp")
-            if not filename or not all(re.fullmatch(r"\d+(?::\d+){0,2}(?:\.\d+)?", str(ts)) for ts in (start, end)):
-                return None
-            start, end = timestamp_to_seconds(start), timestamp_to_seconds(end)
-            if start <= end:
-                return filename, start, end
-
         def slides_in_span(video_id, start, end):
             return dedup_ocr_frames([
                 frame for frame in ocr_index.get(video_id, ()) if start <= frame["timestamp_s"] <= end
@@ -151,7 +152,7 @@ class ContentCombiner:
 
         for chunk in chunks:
             metadata = chunk["metadata"]
-            key = span(metadata)
+            key = ocr_span(metadata)
             if key is None:
                 continue
             slides = slides_in_span(*key)

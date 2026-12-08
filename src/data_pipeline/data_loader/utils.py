@@ -1,8 +1,11 @@
+import re
 import yaml
 from pathlib import Path
 from typing import Dict, Any
 
 from src.shared.config import get_path
+
+CAPTION_LINE = re.compile(r"(\d+:[0-5]?\d:[0-5]?\d)\s*-\s*(\d+:[0-5]?\d:[0-5]?\d),\s*(\S.*)")
 
 def load_config(config_path: str = "config.yaml") -> Dict[str, Any]:
     """Load config.yaml file."""
@@ -32,8 +35,13 @@ def get_playlist_paths(folder_name: str) -> Dict[str, str]:
     
     return paths
 
-def keyframe_images(folder: Path) -> list[Path]:
-    return sorted(path for ext in ("webp", "jpg", "png", "jpeg") for path in folder.glob(f"*.{ext}"))
+def keyframe_images(folder: Path) -> dict[int, Path]:
+    return {
+        int(path.stem): path
+        for ext in ("jpeg", "png", "jpg", "webp")
+        for path in sorted(folder.glob(f"*.{ext}"))
+        if path.stem.isascii() and path.stem.isdecimal() and path.is_file()
+    }
 
 
 def slugify(text: str) -> str:

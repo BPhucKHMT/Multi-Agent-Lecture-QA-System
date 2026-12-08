@@ -91,16 +91,12 @@ class OCRProcessor:
             ocr_data = []
             # Tìm tất cả định dạng ảnh phổ biến
             img_files = keyframe_images(v_folder)
-            if not img_files or any(
-                not img.stem.isascii() or not img.stem.isdecimal() or int(img.stem) not in timestamps
-                for img in img_files
-            ):
+            if not timestamps or not timestamps.keys() <= img_files.keys():
                 print(f"⚠️ Thiếu keyframe đã xác minh cho video {video_id}.")
                 continue
             
-            for img in img_files:
-                frame_idx = int(img.stem)
-                    
+            for frame_idx in sorted(timestamps):
+                img = img_files[frame_idx]
                 text = self.process_image(str(img))
                 if len(text) >= 2: # Giảm ngưỡng tối thiểu để không bỏ lỡ từ ngắn (ví dụ: Vũ Liz)
                     timestamp_sec = timestamps[frame_idx]

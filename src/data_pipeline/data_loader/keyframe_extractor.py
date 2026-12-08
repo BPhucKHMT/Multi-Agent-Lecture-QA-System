@@ -68,25 +68,24 @@ class KeyframeExtractor:
             video_id = v_path.stem
             v_output_dir = output_root / video_id
             
-            images = keyframe_images(v_output_dir)
-            if images:
-                indices = {int(image.stem) for image in images if image.stem.isascii() and image.stem.isdecimal()}
-            else:
-                scene_json = scene_dir / f"{video_id}.json"
-                if not scene_json.is_file():
-                    print(f"⚠️ Không tìm thấy scene JSON cho: {video_id}")
-                    continue
-                scene_data = json.loads(scene_json.read_text(encoding="utf-8"))
-                scenes = scene_data.get("scenes", []) if isinstance(scene_data, dict) else scene_data
-                indices = {index for start, end in scenes for index in self.sample_frames_from_shot(start, end)}
+            scene_json = scene_dir / f"{video_id}.json"
+            if not scene_json.is_file():
+                print(f"⚠️ Không tìm thấy scene JSON cho: {video_id}")
+                continue
+            scene_data = json.loads(scene_json.read_text(encoding="utf-8"))
+            scenes = scene_data.get("scenes", []) if isinstance(scene_data, dict) else scene_data
+            indices = {index for start, end in scenes for index in self.sample_frames_from_shot(start, end)}
             if not indices:
                 continue
             verified = downloader.get_frame_times(folder_name, {video_id: indices}, require_constant_spacing=True)
             if video_id not in verified:
                 continue
-            if not images:
+            missing = indices - keyframe_images(v_output_dir).keys()
+            if missing:
                 print(f"🖼️ Đang trích xuất keyframes: {v_path.name}")
-                self.extract_keyframes(str(v_path), indices, v_output_dir)
+                self.extract_keyframes(str(v_path), missing, v_output_dir)
+                if not indices <= keyframe_images(v_output_dir).keys():
+                    continue
             frame_times.update(verified)
             
         return frame_times

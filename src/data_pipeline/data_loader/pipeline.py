@@ -34,7 +34,7 @@ try:
     from src.data_pipeline.data_loader.scene_detector import SceneDetector
     from src.data_pipeline.data_loader.keyframe_extractor import KeyframeExtractor
     from src.data_pipeline.data_loader.ocr_processor import OCRProcessor
-    from src.data_pipeline.combine_content import ContentCombiner, read_ocr_frames
+    from src.data_pipeline.combine_content import ContentCombiner, ocr_span, read_ocr_frames
     from src.data_pipeline.data_loader.pipeline_state import PipelineState
     from src.data_pipeline.data_loader.utils import load_config, get_playlist_paths, slugify
     from src.data_pipeline.data_loader.file_loader import Loader, parse_transcript
@@ -228,7 +228,7 @@ class DataPipeline:
 
     def step8_index(
         self, folder_name: str, chunks_file: Path, target: Path, indexed: dict,
-        transcript_dir: Path, digests: dict[str, str], published_ocr: dict[str, str],
+        transcript_dir: Path, digests: dict[str, str], published_ocr: dict[str, str], affected: set[str],
     ):
         """Đăng chunks mới, sau đó xóa chunk cũ của đúng nguồn."""
         print("\n🗄️ BƯỚC 8: INDEX TO VECTOR DB")
@@ -243,10 +243,28 @@ class DataPipeline:
             if chunk_id not in indexed[chunk["metadata"]["filename"]]:
                 new_docs[chunk_id] = Document(**chunk)
         stale_ids = {chunk_id for rows in indexed.values() for chunk_id in rows} - replacement_ids
-        protected = sorted({published_ocr[chunk_id] for chunk_id in published_ocr.keys() - replacement_ids})
+        retiring_ocr = published_ocr.keys() - replacement_ids
+        protected = set(retiring_ocr)
+        if retiring_ocr:
+            def ocr_signature(row):
+                return row.get("playlist"), row.get("video_url"), ocr_span(row), row.get("ocr_content")
+
+            regenerated = {
+                ocr_signature(row) for chunk in chunks_data if
+                (row := chunk["metadata"])["filename"] in affected and row.get("ocr_content")
+            }
+            if regenerated:
+                old = self.vector_db.get(ids=sorted(retiring_ocr), include=["documents", "metadatas"])
+                for chunk_id, text, row in zip(old["ids"], old["documents"], old["metadatas"], strict=True):
+                    if (
+                        chunk_id in stale_ids and row and ocr_signature(row) in regenerated
+                        and self._chunk_id({"page_content": text, "metadata": row}) == chunk_id
+                    ):
+                        protected.remove(chunk_id)
         if protected:
+            names = ", ".join(sorted({published_ocr[chunk_id] for chunk_id in protected}))
             raise ValueError(
-                f"Không xác minh được nguồn frame OCR đã xuất bản cho video {', '.join(protected)}. "
+                f"Không xác minh được nguồn frame OCR đã xuất bản cho video {names}. "
                 "Giữ corpus cũ và tạo lại OCR khi xây dựng lại chỉ mục theo hướng dẫn."
             )
 
@@ -338,7 +356,6 @@ class DataPipeline:
             raise ValueError(f"Thiếu URL video trong metadata của playlist {playlist_id}: {sorted(unknown)}")
         changed = {}
         staged = []
-        backfill = set()
         for filename, path in transcripts.items():
             digest = digests[filename]
             chunks = sources.get(filename, [])
@@ -355,8 +372,6 @@ class DataPipeline:
                 if not text:
                     raise ValueError(f"Transcript không có nội dung hợp lệ: {path}")
                 staged.extend(chunks)
-                if not any(row.get("ocr_content") for row in old.values()):
-                    backfill.add(filename)
             else:
                 changed[path] = digest
 
@@ -378,7 +393,11 @@ class DataPipeline:
             if changed:
                 staged.extend(self.step3_chunk(folder_name, playlist_id, video_urls, loader, changed, chunks_file))
             chunks_file.write_text(json.dumps(staged, ensure_ascii=False, indent=4), encoding="utf-8")
-            visual_ids = affected if skip_visual else affected | backfill
+            visual_ids = affected
+            if not affected and not skip_visual:
+                visual_ids = {
+                    name for name in sources if not any(row.get("ocr_content") for row in indexed[name].values())
+                }
             requested = {}
             extract_ids = set()
             for name in visual_ids:
@@ -409,7 +428,7 @@ class DataPipeline:
             if requested:
                 frame_times.update(downloader.get_frame_times(folder_name, requested))
             self.step7_combine(folder_name, chunks_file, frame_times)
-            self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests, published_ocr)
+            self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests, published_ocr, affected)
 
     def run_from_config(self, skip_transcript=False, skip_visual=False, force_preprocess=False) -> int:
         """Chạy các playlist đã bật và trả về mã thoát cho CLI."""

@@ -769,7 +769,11 @@ def test_cli_keeps_exact_ocr_when_replacement_is_partial_or_misattributed(
     assert db.get(include=["documents", "metadatas"]) == old_rows
 
     write_json(extraction / "video.json", complete)
-    assert run_cli(monkeypatch, *(("--skip-transcript",) if replay else ())) == (0 if replay else 1)
+    assert run_cli(monkeypatch, *(("--skip-transcript",) if replay else ())) == 0
+    current = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
+    assert ("tamthoi" if replay else "capnhat") in current["documents"]
+    assert ("capnhat" if replay else "tamthoi") not in current["documents"]
+    assert f"{OCR_TEXT}\n---\nCông thức đạo hàm." in [row.get("ocr_content") for row in current["metadatas"]]
 
 
 @pytest.mark.parametrize(("start", "end"), [
@@ -794,7 +798,7 @@ def test_cli_refuses_moving_published_ocr_without_frame_proof(monkeypatch, tmp_p
     assert db.get(include=["documents", "metadatas"]) == old_rows
 
 
-def test_cli_refuses_to_copy_legacy_ocr_on_exact_span_edit(monkeypatch, refresh_corpus):
+def test_cli_refuses_to_copy_legacy_ocr_on_exact_span_edit(monkeypatch, tmp_path, refresh_corpus):
     from langchain_core.documents import Document
 
     db = refresh_corpus.db
@@ -804,6 +808,8 @@ def test_cli_refuses_to_copy_legacy_ocr_on_exact_span_edit(monkeypatch, refresh_
     })], ids=["video_0"])
     previous = db.get(include=["documents", "metadatas"])
     artifact = refresh_corpus.artifact.read_bytes()
+    extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
+    write_json(extraction / "video.json", [ocr_frame(2)])
     write_transcript(refresh_corpus.data_root, "capnhat")
 
     assert run_cli(monkeypatch) == 1
@@ -816,6 +822,7 @@ def test_cli_refuses_to_copy_legacy_ocr_on_exact_span_edit(monkeypatch, refresh_
     (True, "000120.webp", True),
     (True, "000121.webp", False),
     (True, "invalid.webp", False),
+    (True, "partial", False),
     (True, None, False),
 ])
 def test_ocr_processor_uses_only_verified_frame_times(monkeypatch, tmp_path, timed, frame_name, expect_ocr):
@@ -824,12 +831,16 @@ def test_ocr_processor_uses_only_verified_frame_times(monkeypatch, tmp_path, tim
     root = tmp_path / "keyframes"
     video = root / FOLDER / "video"
     video.mkdir(parents=True)
-    if frame_name:
+    if frame_name and frame_name != "partial":
         (video / frame_name).touch()
+    if frame_name == "partial":
+        (video / "000120.webp").touch()
     unscoped = video.with_name("01 - Bài học")
     unscoped.mkdir()
     (unscoped / "000120.webp").touch()
     frame_times = {"video": {120: 5.0}} if timed else {}
+    if frame_name == "partial":
+        frame_times["video"][240] = 10.0
     output = tmp_path / "ocr"
     processor = OCRProcessor(output_root=str(output), use_llm=False)
     monkeypatch.setattr(processor, "process_image", lambda path: OCR_TEXT)
@@ -841,6 +852,66 @@ def test_ocr_processor_uses_only_verified_frame_times(monkeypatch, tmp_path, tim
         assert not (output / FOLDER / "01 - Bài học.json").exists()
     else:
         assert not list((output / FOLDER).glob("*.json"))
+
+
+def test_keyframe_extraction_retries_only_missing_scene_samples(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "cv2", ModuleType("cv2"))
+    extractor_module = runpy.run_module("src.data_pipeline.data_loader.keyframe_extractor")
+
+    videos = tmp_path / "videos"
+    videos.mkdir()
+    (videos / "video.mp4").touch()
+    scenes = tmp_path / "scenes"
+    write_json(scenes / FOLDER / "video.json", {"scenes": [[0, 40], [40, 80]]})
+    extractor = extractor_module["KeyframeExtractor"](output_root=str(tmp_path / "keyframes"))
+    timestamps = {"video": {20: 1.0, 60: 3.0}}
+    calls = []
+
+    def probe(folder, requested, *, require_constant_spacing):
+        assert requested == {"video": {20, 60}}
+        assert require_constant_spacing
+        return timestamps
+
+    def extract(video_path, indices, output_dir):
+        calls.append(indices)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        index = min(indices)
+        (output_dir / f"{index:06d}.webp").touch()
+        return 1
+
+    monkeypatch.setattr(extractor, "extract_keyframes", extract)
+    args = (videos, scenes, FOLDER, {"video"}, SimpleNamespace(get_frame_times=probe))
+    assert extractor.process_playlist(*args) == {}
+    assert extractor.process_playlist(*args) == timestamps
+    assert extractor.process_playlist(*args) == timestamps
+    assert calls == [{20, 60}, {60}]
+
+
+@pytest.mark.parametrize("damage", ["omitted", "reordered", "malformed"])
+def test_spellcheck_keeps_original_batch_when_caption_timing_changes(monkeypatch, damage):
+    from src.data_pipeline.data_loader import llm_utils
+
+    lines = [f"0:00:{second:02d} - 0:00:{second + 1:02d}, cach viet" for second in range(22)]
+
+    def correct(batch):
+        corrected = batch.replace("cach viet", "cách viết").splitlines()
+        if len(corrected) == 20:
+            if damage == "omitted":
+                corrected.pop()
+            elif damage == "reordered":
+                corrected.reverse()
+            else:
+                corrected[-1] = "cách viết"
+        return "\n".join(corrected)
+
+    fetchers = ModuleType("src.data_pipeline.data_loader.youtube_fetchers")
+    for name in ("TranscriptWhisperFetcher", "normalize_whisper_segments", "segments_to_txt_with_timestamp", "save_json"):
+        setattr(fetchers, name, None)
+    monkeypatch.setitem(sys.modules, fetchers.__name__, fetchers)
+    monkeypatch.setattr(llm_utils, "correct_transcript_spelling", correct)
+    preprocess = runpy.run_module("src.data_pipeline.data_loader.preprocess")
+    result = preprocess["LLMSpellChecker"]().correct_text("\n".join(lines))
+    assert result.splitlines() == lines[:20] + [line.replace("cach viet", "cách viết") for line in lines[20:]]
 
 
 @pytest.mark.parametrize(("ticks", "expected"), [([0, 40, 80], 0.08), ([0, 40, 95], 0.095)])
@@ -996,13 +1067,14 @@ def test_cli_validates_ocr_timing_and_coverage(monkeypatch, tmp_path, refresh_co
         assert artifact.read_bytes() == before
 
 
-@pytest.mark.parametrize("edited", [False, True])
-def test_cli_backfills_only_unenriched_video(monkeypatch, tmp_path, refresh_corpus, edited):
+@pytest.mark.parametrize(("edited", "neighbor_enriched"), [(False, True), (True, False)])
+def test_full_visual_run_scopes_ocr_to_affected_sources(monkeypatch, tmp_path, refresh_corpus, edited, neighbor_enriched):
     package = "src.data_pipeline.data_loader"
     extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
-    write_json(extraction / "neighbor.json", [ocr_frame(2)])
-    write_transcript(refresh_corpus.data_root, "cungdanhsachmoi", filename="neighbor")
-    assert run_cli(monkeypatch) == 0
+    if neighbor_enriched:
+        write_json(extraction / "neighbor.json", [ocr_frame(2)])
+        write_transcript(refresh_corpus.data_root, "cungdanhsachmoi", filename="neighbor")
+        assert run_cli(monkeypatch) == 0
     neighbor_before = refresh_corpus.db.get(where={"filename": "neighbor"}, include=["metadatas"])
     monkeypatch.setattr(sys.modules[f"{package}.scene_detector"], "SceneDetector",
                         lambda **kwargs: SimpleNamespace(process_playlist=lambda *args: None))

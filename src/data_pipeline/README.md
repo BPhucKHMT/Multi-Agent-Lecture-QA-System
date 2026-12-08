@@ -69,11 +69,12 @@ tương ứng. Viết mỗi đoạn trên một dòng theo định dạng `H:MM:
 `--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế. Giữ tệp
 `<video_id>.mp4` và OCR `<video_id>.json` với chỉ số frame. Pipeline dùng `ffprobe` để đối chiếu
 mốc trình chiếu của các frame OCR được yêu cầu. Trích xuất keyframe yêu cầu nhịp frame cố định.
-Lần chạy có xử lý hình ảnh bổ sung OCR cho các video chưa có OCR đã index, kể cả khi transcript
-giữ nguyên. Với `--skip-visual`, video không đổi giữ nguyên chunk mà không đọc video. Pipeline có
+Nếu transcript không đổi, lệnh chạy đầy đủ vẫn có thể bổ sung OCR cho các video đã index transcript
+nhưng chưa có OCR. Với `--skip-visual`, video không đổi giữ nguyên chunk mà không đọc video. Pipeline có
 thể tiếp tục lần chạy gián đoạn nếu xác minh được đúng các chunk thay thế đã index. Nếu lần chạy
-cần xóa chunk đã có OCR mà chưa xác minh được bản thay thế, pipeline giữ corpus cũ và yêu cầu
-tạo lại OCR trong chỉ mục mới.
+cần xóa chunk đã có OCR, bản thay thế phải tái tạo đúng nội dung OCR đã xác minh cho cùng video và
+khoảng thời gian. Nếu thiếu bằng chứng đối chiếu, pipeline giữ corpus cũ và yêu cầu tạo lại OCR
+trong chỉ mục mới.
 
 Nếu thiếu dữ liệu OCR đã xác minh, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR trước
 khi thay chỉ mục. Với dữ liệu cũ chỉ có tên bài học, giữ các tệp cũ và chọn thư mục trống cho
@@ -83,7 +84,7 @@ video theo ID, đọc mốc trình chiếu từ đúng tệp và tạo lại key
 
 - Pipeline lấy ID playlist từ `metadata.json` do crawler ghi. Pipeline chỉ bỏ qua chia chunk khi
   SHA-256 của transcript khớp và artifact của strategy đang dùng chứa cùng tập ID chunk với Chroma.
-  Pipeline đọc hoặc tạo OCR cho video cần tạo lại chunk và, khi bật xử lý hình ảnh, cho video chưa có OCR.
+  Khi có transcript cần cập nhật, pipeline chỉ đọc hoặc tạo OCR cho các video cần tạo lại chunk.
 - Pipeline dừng nếu không xác minh được playlist sở hữu dữ liệu đã xuất bản hoặc nếu video dùng chung
   còn phiên bản khác trong một playlist khác. Khôi phục các transcript đã xử lý còn thiếu và đối chiếu
   bản transcript của video dùng chung ở các playlist liên quan. Nếu cần xây dựng lại, trước tiên giữ

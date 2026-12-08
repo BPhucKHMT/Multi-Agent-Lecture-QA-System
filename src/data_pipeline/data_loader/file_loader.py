@@ -2,13 +2,13 @@ from typing import List, Union
 import glob
 import json
 import os
-import re
 from tqdm import tqdm
 import multiprocessing
 
 
 from dotenv import load_dotenv
 
+from src.data_pipeline.data_loader.utils import CAPTION_LINE
 from src.storage.vectorstore import VectorDB # để kiểm tra các file đã chunk chưa
 from src.shared.config import get_path
 from src.retrieval.text_splitters.chunker import TranscriptChunker, timestamp_to_seconds
@@ -55,7 +55,7 @@ def parse_transcript(file_path: str) -> tuple[str, list[dict], str]:
             line = line.strip()
             if not line or "[âm nhạc]" in line.lower():
                 continue
-            match = re.fullmatch(r"(\d+:[0-5]?\d:[0-5]?\d)\s*-\s*(\d+:[0-5]?\d:[0-5]?\d),\s*(\S.*)", line)
+            match = CAPTION_LINE.fullmatch(line)
             if not match:
                 raise ValueError(f"Transcript sai định dạng tại {file_path}:{line_number}")
             start, end, text = match.groups()
