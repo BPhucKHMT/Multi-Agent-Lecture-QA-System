@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block.fence import make_fence_rule
@@ -80,6 +81,37 @@ def _extract_tutor_json_payload(raw):
 _CITATION_PATTERN = re.compile(r"\[([0-9]+)\]")
 _DOLLAR_RUN = re.compile(r"\$+")
 _AUTOLINK_PREFIX = re.compile(r"https?://|www\.", re.IGNORECASE | re.ASCII)
+_AUTOLINK_SPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+_AUTOLINK_TRAILING = "!\"')*,.:;?]_~"
+_AUTOLINK_ENTITY = re.compile(r"&[A-Za-z]+;")
+
+
+def _autolink_path_end(text: str, start: int, limit: int) -> int:
+    end = start
+    opening_parens = closing_parens = 0
+    pos = start
+    while pos < limit:
+        char = text[pos]
+        if char in _AUTOLINK_SPACE or char == "<":
+            break
+        if char == "]" and pos + 1 < limit and text[pos + 1] in "([":
+            break
+        if char == "&" and (entity := _AUTOLINK_ENTITY.match(text, pos, limit)):
+            pos = entity.end()
+            continue
+        if char == "(":
+            opening_parens += 1
+        if char == ")":
+            closing_parens += 1
+            if closing_parens <= opening_parens:
+                end = pos + 1
+        elif char not in _AUTOLINK_TRAILING:
+            end = pos + 1
+        pos += 1
+    return end
 
 
 def _inline_autolink(state: StateInline, silent: bool) -> bool:
@@ -88,19 +120,33 @@ def _inline_autolink(state: StateInline, silent: bool) -> bool:
     if prefix is None or state.linkLevel:
         return False
     previous = state.src[start - 1] if start else ""
-    scheme = ""
     if prefix[0].lower() == "www.":
-        if previous and previous not in " \t\n(*_[]~":
+        if prefix.end() == state.posMax or (previous and previous not in " \t\n(*_[]~"):
             return False
-        scheme = "http://"
-    elif previous.isascii() and previous.isalpha():
-        return False
-    link = state.md.linkify.match_at_start(scheme + state.src[start:state.posMax])
-    if link is None:
+        domain_start = start
+    else:
+        if (previous.isascii() and previous.isalpha()) or prefix.end() == state.posMax:
+            return False
+        domain_start = prefix.end()
+        first = state.src[domain_start]
+        if first in _AUTOLINK_SPACE or unicodedata.category(first)[0] in "PS" or ord(first) < 32 or first == "\x7f":
+            return False
+    domain_end = domain_start
+    while domain_end < state.posMax:
+        char = state.src[domain_end]
+        if char in _AUTOLINK_SPACE or (char not in "-._" and unicodedata.category(char)[0] in "PS"):
+            break
+        domain_end += 1
+    end = _autolink_path_end(state.src, domain_end, state.posMax)
+    domain = state.src[domain_start:domain_end]
+    if end == domain_end:
+        domain = domain.rstrip("._")
+        end = domain_start + len(domain)
+    if not domain or any("_" in label for label in domain.rsplit(".", 2)[-2:]):
         return False
     if not silent:
         state.push("autolink_literal", "a", 0)
-    state.pos += link.last_index - len(scheme)
+    state.pos = end
     return True
 
 

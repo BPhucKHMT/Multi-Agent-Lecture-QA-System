@@ -1,5 +1,6 @@
 import { apiClient, authenticatedFetch } from "./client";
 import { findCitationMarkers, normalizeSourceUrl } from "../utils/citation";
+import { normalizeDisplayText, visibleText } from "../utils/visibleText";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
@@ -40,20 +41,14 @@ function isMathData(value: unknown): value is MathData {
     && typeof value.verification.details === "string";
 }
 
-const VISIBLE_WHITESPACE = /[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
-
-function visibleText(value: string): string {
-  return value.replace(/[\u200b\u2060]/g, "").normalize("NFC").replace(VISIBLE_WHITESPACE, " ").replace(/^ | $/g, "");
-}
-
 function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
   if (!isRecord(value) || typeof value.question !== "string" || !isStringArray(value.options)) return;
-  const question = visibleText(value.question);
-  if (!question) return;
+  if (!visibleText(value.question)) return;
   const { question_type: kind, correct_answer: inputAnswer, video_url = "", timestamp = "" } = value;
   if (kind !== undefined && !["multiple_choice", "true_false", "short_answer"].includes(kind as string)) return;
-  const options = value.options.map(visibleText);
-  if (kind !== "short_answer" && (!options.length || !options.every(Boolean) || new Set(options).size !== options.length)) return;
+  const visibleOptions = value.options.map(visibleText);
+  if (kind !== "short_answer" && (!visibleOptions.length || !visibleOptions.every(Boolean)
+    || new Set(visibleOptions).size !== visibleOptions.length)) return;
   if (typeof video_url !== "string" || typeof timestamp !== "string") return;
   const url = normalizeSourceUrl(video_url);
   const time = timestamp.replace(/^[\t-\r ]+|[\t-\r ]+$/g, "");
@@ -61,12 +56,15 @@ function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
   if (time && !/^(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]$/.test(time)) return;
   if (["explanation", "video_title"].some((key) => value[key] !== undefined && typeof value[key] !== "string")) return;
 
-  const normalized = { ...value, question, options, video_url: url, timestamp: time };
+  const normalized = {
+    ...value, question: normalizeDisplayText(value.question), options: value.options.map(normalizeDisplayText),
+    video_url: url, timestamp: time,
+  };
   if (inputAnswer === undefined) return normalized;
   if (typeof inputAnswer !== "string") return;
   const answer = visibleText(inputAnswer);
-  if (answer && (kind === "short_answer" || options.includes(answer))) {
-    return { ...normalized, correct_answer: answer };
+  if (answer && (kind === "short_answer" || visibleOptions.includes(answer))) {
+    return { ...normalized, correct_answer: normalizeDisplayText(inputAnswer) };
   }
 }
 

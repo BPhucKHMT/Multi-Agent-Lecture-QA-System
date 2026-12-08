@@ -19,7 +19,7 @@ from src.generation.llm_model import get_llm
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
-from src.rag_core.utils import normalize_source_url, normalize_visible_text
+from src.rag_core.utils import normalize_display_text, normalize_source_url, normalize_visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -87,24 +87,27 @@ def normalize_quiz_question(question: object) -> dict | None:
     prompt = question.get("question")
     kind = question.get("question_type", "multiple_choice")
     options = question.get("options")
-    if not isinstance(prompt, str) or not (prompt := normalize_visible_text(prompt)):
+    if not isinstance(prompt, str) or not normalize_visible_text(prompt):
         return None
     if kind not in ("multiple_choice", "true_false", "short_answer"):
         return None
     if not isinstance(options, list) or not all(isinstance(option, str) for option in options):
         return None
-    options = [normalize_visible_text(option) for option in options]
-    if kind != "short_answer" and (not options or not all(options) or len(set(options)) != len(options)):
+    visible_options = [normalize_visible_text(option) for option in options]
+    if kind != "short_answer" and (not visible_options or not all(visible_options) or len(set(visible_options)) != len(visible_options)):
         return None
-    normalized = {**question, "question": prompt, "options": options}
+    normalized = {
+        **question, "question": normalize_display_text(prompt),
+        "options": [normalize_display_text(option) for option in options],
+    }
     if "correct_answer" in question:
         answer = question["correct_answer"]
         if not isinstance(answer, str):
             return None
-        answer = normalize_visible_text(answer)
-        if not answer or (kind != "short_answer" and answer not in options):
+        key = normalize_visible_text(answer)
+        if not key or (kind != "short_answer" and key not in visible_options):
             return None
-        normalized["correct_answer"] = answer
+        normalized["correct_answer"] = normalize_display_text(answer)
     if any(key in question and not isinstance(question[key], str) for key in ("explanation", "video_title")):
         return None
     url, timestamp = question.get("video_url", ""), question.get("timestamp", "")
@@ -121,17 +124,20 @@ def normalize_quiz_question(question: object) -> dict | None:
 def _canonical_correct_answer(options: list[str], answer: object) -> Optional[str]:
     if not isinstance(answer, str):
         return None
-    answer = normalize_visible_text(answer)
-    if answer in options:
+    answer_key = normalize_visible_text(answer)
+    if not answer_key:
+        return None
+    visible_options = [(option, normalize_visible_text(option)) for option in options]
+    if any(key == answer_key for _, key in visible_options):
         return answer
 
-    normalized = answer.casefold()
+    normalized = answer_key.casefold()
     matches = []
-    for option in options:
-        if option.casefold() == normalized:
+    for option, key in visible_options:
+        if key.casefold() == normalized:
             matches.append(option)
             continue
-        labeled = re.match(r"^\s*([A-Za-z])[.)]\s*(.+?)\s*$", option)
+        labeled = re.match(r"^([A-Za-z])[.)]\s*(.+)$", key)
         if labeled and normalized in {
             labeled.group(1).casefold(), labeled.group(2).strip().casefold()
         }:
@@ -407,7 +413,6 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             if question_type != "short_answer":
                 if not all(isinstance(option, str) for option in options):
                     raise ValueError("Lựa chọn phải có nội dung văn bản")
-                options = [normalize_visible_text(option) for option in options]
                 correct_answer = _canonical_correct_answer(
                     options, question.get("correct_answer")
                 )
@@ -421,7 +426,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             if question is None:
                 raise ValueError("Câu hỏi, lựa chọn hoặc nguồn quiz không hợp lệ")
             text_parts.append(f"**Câu {index}:** {question['question']}\n")
-            text_parts.extend(f"- {option}\n" for option in options)
+            text_parts.extend(f"- {option}\n" for option in question["options"])
 
             display_title = question.get("video_title") or "bài giảng"
             timestamp = question["timestamp"]

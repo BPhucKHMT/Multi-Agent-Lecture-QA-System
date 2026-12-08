@@ -10,15 +10,20 @@ _VISIBLE_WHITESPACE = re.compile(
     r"[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a"
     r"\u2028\u2029\u202f\u205f\u3000\ufeff]+"
 )
+_BIDI_CONTROLS = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _URL_WHITESPACE_OR_CONTROL = re.compile(
     r"[\\\x00-\x20\x7f-\x9f\u00a0\u1680\u2000-\u200b"
     r"\u2028\u2029\u202f\u205f\u3000\ufeff]"
 )
 
 
-def normalize_visible_text(value: str) -> str:
+def normalize_display_text(value: str) -> str:
     text = unicodedata.normalize("NFC", value.replace("\u200b", "").replace("\u2060", ""))
     return _VISIBLE_WHITESPACE.sub(" ", text).strip(" ")
+
+
+def normalize_visible_text(value: str) -> str:
+    return normalize_display_text(_BIDI_CONTROLS.sub("", value))
 
 
 def normalize_source_url(value: str) -> str | None:

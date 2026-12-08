@@ -2,9 +2,15 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, Info, ExternalLink, RotateCcw } from "lucide-react";
 import type { QuizQuestion } from "../../types/rag";
+import { visibleText } from "../../lib/utils/visibleText";
 
 interface QuizComponentProps {
   questions: QuizQuestion[];
+}
+
+function matchesAnswer(option: string | undefined, answer: string | undefined): boolean {
+  const key = visibleText(answer ?? "");
+  return Boolean(key && visibleText(option ?? "") === key);
 }
 
 export default function QuizComponent({ questions }: QuizComponentProps) {
@@ -30,13 +36,12 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
   };
 
   const gradableQuestions = questions.filter(
-    (question) => question.question_type !== "short_answer" && Boolean(question.correct_answer),
+    (question) => question.question_type !== "short_answer" && Boolean(visibleText(question.correct_answer ?? "")),
   );
   const score = questions.reduce((total, question, questionIndex) => (
     total + (
       question.question_type !== "short_answer"
-      && question.correct_answer
-      && answers[questionIndex] === question.correct_answer
+      && matchesAnswer(answers[questionIndex], question.correct_answer)
         ? 1
         : 0
     )
@@ -70,9 +75,9 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
       <div className="space-y-8">
         {questions.map((q, qIndex) => {
           const questionType = q.question_type ?? "multiple_choice";
-          const hasAnswer = Boolean(q.correct_answer);
+          const hasAnswer = Boolean(visibleText(q.correct_answer ?? ""));
           const selectedAnswer = answers[qIndex];
-          const isCorrect = hasAnswer && selectedAnswer === q.correct_answer;
+          const isCorrect = matchesAnswer(selectedAnswer, q.correct_answer);
           const isRevealed = questionType === "short_answer"
             ? Boolean(revealedAnswers[qIndex])
             : Boolean(selectedAnswer);
@@ -99,11 +104,11 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                   {!revealedAnswers[qIndex] && (
                     <button
                       type="button"
-                      disabled={!selectedAnswer?.trim()}
+                      disabled={!visibleText(selectedAnswer ?? "")}
                       onClick={() => handleRevealAnswer(qIndex)}
                       className="min-h-10 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {q.correct_answer ? "Xem đáp án tham khảo" : "Ghi nhận câu trả lời"}
+                      {hasAnswer ? "Xem đáp án tham khảo" : "Ghi nhận câu trả lời"}
                     </button>
                   )}
                 </div>
@@ -111,7 +116,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {(q.options ?? []).map((option, oIndex) => {
                     const isOptionSelected = selectedAnswer === option;
-                    const isOptionCorrect = hasAnswer && option === q.correct_answer;
+                    const isOptionCorrect = matchesAnswer(option, q.correct_answer);
                     let stateStyle = "border-slate-200 bg-white hover:border-teal-300 hover:bg-teal-50/30";
                     if (selectedAnswer) {
                       if (isOptionCorrect) {
@@ -168,7 +173,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               <p className="text-[12.5px] font-bold text-blue-800">
                                 Đã ghi nhận câu trả lời; không tự chấm câu trả lời ngắn.
                               </p>
-                              {q.correct_answer && (
+                              {hasAnswer && (
                                 <p className="text-[13px] leading-relaxed text-slate-700">
                                   Đáp án tham khảo: {q.correct_answer}
                                 </p>

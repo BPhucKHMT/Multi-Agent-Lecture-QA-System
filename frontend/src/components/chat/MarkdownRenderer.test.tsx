@@ -15,3 +15,14 @@ it.each(["metadata", "context"])("renders literal dollar prose and a citation fr
   expect(html).toContain('<a href="https://example.test/items%5B42%5D/details"');
   expect(html.match(/class="katex"/g)).toHaveLength(1);
 });
+
+it("links only the parsed prose marker beside an authored pseudo-link and escaped markers", () => {
+  const url = "https://example.test/video?price=$5";
+  const text = "> \\[0] và &#91;0]\n> rồi đọc [0]. [Tài liệu khác](cite:0)";
+  const response = normalizeRagResponse({ type: "rag", text, video_url: [url] });
+  const html = renderToStaticMarkup(<MarkdownRenderer content={text} response={response} />);
+
+  expect(html).toContain("[0] và [0]");
+  expect(html).toContain('rồi đọc <a href="https://example.test/video?price=$5" target="_blank" rel="noreferrer">[0]</a>');
+  expect(html).toContain('<a href="" target="_blank" rel="noreferrer">Tài liệu khác</a>');
+});

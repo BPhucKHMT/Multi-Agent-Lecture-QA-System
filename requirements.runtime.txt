@@ -51,7 +51,7 @@ hf_transfer==0.1.9
 einops==0.8.1
 
 # Text processing & utilities
-markdown-it-py[linkify]==4.2.0
+markdown-it-py==4.2.0
 pyvi==0.1.1
 language_tool_python==2.9.4
 tqdm==4.67.1

@@ -1,4 +1,5 @@
-import type { Nodes } from "mdast";
+import type { Link, Nodes, Root, Text } from "mdast";
+import { decodeString } from "micromark-util-decode-string";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
@@ -7,28 +8,71 @@ import { timestampToSeconds } from "./timestamp";
 
 const citationMarkdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 const CITATION_TOKENS = /\\[\\\[\]]|\[([0-9]+)\]/g;
+const DISPLAY_MARKER = /\[[0-9]+\]/g;
 type CitationMarker = { index: number; marker: string; offset: number };
+
+function markersInText(node: Text, source: string): CitationMarker[] {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  if (start === undefined || end === undefined) return [];
+  return Array.from(source.slice(start, end).matchAll(CITATION_TOKENS))
+    .filter((match) => match[1] !== undefined)
+    .map((match) => ({ index: Number(match[1]), marker: match[0], offset: start + match.index }));
+}
+
+function visitCitationText(node: Nodes, visit: (node: Text) => (Text | Link)[] | void): void {
+  if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
+  const children: Nodes[] = node.children;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.type !== "text") {
+      visitCitationText(child, visit);
+      continue;
+    }
+    const replacement = visit(child);
+    if (replacement) {
+      children.splice(i, 1, ...replacement);
+      i += replacement.length - 1;
+    }
+  }
+}
 
 export function findCitationMarkers(text: string): CitationMarker[] {
   const root = citationMarkdown.parse(text);
   const matches: CitationMarker[] = [];
-  function visit(node: Nodes): void {
-    if (node.type === "link" || node.type === "linkReference") return;
-    if (node.type === "text") {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (start === undefined || end === undefined) return;
-      for (const match of text.slice(start, end).matchAll(CITATION_TOKENS)) {
-        if (match[1] !== undefined) {
-          matches.push({ index: Number(match[1]), marker: match[0], offset: start + match.index });
-        }
-      }
-    } else if ("children" in node) {
-      node.children.forEach(visit);
-    }
-  }
-  visit(root);
+  visitCitationText(root, (node) => { matches.push(...markersInText(node, text)); });
   return matches;
+}
+
+export function linkCitationMarkers(citations: CitationItem[]) {
+  const urls = new Map(citations.map(({ index, video_url }) => [index, video_url]));
+  return (tree: Root, file: { value: string | Uint8Array }) => {
+    if (!urls.size || typeof file.value !== "string") return;
+    const source = file.value;
+    visitCitationText(tree, (node) => {
+      const display = node.value.matchAll(DISPLAY_MARKER);
+      const parts: (Text | Link)[] = [];
+      let sourceOffset = node.position?.start.offset ?? 0;
+      let displayOffset = 0;
+      for (const { index, marker, offset } of markersInText(node, source)) {
+        for (const _ of decodeString(source.slice(sourceOffset, offset)).matchAll(DISPLAY_MARKER)) {
+          display.next();
+        }
+        const match = display.next().value;
+        if (match?.[0] !== marker) return;
+        sourceOffset = offset + marker.length;
+        const url = urls.get(index);
+        if (!url) continue;
+        parts.push({ type: "text", value: node.value.slice(displayOffset, match.index) });
+        parts.push({ type: "link", url, children: [{ type: "text", value: `[${index}]` }] });
+        displayOffset = match.index + marker.length;
+      }
+      if (parts.length) {
+        parts.push({ type: "text", value: node.value.slice(displayOffset) });
+        return parts;
+      }
+    });
+  };
 }
 
 function uniqueCitationMarkers(text: string) {

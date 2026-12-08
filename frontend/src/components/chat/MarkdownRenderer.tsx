@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
-import { buildCitationItems, buildCitationItemsFromContext, findCitationMarkers } from '../../lib/utils/citation';
+import { buildCitationItems, buildCitationItemsFromContext, linkCitationMarkers } from '../../lib/utils/citation';
 import type { RagResponse } from '../../types/rag';
 
 type MarkdownRendererProps = {
@@ -119,34 +119,6 @@ export default function MarkdownRenderer({
   isStreaming = false
 }: MarkdownRendererProps) {
 
-  const processedContent = useMemo(() => {
-    if (!content) return "";
-    
-    // Tìm tất cả các trích dẫn [n]
-    const matches = findCitationMarkers(content);
-    if (matches.length === 0) return content;
-
-    // Lấy danh sách citation items để có URL thật
-    const citationItems = response 
-      ? buildCitationItems(content, response) 
-      : (tempContext && tempContext.length > 0 ? buildCitationItemsFromContext(content, tempContext) : []);
-
-    let result = content;
-    // Duyệt ngược từ cuối lên để tránh làm lệch index khi replace
-    for (let i = matches.length - 1; i >= 0; i--) {
-      const { index, marker, offset } = matches[i];
-      const citation = citationItems.find(c => c.index === index);
-      
-      if (citation && citation.video_url) {
-        result = result.substring(0, offset) +
-                 `[\\[${index}\\]](cite:${index})` +
-                 result.substring(offset + marker.length);
-      }
-    }
-    return result;
-  }, [content, response, tempContext]);
-
-  // Vẫn cần danh sách citations cho CitationList hoặc logic khác nếu cần
   const citations = useMemo(() => {
     if (response) return buildCitationItems(content, response);
     if (tempContext && tempContext.length > 0) return buildCitationItemsFromContext(content, tempContext);
@@ -155,7 +127,7 @@ export default function MarkdownRenderer({
 
 
   const displayContent = useMemo(() => {
-    let fixed = processedContent;
+    let fixed = content;
     const codeBlockMatches = fixed.match(/```/g) || [];
     if (codeBlockMatches.length % 2 !== 0) {
       fixed += "\n```";
@@ -165,7 +137,7 @@ export default function MarkdownRenderer({
        fixed += "**";
     }
     return fixed;
-  }, [processedContent]);
+  }, [content]);
 
   return (
     <div className="relative min-w-0 max-w-full overflow-hidden">
@@ -182,14 +154,8 @@ export default function MarkdownRenderer({
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto
       break-words ${className}`}>
       <ReactMarkdown 
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkGfm, remarkMath, [linkCitationMarkers, citations]]}
         rehypePlugins={[rehypeKatex]}
-        urlTransform={(url, key) => {
-          const citation = key === "href" && /^cite:([0-9]+)$/.exec(url);
-          return citation
-            ? citations.find(({ index }) => index === Number(citation[1]))?.video_url ?? ""
-            : defaultUrlTransform(url);
-        }}
         components={{
           code({ className, children, ...props }) {
             const match = /language-(\w+)/.exec(className || '');
