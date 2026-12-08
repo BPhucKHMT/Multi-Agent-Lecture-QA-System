@@ -149,6 +149,8 @@ Chạy data pipeline khi cần cập nhật dữ liệu:
 python -m src.data_pipeline.pipeline
 ```
 
+Khi sửa chính tả thất bại, `--force-refetch` chỉ ghi bản dự phòng nếu chưa có transcript đã xử lý. Nếu bản đã xử lý không dùng được, API tóm tắt dùng bản gốc cùng mã video khi có. Lần làm mới thành công sẽ thay thế bản đã xử lý bằng một thao tác ghi nguyên tử.
+
 Compile nhanh module AI:
 
 ```powershell

@@ -8,6 +8,7 @@ import logging
 import os
 import re
 from collections import OrderedDict
+from glob import escape
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage
@@ -20,8 +21,13 @@ logger = logging.getLogger(__name__)
 # Cache dự phòng, giới hạn số phiên bản tóm tắt trong mỗi tiến trình.
 _SUMMARY_CACHE_LOCAL_MAX_ENTRIES = 128
 _summary_cache_local: OrderedDict[str, str] = OrderedDict()
+_HOUR = r"(?:0|[1-9][0-9]*)"
+_TIME_PART = r"[0-5][0-9]"
+_TIME = rf"{_HOUR}:{_TIME_PART}:{_TIME_PART}"
+_TIME_PREFIX = rf"{_HOUR}:(?:{_TIME_PART}:)?(?:[0-5][0-9]?)?"
 _TIMESTAMP_ONLY_LINE = re.compile(
-    r"^[ \t]*\d+:\d*(?::\d*)?(?:[ \t]*-(?:[ \t]*\d+(?::\d*(?::\d*)?)?)?)?[ \t]*(?:,[ \t]*)?$",
+    rf"^[ \t]*(?![1-9][0-9]*:[1-9][0-9]*[ \t]*$)"
+    rf"(?:{_TIME_PREFIX}|{_TIME}[ \t]*-(?:[ \t]*(?:{_HOUR}|{_TIME_PREFIX}|{_TIME}[ \t]*,))?)[ \t]*$",
     re.MULTILINE,
 )
 
@@ -62,21 +68,12 @@ Trả về đúng cấu trúc Markdown sau (dùng ## cho heading, - cho bullet, 
 """
 
 
-def _has_exact_name(candidate: Path) -> bool:
-    if not os.path.lexists(candidate):
-        return False
-    try:
-        with os.scandir(candidate.parent) as siblings:
-            return any(entry.name == candidate.name for entry in siblings)
-    except (FileNotFoundError, NotADirectoryError, PermissionError):
-        return False
-
-
 def _load_transcript(video_id: str) -> tuple[str, str] | None:
     """Đọc văn bản và tính mã phiên bản từ cùng nội dung tệp."""
     filename = f"{video_id}.txt"
     if Path(filename).name != filename:
         return None
+    pattern = f"{escape(video_id)}.[t]xt"
 
     data_root = Path(os.getenv("PUQ_DATA_DIR", "artifacts/data"))
     if not data_root.is_dir():
@@ -84,14 +81,15 @@ def _load_transcript(video_id: str) -> tuple[str, str] | None:
         return None
 
     course_dirs = [path for path in data_root.iterdir() if path.is_dir()]
-    for folder, courses in (
-        ("processed_transcripts", reversed(course_dirs)),
-        ("transcripts", course_dirs),
+    for folder, courses, match_index in (
+        ("processed_transcripts", reversed(course_dirs), -1),
+        ("transcripts", course_dirs, 0),
     ):
         for course_dir in courses:
-            candidate = course_dir / folder / filename
-            if not _has_exact_name(candidate):
+            matches = [path for path in (course_dir / folder).glob(pattern) if path.stem == video_id]
+            if not matches:
                 continue
+            candidate = matches[match_index]
             try:
                 transcript_bytes = candidate.read_bytes()
                 transcript_text = transcript_bytes.decode("utf-8")

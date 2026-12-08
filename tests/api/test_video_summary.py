@@ -1,5 +1,6 @@
 import os
 from collections import OrderedDict
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -204,7 +205,16 @@ def test_summary_selects_processed_then_raw_and_reports_missing(
 @pytest.mark.parametrize(
     ("content", "usable"),
     [(TIMESTAMP_HEADER[:end], False) for end in range(2, len(TIMESTAMP_HEADER) + 1)]
-    + [(TIMESTAMP_HEADER + TRANSCRIPT, True), (TRANSCRIPT, True), ("0", True)],
+    + [
+        ("0:49:5", False),
+        ("0:49:57 - 12:59:5", False),
+        (TIMESTAMP_HEADER + TRANSCRIPT, True),
+        (TRANSCRIPT, True),
+        ("0", True),
+        ("16:9\n4:3", True),
+        ("4:3", True),
+        ("16:10", True),
+    ],
 )
 def test_summary_rejects_timestamp_header_prefixes(summary_endpoint, tmp_path, content, usable):
     request, _, provider, cache = summary_endpoint
@@ -262,35 +272,48 @@ def test_summary_rejects_paths_outside_transcript_directory(summary_endpoint, tm
     factory.assert_not_called()
 
 
-def test_summary_checks_stored_case_before_precedence(summary_endpoint, tmp_path, monkeypatch):
+@pytest.mark.parametrize("case_sensitive", [True, False])
+def test_summary_checks_stored_case_before_precedence(
+    summary_endpoint, tmp_path, monkeypatch, case_sensitive
+):
     request, _, provider, _ = summary_endpoint
     course = tmp_path / "CS101"
-    processed = course / "processed_transcripts" / "LeCtUrE.txt"
+    processed = course / "processed_transcripts" / "LeCtUrE.TXT"
     processed.with_name("lecture.txt").unlink()
     processed.write_text(TRANSCRIPT, encoding="utf-8")
     raw = course / "transcripts" / "lecture.txt"
     raw.parent.mkdir()
     raw.write_text("Nội dung bản gốc", encoding="utf-8")
 
-    lexists = os.path.lexists
-    read_bytes = Path.read_bytes
+    def platform_glob(folder, pattern):
+        if not case_sensitive:
+            pattern = pattern.casefold()
+        if folder.is_dir():
+            for path in folder.iterdir():
+                name = path.name if case_sensitive else path.name.casefold()
+                if fnmatchcase(name, pattern):
+                    yield path
 
-    def stored_path(path):
-        path = Path(path)
-        for stored in (processed, raw):
-            if path.parent == stored.parent and path.name.casefold() == stored.name.casefold():
-                return stored
-        return path
-
-    monkeypatch.setattr(os.path, "lexists", lambda path: lexists(stored_path(path)))
-    monkeypatch.setattr(Path, "read_bytes", lambda path: read_bytes(stored_path(path)))
+    monkeypatch.setattr(Path, "glob", platform_glob)
 
     assert request("lecture").status_code == 200
     assert "Nội dung bản gốc" in provider.ainvoke.await_args.args[0][0].content
-    assert request("LeCtUrE").status_code == 200
-    assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
     assert request("LECTURE").status_code == 404
-    assert provider.ainvoke.await_count == 2
+    assert request("LeCtUrE").status_code == (404 if case_sensitive else 200)
+    if not case_sensitive:
+        assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
+
+    processed.unlink()
+    processed.with_name("lecture.TXT").write_text(TRANSCRIPT, encoding="utf-8")
+    assert request("lecture").status_code == 200
+    expected = "Nội dung bản gốc" if case_sensitive else TRANSCRIPT
+    assert expected in provider.ainvoke.await_args.args[0][0].content
+
+    processed.with_name("lecture.TXT").unlink()
+    raw.unlink()
+    raw.with_name("lecture.TXT").write_text("Nội dung bản gốc", encoding="utf-8")
+    assert request("lecture").status_code == (404 if case_sensitive else 200)
+    assert request("LECTURE").status_code == 404
 
 
 @pytest.mark.parametrize("kind", ["processed_transcripts", "transcripts"])
