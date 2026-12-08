@@ -12,7 +12,11 @@ function scrollToBottom(scroller: HTMLDivElement) {
   return scroller.scrollTop;
 }
 
-export default function ChatScrollArea({ children, className }: { children: ReactNode; className: string }) {
+export default function ChatScrollArea({ children, className, busy }: {
+  children: ReactNode;
+  className: string;
+  busy: boolean;
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
@@ -44,6 +48,7 @@ export default function ChatScrollArea({ children, className }: { children: Reac
         ref={scrollRef}
         role="region"
         aria-label="Tin nhắn"
+        aria-busy={busy}
         tabIndex={0}
         onScroll={(event) => {
           const scroller = event.currentTarget;

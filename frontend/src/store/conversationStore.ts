@@ -26,6 +26,7 @@ type ConversationStoreValue = {
   messages: ConversationMessage[];
   sessions: ChatSession[];
   isLoading: boolean;
+  chatTurn: "pending" | "complete" | null;
   error: string | null;
   canRetryLastFailedPrompt: boolean;
   sendPrompt: (prompt: string) => Promise<void>;
@@ -116,6 +117,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [chatTurn, setChatTurn] = useState<ConversationStoreValue["chatTurn"]>(null);
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [failedPromptState, setFailedPromptState] = useState<FailedPromptState | null>(null);
@@ -133,10 +135,15 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
 
   const switchSession = useCallback(async (sessionId: string) => {
     if (inFlightLockRef.current) return;
+    const requestToken = ++requestTokenRef.current;
+    setChatTurn(null);
+    setError(null);
+    setFailedPromptState(null);
     setIsLoading(true);
     setStreamingStatus("Đang tải cuộc hội thoại...");
     try {
       const history = await fetchChatHistory(sessionId);
+      if (requestToken !== requestTokenRef.current) return;
       const formattedMessages: ConversationMessage[] = history.map((h: any) => ({
         id: h.id,
         role: h.role,
@@ -146,11 +153,14 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       setMessages(formattedMessages);
       setConversationId(sessionId);
     } catch (err) {
+      if (requestToken !== requestTokenRef.current) return;
       console.error("Failed to switch session:", err);
       setError("Không thể tải cuộc hội thoại này.");
     } finally {
-      setIsLoading(false);
-      setStreamingStatus(null);
+      if (requestToken === requestTokenRef.current) {
+        setIsLoading(false);
+        setStreamingStatus(null);
+      }
     }
   }, []);
 
@@ -218,6 +228,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setError(null);
         setFailedPromptState(null);
         setIsLoading(true);
+        setChatTurn("pending");
         setStreamingStatus("Đang gửi yêu cầu...");
       });
 
@@ -265,6 +276,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
               );
 
               void playTypewriterFallback(remainingChunks.join(""), (chunk) => {
+                if (requestToken !== requestTokenRef.current || !hasFinalMetadata) return;
                 setMessages((prev) =>
                   withAssistantContent(prev, assistantMessageId, (msg) => ({
                     ...msg,
@@ -272,14 +284,17 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
                   })),
                 );
               }).then(() => {
+                if (requestToken !== requestTokenRef.current || !hasFinalMetadata) return;
                 setMessages((prev) =>
                   withAssistantContent(prev, assistantMessageId, (msg) => toFinalAssistantMessage(msg, metadata)),
                 );
+                setChatTurn("complete");
               });
             } else {
               setMessages((prev) =>
                 withAssistantContent(prev, assistantMessageId, (msg) => toFinalAssistantMessage(msg, metadata)),
               );
+              setChatTurn("complete");
             }
             // Cập nhật lại danh sách sessions nếu đây là cuộc hội thoại mới (chưa có trong danh sách)
             setSessions(prev => {
@@ -309,7 +324,9 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         );
       } catch (requestError) {
         if (requestToken !== requestTokenRef.current) return;
+        hasFinalMetadata = false;
         setMessages((prev) => prev.filter(m => m.id !== optimisticUserMessage.id && m.id !== assistantMessageId));
+        setChatTurn(null);
         setFailedPromptState({ prompt: userPrompt, payload });
         setError(requestError instanceof Error ? requestError.message : "Không thể gửi câu hỏi.");
       } finally {
@@ -320,6 +337,8 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
             setMessages((prev) =>
               withAssistantContent(prev, assistantMessageId, (msg) => ({ ...msg, isStreaming: false })),
             );
+            setChatTurn(null);
+            setStreamingStatus(null);
           }
         }
       }
@@ -363,6 +382,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     requestTokenRef.current += 1;
     inFlightLockRef.current = false;
     setIsLoading(false);
+    setChatTurn(null);
     setFailedPromptState(null);
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
@@ -387,6 +407,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     inFlightLockRef.current = false;
     setMessages([]);
     setIsLoading(false);
+    setChatTurn(null);
     setStreamingStatus(null);
     setError(null);
     setFailedPromptState(null);
@@ -413,6 +434,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       messages,
       sessions,
       isLoading,
+      chatTurn,
       error,
       canRetryLastFailedPrompt: Boolean(failedPromptState),
       sendPrompt: (prompt: string) => sendPrompt(prompt),
@@ -426,7 +448,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       login,
       logout,
     }),
-    [clearConversation, clearError, conversationId, error, failedPromptState, isLoading, messages, retryLastFailedPrompt, sendPrompt, addMessage, streamingStatus, sessions, switchSession, refreshSessions, login, logout],
+    [clearConversation, clearError, conversationId, error, failedPromptState, isLoading, chatTurn, messages, retryLastFailedPrompt, sendPrompt, addMessage, streamingStatus, sessions, switchSession, refreshSessions, login, logout],
   );
 
   return createElement(ConversationStoreContext.Provider, { value }, children);
