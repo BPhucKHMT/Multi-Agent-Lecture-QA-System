@@ -10,6 +10,7 @@ type ConversationMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  isStreaming?: boolean;
   response?: RagResponse;
   tempContext?: any[];
 };
@@ -73,6 +74,7 @@ function wait(ms: number): Promise<void> {
 function toFinalAssistantMessage(message: ConversationMessage, metadata: RagResponse): ConversationMessage {
   return {
     ...message,
+    isStreaming: false,
     response: metadata,
     content: metadata.text && metadata.text.length > 0 ? metadata.text : message.content,
   };
@@ -208,6 +210,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         id: assistantMessageId,
         role: "assistant",
         content: "",
+        isStreaming: true,
       };
 
       flushSync(() => {
@@ -218,10 +221,10 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setStreamingStatus("Đang gửi yêu cầu...");
       });
 
+      let hasFinalMetadata = false;
       try {
         let isFirstToken = true;
         let hasReceivedVisibleToken = false;
-        let hasFinalMetadata = false;
 
         await streamChat(
           payload,
@@ -255,6 +258,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
               setMessages((prev) =>
                 withAssistantContent(prev, assistantMessageId, (msg) => ({
                   ...msg,
+                  isStreaming: false,
                   response: undefined,
                   content: firstChunk,
                 })),
@@ -312,6 +316,11 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         if (requestToken === requestTokenRef.current) {
           inFlightLockRef.current = false;
           setIsLoading(false);
+          if (!hasFinalMetadata) {
+            setMessages((prev) =>
+              withAssistantContent(prev, assistantMessageId, (msg) => ({ ...msg, isStreaming: false })),
+            );
+          }
         }
       }
     },

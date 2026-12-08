@@ -159,6 +159,8 @@ export default function MarkdownRenderer({
 
 
   const displayContent = useMemo(() => {
+    if (!isStreaming) return processedContent;
+
     let fixed = processedContent;
     const codeBlockMatches = fixed.match(/```/g) || [];
     if (codeBlockMatches.length % 2 !== 0) {
@@ -173,7 +175,7 @@ export default function MarkdownRenderer({
        fixed += "**";
     }
     return fixed;
-  }, [processedContent]);
+  }, [processedContent, isStreaming]);
 
   return (
     <div className="relative min-w-0 max-w-full overflow-hidden">

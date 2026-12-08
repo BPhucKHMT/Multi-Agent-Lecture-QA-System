@@ -118,7 +118,7 @@ export default function MessageList({ messages, isLoading = false, streamingStat
           if (!showAssistantBubble) return null;
 
           const isSmallBubble = !isUser && message.content.length < 10 && !message.response && !isAssistantWaiting;
-          const isStreaming = isLoading && isLatestAssistant && !message.response;
+          const isStreaming = !isUser && message.isStreaming === true;
 
           return (
             <motion.div
