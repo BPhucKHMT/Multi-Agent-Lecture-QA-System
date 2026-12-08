@@ -9,6 +9,7 @@ import { useConversationStore } from "../store/conversationStore";
 import { getVideos, summarizeVideo } from "../lib/api/videos";
 import type { VideoListResponse } from "../types/api";
 import type { AppSection, DiscussionContext } from "../types/app";
+import "katex/dist/katex.min.css";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
 
