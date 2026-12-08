@@ -1,6 +1,6 @@
 import { apiClient, authenticatedFetch } from "./client";
-import { findCitationMarkers, normalizeSourceUrl } from "../utils/citation";
-import { normalizeDisplayText, visibleText } from "../utils/visibleText";
+import { normalizeSourceUrl } from "../utils/citation";
+import { normalizeDisplayText, stripDirectionalOverrides, visibleText } from "../utils/visibleText";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
@@ -44,7 +44,7 @@ function isMathData(value: unknown): value is MathData {
 function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
   if (!isRecord(value) || typeof value.question !== "string" || !isStringArray(value.options)) return;
   if (!visibleText(value.question)) return;
-  const { question_type: kind, correct_answer: inputAnswer, video_url = "", timestamp = "" } = value;
+  const { question_type: kind, correct_answer: inputAnswer, video_url = "", timestamp = "", explanation, video_title } = value;
   if (kind !== undefined && !["multiple_choice", "true_false", "short_answer"].includes(kind as string)) return;
   const visibleOptions = value.options.map(visibleText);
   if (kind !== "short_answer" && (!visibleOptions.length || !visibleOptions.every(Boolean)
@@ -54,11 +54,14 @@ function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
   const time = timestamp.replace(/^[\t-\r ]+|[\t-\r ]+$/g, "");
   if (url === undefined) return;
   if (time && !/^(?:[0-9]+:[0-5]?[0-9]|[0-9]+):[0-5]?[0-9]$/.test(time)) return;
-  if (["explanation", "video_title"].some((key) => value[key] !== undefined && typeof value[key] !== "string")) return;
+  if ((explanation !== undefined && typeof explanation !== "string")
+    || (video_title !== undefined && typeof video_title !== "string")) return;
 
   const normalized = {
     ...value, question: normalizeDisplayText(value.question), options: value.options.map(normalizeDisplayText),
     video_url: url, timestamp: time,
+    ...(explanation === undefined ? {} : { explanation: stripDirectionalOverrides(explanation) }),
+    ...(video_title === undefined ? {} : { video_title: stripDirectionalOverrides(video_title) }),
   };
   if (inputAnswer === undefined) return normalized;
   if (typeof inputAnswer !== "string") return;
@@ -108,9 +111,7 @@ function finalChatResponse(value: unknown): RagResponse | undefined {
       && (key !== "confidence" || field.every(isConfidence));
   });
   if (!hasAlignedCitations) return;
-  if (response.type === "rag" && findCitationMarkers(response.text).some(({ index }) =>
-    !normalizeSourceUrl(response.video_url[index] ?? "")
-  )) return;
+  if (response.type === "rag" && response.video_url.some((url) => url !== "" && !normalizeSourceUrl(url))) return;
   return response;
 }
 

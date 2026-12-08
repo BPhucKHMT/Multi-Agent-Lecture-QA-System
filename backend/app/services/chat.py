@@ -26,7 +26,6 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
 from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS, normalize_quiz_question
-from src.rag_core.agents.tutor import extract_cited_indices
 from src.rag_core.lang_graph_rag import workflow
 from src.rag_core.utils import normalize_source_url, normalize_visible_text
 from src.shared.metrics import (
@@ -465,13 +464,6 @@ def _is_math_data(data: Any) -> bool:
     )
 
 
-def _has_usable_tutor_citations(text: str, urls: list[str]) -> bool:
-    try:
-        return all(index < len(urls) and normalize_source_url(urls[index]) for index in extract_cited_indices(text))
-    except ValueError:
-        return False
-
-
 def _has_answer(response: Any) -> bool:
     if not isinstance(response, dict):
         return False
@@ -496,7 +488,7 @@ def _has_answer(response: Any) -> bool:
         quizzes = response.get("quizzes")
         return isinstance(quizzes, list) and bool(quizzes) and all(map(normalize_quiz_question, quizzes))
     if kind == "rag":
-        return _has_usable_tutor_citations(text, urls)
+        return all(url == "" or normalize_source_url(url) for url in urls)
     return True
 
 

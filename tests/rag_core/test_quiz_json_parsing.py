@@ -357,3 +357,30 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
     assert response["quizzes"][0]["options"] == ["\u2067A. Convolution\u2069", "B. Poo\u200dling"]
     assert "(https://example.test/lecture?t=1#notes)" in response["text"]
     assert "**Đáp án tham khảo:** \u2067A. Convolution\u2069" in response["text"]
+
+
+@pytest.mark.parametrize(("fields", "expected"), [
+    (
+        {"options": ["abc", "\u202ecba\u202c", "xyz"], "correct_answer": "abc"},
+        {"options": ["abc", "cba", "xyz"], "correct_answer": "abc"},
+    ),
+    (
+        {
+            "question": "\u202e\u2067اِختر\u2069\u202c",
+            "options": ["نَعَ\u200dم", "لا"],
+            "correct_answer": "\u202bنَعَ\u200dم\u202c",
+            "explanation": "\u202dشرح\u202c",
+            "video_title": "\u202aدرس\u202c",
+        },
+        {
+            "question": "\u2067اِختر\u2069",
+            "options": ["نَعَ\u200dم", "لا"],
+            "correct_answer": "نَعَ\u200dم",
+            "explanation": "شرح",
+            "video_title": "درس",
+        },
+    ),
+])
+def test_quiz_removes_directional_overrides_from_structured_display(fields, expected):
+    normalized = quiz.normalize_quiz_question({"question": "Chọn đáp án", **fields})
+    assert {key: normalized[key] for key in expected} == expected

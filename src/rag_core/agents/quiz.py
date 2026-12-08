@@ -19,7 +19,12 @@ from src.generation.llm_model import get_llm
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
-from src.rag_core.utils import normalize_display_text, normalize_source_url, normalize_visible_text
+from src.rag_core.utils import (
+    normalize_display_text,
+    normalize_source_url,
+    normalize_visible_text,
+    strip_directional_overrides,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,8 +113,11 @@ def normalize_quiz_question(question: object) -> dict | None:
         if not key or (kind != "short_answer" and key not in visible_options):
             return None
         normalized["correct_answer"] = normalize_display_text(answer)
-    if any(key in question and not isinstance(question[key], str) for key in ("explanation", "video_title")):
-        return None
+    for key in ("explanation", "video_title"):
+        if key in question:
+            if not isinstance(question[key], str):
+                return None
+            normalized[key] = strip_directional_overrides(question[key])
     url, timestamp = question.get("video_url", ""), question.get("timestamp", "")
     if not isinstance(url, str) or not isinstance(timestamp, str):
         return None

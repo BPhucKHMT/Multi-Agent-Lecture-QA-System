@@ -16,17 +16,23 @@ it.each(["metadata", "context"])("renders literal dollar prose and a citation fr
   expect(html.match(/class="katex"/g)).toHaveLength(1);
 });
 
-it.each(["", " Xem [https://example.test/lecture]"])(
-  "links only the literal prose marker beside escaped markers and an authored pseudo-link (%s)",
-  (autolink) => {
-    const url = "https://example.test/video?price=$5";
-    const text = `> \\[0] và &#91;0]${autolink}\n> rồi đọc [0]. [Tài liệu khác](cite:0)`;
-    const response = normalizeRagResponse({ type: "rag", text, video_url: [url] });
-    const html = renderToStaticMarkup(<MarkdownRenderer content={text} response={response} />);
+it("leaves escaped markers and authored pseudo-links alone", () => {
+  const url = "https://example.test/video?price=$5";
+  const text = "> \\[0] và &#91;0]\n> rồi đọc [0]. [Tài liệu khác](cite:0)";
+  const response = normalizeRagResponse({ type: "rag", text, video_url: [url] });
+  const html = renderToStaticMarkup(<MarkdownRenderer content={text} response={response} />);
 
-    expect(html).toContain("[0] và [0]");
-    expect(html).toContain('rồi đọc <a href="https://example.test/video?price=$5" target="_blank" rel="noreferrer">[0]</a>');
-    expect(html).toContain('<a href="" target="_blank" rel="noreferrer">Tài liệu khác</a>');
-    if (autolink) expect(html).toContain('<a href="https://example.test/lecture"');
-  },
-);
+  expect(html).toContain("[0] và [0]");
+  expect(html).toContain('rồi đọc <a href="https://example.test/video?price=$5" target="_blank" rel="noreferrer">[0]</a>');
+  expect(html).toContain('<a href="" target="_blank" rel="noreferrer">Tài liệu khác</a>');
+});
+
+it("does not assign the available source to an ambiguous or unavailable marker", () => {
+  const url = "https://example.test/video";
+  const text = "Xem [https://example.test/a?$filter=x] rồi đọc [0] và đặt $a[42]$.";
+  const response = normalizeRagResponse({ type: "rag", text, video_url: [url] });
+  const html = renderToStaticMarkup(<MarkdownRenderer content={text} response={response} />);
+
+  expect(html).toContain("a[42]$.");
+  expect(html).not.toContain(`href="${url}"`);
+});

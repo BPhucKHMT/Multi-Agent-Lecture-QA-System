@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCitationItems, buildCitationItemsFromContext, findCitationMarkers } from "./citation";
+import { buildCitationItems, buildCitationItemsFromContext } from "./citation";
 
 describe("buildCitationItems", () => {
   it("parses [n] citations and replaces existing t query param", () => {
@@ -145,8 +145,8 @@ it("retains the indexed source when a video URL is unavailable", () => {
   });
 });
 
-it("renders only prose citations and keeps legacy shorthand URLs usable", () => {
-  const text = "Đọc [0] rồi dùng ``a[100] + `alias``.\n\n> ```js\n> a[101]\n> ````\n\n    a[102]\n\n\\[103] [1]";
+it("keeps legacy shorthand citation URLs usable", () => {
+  const text = "Đọc [0] và [1].";
   const first = { video_url: "example.test/lecture" };
   const second = { video_url: "//example.test/other" };
   const metadata = {
@@ -160,26 +160,4 @@ it("renders only prose citations and keeps legacy shorthand URLs usable", () => 
   expect(buildCitationItems(text, metadata).map(({ video_url }) => video_url)).toEqual([
     "https://example.test/lecture", "https://example.test/other",
   ]);
-});
-
-it("uses Markdown container boundaries and preserves the original prose marker position", () => {
-  const text = "- ```js\n  a[42]\n  ```\n\n> - ~~~js\n>   a[43]\n>   ~~~\n\n- Bước 1:\n\n    Đọc [2].";
-  expect(findCitationMarkers(text)).toEqual([{ index: 2, marker: "[2]", offset: text.indexOf("[2]") }]);
-});
-
-it.each([
-  "Dùng $a[42]$ rồi xem bài giảng [0].",
-  "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0].",
-  "$$$a[42]$$$ rồi đọc [0].",
-  "Giá $5, đọc [0].",
-  "So sánh $5 và $$10, đọc [0].",
-  "Xem https://example.test/items[42]/details rồi đọc [0].",
-  "Xem www.example.test/items[42]/details rồi đọc [0].",
-  "Xem [https://example.test/lecture] rồi đọc [0].",
-  "Xem [https://example.test/items[42]/details] rồi đọc \\[42], &#91;42], và [0].",
-  "Đọc [0] rồi xem [https://example.test/items[42]/details].",
-])("returns only prose markers with their original offsets (%s)", (text) => {
-  expect(findCitationMarkers(text)).toEqual([{ index: 0, marker: "[0]", offset: text.indexOf("[0]") }]);
-  expect(buildCitationItemsFromContext(text, [{ video_url: "https://example.test/video" }])
-    .map(({ index }) => index)).toEqual([0]);
 });

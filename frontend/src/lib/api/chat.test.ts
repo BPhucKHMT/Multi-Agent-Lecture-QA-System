@@ -78,6 +78,23 @@ describe("normalizeRagResponse", () => {
     expect(normalizeRagResponse(invalid)).toMatchObject({ text: invalid.text, quizzes: undefined });
     expect(normalizeRagResponse(quizResponse({ options: ["\u200BĐúng", "Đúng", "Sai"] })).quizzes).toBeUndefined();
   });
+
+  it.each([
+    [{ options: ["abc", "\u202Ecba\u202C", "xyz"], correct_answer: "abc" },
+      { options: ["abc", "cba", "xyz"], correct_answer: "abc" }],
+    [{
+      question: "\u202E\u2067اِختر\u2069\u202C",
+      options: ["نَعَ\u200Dم", "لا"], correct_answer: "\u202Bنَعَ\u200Dم\u202C",
+      explanation: "\u202Dشرح\u202C", video_title: "\u202Aدرس\u202C",
+    }, {
+      question: "\u2067اِختر\u2069", options: ["نَعَ\u200Dم", "لا"], correct_answer: "نَعَ\u200Dم",
+      explanation: "شرح", video_title: "درس",
+    }],
+  ])("removes directional overrides from structured Quiz display values", (fields, expected) => {
+    const text = "Markdown \u202Ecba\u202C";
+    expect(normalizeRagResponse({ ...quizResponse(fields), text }))
+      .toMatchObject({ text, quizzes: [expected] });
+  });
 });
 
 it.each([
@@ -117,30 +134,17 @@ it.each([
   quizResponse({ options: ["\u200f", "Sai"] }),
   quizResponse({ options: ["\u200eĐúng", "Đúng", "Sai"], correct_answer: "Đúng" }),
   quizResponse({ options: ["\u061cĐúng", "\u2067Đúng\u2069", "Sai"] }),
+  quizResponse({ options: ["abc", "\u202Eabc\u202C", "xyz"], correct_answer: "abc" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u202a\u202c" }),
   quizResponse({ video_url: "https://example.test:443\u0085" }),
   quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "01:70" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: " " }),
   { type: "rag", text: "Trả lời [0]", video_url: ["https://example.test"], title: ["Bài giảng"] },
-  tutorResponse([], "Đọc bài giảng [2]."),
-  tutorResponse([""], "Đọc bài giảng [0]."),
-  tutorResponse(["javascript:alert(1)"], "Đọc bài giảng [0]."),
+  tutorResponse(["javascript:alert(1)"], "Đọc bài giảng."),
   tutorResponse(["example.test/video"], "Đọc bài giảng [0]."),
   tutorResponse(["//example.test/video"], "Đọc bài giảng [0]."),
   tutorResponse(["https://example.test:443\u0085"], "Đọc bài giảng [0]."),
-  tutorResponse(["https://example.test/video"], "Dùng `a[42]` [100]."),
-  tutorResponse([], "- Bước 1:\n\n    Đọc [2]."),
-  tutorResponse([], "Giá $5, đọc [0]."),
-  tutorResponse([], "So sánh $5 và $$10, đọc [0]."),
-  tutorResponse([], "$$a[42]$$ rồi đọc [0]."),
-  tutorResponse([], "Xem https://example.test/items?$filter=x rồi đọc [42] và đặt $x=1$."),
-  tutorResponse([], "Xem https://example.test/a(b?$filter=x rồi đọc [42] và đặt $x=1$."),
-  tutorResponse([], "Xem www.example.test/a(b?$filter=x rồi đọc [42] và đặt $x=1$."),
-  tutorResponse([], "Xem www.example.test/items?$filter=x rồi đọc [42] và đặt $x=1$."),
-  tutorResponse([], "Xem https://docs_internal.sub.example/a?$filter=x rồi đọc [42] và đặt $x=1$."),
-  tutorResponse([], "Xem [https://example.test/lecture] rồi đọc [0]."),
-  tutorResponse([], "Xem example.test/items[42]/details."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };
@@ -162,19 +166,15 @@ it.each([
   quizResponse(),
   quizResponse({ correct_answer: "B" }),
   quizResponse({ question: "Chọn \u2067Đúng\u2069", options: ["\u200eĐúng", "S\u200dai"], correct_answer: "\u200fĐúng" }),
+  quizResponse({ question: "\u2067اِختر\u2069", options: ["نَعَ\u200Dم", "لا"], correct_answer: "نَعَ\u200Dم" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "Phép cộng" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "1:20" }),
   tutorResponse(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n"),
   tutorResponse(["https://example.test/video"], "Dùng $a[42]$ rồi xem bài giảng [0]."),
   tutorResponse(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0]."),
-  tutorResponse(["https://example.test/video"], "$$$a[42]$$$ rồi đọc [0]."),
-  tutorResponse(["https://example.test/video"], "Xem https://example.test/items[42]/details rồi đọc [0]."),
-  tutorResponse(["https://example.test/video"], "Xem www.example.test/items[42]/details rồi đọc [0]."),
   tutorResponse(["https://example.test/video?price=$5"], "Giá $5, đọc [0]."),
-  tutorResponse(["https://example.test/video"], "Xem https://example.test/a(b?$filter=x rồi đọc [0] và đặt $a[42]$."),
-  tutorResponse([], "Xem https://docs_internal.example/a?$filter=x rồi đọc [42] và đặt $x=1$."),
-  tutorResponse([], "Xem https://docs.example_internal/a?$filter=x rồi đọc [42] và đặt $x=1$."),
-  tutorResponse(["https://example.test/video"], "Xem [https://example.test/lecture] rồi đọc [0]."),
+  tutorResponse(["https://example.test/video"], "Xem [https://example.test/a?$filter=x] rồi đọc [0] và đặt $a[42]$."),
+  tutorResponse([], "Đọc bài giảng [2]."),
 ])("completes usable metadata when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };

@@ -10,15 +10,20 @@ _VISIBLE_WHITESPACE = re.compile(
     r"[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a"
     r"\u2028\u2029\u202f\u205f\u3000\ufeff]+"
 )
-_BIDI_CONTROLS = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_BIDI_CONTROLS = re.compile(r"[\u061c\u200e\u200f\u2066-\u2069]")
+_DIRECTIONAL_OVERRIDES = re.compile(r"[\u202a-\u202e]")
 _URL_WHITESPACE_OR_CONTROL = re.compile(
     r"[\\\x00-\x20\x7f-\x9f\u00a0\u1680\u2000-\u200b"
     r"\u2028\u2029\u202f\u205f\u3000\ufeff]"
 )
 
 
+def strip_directional_overrides(value: str) -> str:
+    return _DIRECTIONAL_OVERRIDES.sub("", value)
+
+
 def normalize_display_text(value: str) -> str:
-    text = unicodedata.normalize("NFC", value.replace("\u200b", "").replace("\u2060", ""))
+    text = unicodedata.normalize("NFC", strip_directional_overrides(value).replace("\u200b", "").replace("\u2060", ""))
     return _VISIBLE_WHITESPACE.sub(" ", text).strip(" ")
 
 

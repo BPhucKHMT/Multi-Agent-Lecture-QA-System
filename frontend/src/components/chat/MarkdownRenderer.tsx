@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
-import { buildCitationItems, buildCitationItemsFromContext, linkCitationMarkers, remarkCitationGfm } from '../../lib/utils/citation';
+import { buildCitationItems, buildCitationItemsFromContext, linkCitationMarkers } from '../../lib/utils/citation';
 import type { RagResponse } from '../../types/rag';
 
 type MarkdownRendererProps = {
@@ -153,7 +154,7 @@ export default function MarkdownRenderer({
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto
       break-words ${className}`}>
       <ReactMarkdown 
-        remarkPlugins={[remarkCitationGfm, remarkMath, [linkCitationMarkers, citations]]}
+        remarkPlugins={[remarkGfm, remarkMath, [linkCitationMarkers, citations]]}
         rehypePlugins={[rehypeKatex]}
         components={{
           code({ className, children, ...props }) {
