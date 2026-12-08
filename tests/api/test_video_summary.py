@@ -164,7 +164,7 @@ def test_summary_refreshes_after_same_size_transcript_replacement(
     [
         None, b"", b" \n", b"legacy \xff", b"0:00:00 - 0:00:08,",
         b"0:00:00 - 0:00:08,\r\n0:00:08 - 0:00:12",
-        b"0:00:", b"0:00:00 -", b"0:00:00 - 0:00:",
+        b"0:00:00 -", b"0:00:00 - 0:00:",
     ],
 )
 def test_summary_selects_processed_then_raw_and_reports_missing(
@@ -204,19 +204,27 @@ def test_summary_selects_processed_then_raw_and_reports_missing(
 
 @pytest.mark.parametrize(
     ("content", "usable"),
-    [(TIMESTAMP_HEADER[:end], False) for end in range(2, len(TIMESTAMP_HEADER) + 1)]
+    [
+        (TIMESTAMP_HEADER[:end], end <= TIMESTAMP_HEADER.index("-"))
+        for end in range(2, len(TIMESTAMP_HEADER) + 1)
+    ]
     + [
-        ("0:49:5", False),
+        ("0:49:5", True),
         ("0:49:57 - 12:59:5", False),
         (TIMESTAMP_HEADER + TRANSCRIPT, True),
         (TRANSCRIPT, True),
         ("0", True),
+        ("6:00", True),
+        ("12:34:56", True),
+        (TIMESTAMP_HEADER + "\n6:00\n16:9", True),
         ("16:9\n4:3", True),
         ("4:3", True),
         ("16:10", True),
     ],
 )
-def test_summary_rejects_timestamp_header_prefixes(summary_endpoint, tmp_path, content, usable):
+def test_summary_preserves_untimed_content_and_rejects_empty_ranges(
+    summary_endpoint, tmp_path, content, usable
+):
     request, _, provider, cache = summary_endpoint
     course = tmp_path / "CS101"
     processed = course / "processed_transcripts" / "lecture.txt"
@@ -232,9 +240,12 @@ def test_summary_rejects_timestamp_header_prefixes(summary_endpoint, tmp_path, c
 
     processed.unlink()
     raw.write_text(content, encoding="utf-8")
+    summary._summary_cache_local.clear()
     assert request("lecture").status_code == (200 if usable else 404)
     assert cache.get.call_count == (2 if usable else 1)
-    provider.ainvoke.assert_awaited_once()
+    assert provider.ainvoke.await_count == (2 if usable else 1)
+    if usable:
+        assert f"Transcript:\n{content}\n\n" in provider.ainvoke.await_args.args[0][0].content
 
 
 @pytest.mark.parametrize("invalid_raw", [b"", b"0:00:00 - 0:00:", b"\xff"])

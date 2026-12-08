@@ -25,9 +25,8 @@ _HOUR = r"(?:0|[1-9][0-9]*)"
 _TIME_PART = r"[0-5][0-9]"
 _TIME = rf"{_HOUR}:{_TIME_PART}:{_TIME_PART}"
 _TIME_PREFIX = rf"{_HOUR}:(?:{_TIME_PART}:)?(?:[0-5][0-9]?)?"
-_TIMESTAMP_ONLY_LINE = re.compile(
-    rf"^[ \t]*(?![1-9][0-9]*:[1-9][0-9]*[ \t]*$)"
-    rf"(?:{_TIME_PREFIX}|{_TIME}[ \t]*-(?:[ \t]*(?:{_HOUR}|{_TIME_PREFIX}|{_TIME}[ \t]*,))?)[ \t]*$",
+_TIMESTAMP_ONLY_RANGE = re.compile(
+    rf"^[ \t]*{_TIME}[ \t]*-(?:[ \t]*(?:{_HOUR}|{_TIME_PREFIX}|{_TIME}[ \t]*,))?[ \t]*$",
     re.MULTILINE,
 )
 
@@ -99,7 +98,7 @@ def _load_transcript(video_id: str) -> tuple[str, str] | None:
                 )
             else:
                 transcript_text = transcript_text.replace("\r\n", "\n").replace("\r", "\n")
-                if _TIMESTAMP_ONLY_LINE.sub("", transcript_text).strip():
+                if _TIMESTAMP_ONLY_RANGE.sub("", transcript_text).strip():
                     return transcript_text, hashlib.sha256(transcript_bytes).hexdigest()
             break
     return None
