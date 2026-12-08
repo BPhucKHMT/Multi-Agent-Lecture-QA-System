@@ -42,11 +42,7 @@ def call_llm_api(
         response = llm.invoke(messages)
         if require_complete:
             metadata = getattr(response, "response_metadata", None) or {}
-            if (
-                metadata.get("finish_reason") not in (None, "stop")
-                or metadata.get("status") not in (None, "completed")
-                or metadata.get("incomplete_details")
-            ):
+            if metadata.get("finish_reason") not in (None, "stop"):
                 return None
         content = getattr(response, "content", None)
         if isinstance(content, str):

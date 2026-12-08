@@ -162,6 +162,7 @@ def test_summary_refreshes_after_same_size_transcript_replacement(
     [
         None, b"", b" \n", b"legacy \xff", b"0:00:00 - 0:00:08,",
         b"0:00:00 - 0:00:08,\r\n0:00:08 - 0:00:12",
+        b"0:00:", b"0:00:00 -", b"0:00:00 - 0:00:",
     ],
 )
 def test_summary_selects_processed_then_raw_and_reports_missing(
@@ -199,7 +200,8 @@ def test_summary_selects_processed_then_raw_and_reports_missing(
     assert provider.ainvoke.await_count == 2
 
 
-def test_summary_preserves_duplicate_match_order(summary_endpoint, tmp_path):
+@pytest.mark.parametrize("invalid_raw", [b"", b"0:00:00 - 0:00:", b"\xff"])
+def test_summary_preserves_duplicate_match_order(summary_endpoint, tmp_path, invalid_raw):
     request, _, provider, _ = summary_endpoint
     (tmp_path / "CS102").mkdir()
     first, last = list(tmp_path.iterdir())
@@ -214,11 +216,12 @@ def test_summary_preserves_duplicate_match_order(summary_endpoint, tmp_path):
     (last / "processed_transcripts" / "duplicate.txt").write_bytes(b"")
     assert request("duplicate").status_code == 200
     assert "transcripts đầu tiên" in provider.ainvoke.await_args.args[0][0].content
-    (first / "transcripts" / "duplicate.txt").write_bytes(b"0:00:00 - 0:00:08,")
+    first_raw = first / "transcripts" / "duplicate.txt"
+    first_raw.write_bytes(invalid_raw)
+    assert request("duplicate").status_code == 404
+    first_raw.unlink()
     assert request("duplicate").status_code == 200
     assert "transcripts cuối cùng" in provider.ainvoke.await_args.args[0][0].content
-    (last / "transcripts" / "duplicate.txt").unlink()
-    assert request("duplicate").status_code == 404
     (last / "processed_transcripts" / "duplicate.txt").unlink()
     assert request("duplicate").status_code == 200
     assert "processed_transcripts đầu tiên" in provider.ainvoke.await_args.args[0][0].content

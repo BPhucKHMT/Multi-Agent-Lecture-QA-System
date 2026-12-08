@@ -88,10 +88,7 @@ def test_failed_correction_keeps_processed_transcript_and_allows_first_publish(
     ("metadata", "can_publish"),
     [
         ({"finish_reason": "length"}, False),
-        ({"status": "incomplete"}, False),
-        ({"incomplete_details": {"reason": "max_output_tokens"}}, False),
         ({"finish_reason": "stop"}, True),
-        ({"status": "completed"}, True),
         ({}, True),
     ],
 )

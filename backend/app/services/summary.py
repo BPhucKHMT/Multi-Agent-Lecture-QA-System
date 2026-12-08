@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 _SUMMARY_CACHE_LOCAL_MAX_ENTRIES = 128
 _summary_cache_local: OrderedDict[str, str] = OrderedDict()
 _TIMESTAMP_ONLY_LINE = re.compile(
-    r"^[ \t]*\d+:\d+:\d+[ \t]*-[ \t]*\d+:\d+:\d+[ \t]*(?:,[ \t]*)?$", re.MULTILINE
+    r"^[ \t]*\d+:\d+:\d*(?:[ \t]*-(?:[ \t]*\d+(?::\d*(?::\d*)?)?)?)?[ \t]*(?:,[ \t]*)?$",
+    re.MULTILINE,
 )
 
 
@@ -102,8 +103,7 @@ def _load_transcript(video_id: str) -> tuple[str, str] | None:
                 transcript_text = transcript_text.replace("\r\n", "\n").replace("\r", "\n")
                 if _TIMESTAMP_ONLY_LINE.sub("", transcript_text).strip():
                     return transcript_text, hashlib.sha256(transcript_bytes).hexdigest()
-            if folder == "processed_transcripts":
-                break
+            break
     return None
 
 
