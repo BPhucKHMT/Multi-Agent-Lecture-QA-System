@@ -35,7 +35,7 @@ import time
 import yaml
 
 from src.shared.config import get_path
-from .utils import playlist_folder
+from .utils import atomic_write, playlist_folder
 
 # ================================================================
 # Import từ youtube_fetchers.py
@@ -50,7 +50,6 @@ from .youtube_fetchers import (
     normalize_whisper_segments,
     segments_to_txt_with_timestamp,
     extract_playlist_id,
-    save_json,
 )
 
 # =====================================================================
@@ -191,7 +190,7 @@ class DataCoordinator:
 
         # Lưu metadata.json
         metadata_path = playlist_dir / "metadata.json"
-        save_json(playlist_data, metadata_path)
+        atomic_write(metadata_path, json.dumps(playlist_data, ensure_ascii=False, indent=2).encode("utf-8"))
 
         # Thư mục transcripts: data/<playlist_folder>/transcripts/
         transcripts_dir = playlist_dir / "transcripts"

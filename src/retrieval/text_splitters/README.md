@@ -35,6 +35,9 @@ python -m src.data_pipeline.data_loader.file_loader
 python -m src.data_pipeline.data_loader.pipeline
 ```
 
+Lệnh chunk riêng không ghi đè artifact đã được pipeline quản lý. Dùng lệnh pipeline để cập nhật
+artifact đó hoặc đặt `PUQ_CHUNKS_DIR` sang thư mục khác để xuất chunks riêng.
+
 ## Development
 
 Thêm strategy mới:

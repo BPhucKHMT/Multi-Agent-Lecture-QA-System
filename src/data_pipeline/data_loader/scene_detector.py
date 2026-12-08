@@ -132,6 +132,8 @@ class SceneDetector:
             print(f"🎬 Detect scenes cho: {v_path.name}")
             try:
                 scenes = self.detect_scenes(str(v_path))
+                if not scenes:
+                    raise ValueError("Không tìm thấy scene trong video")
 
                 payload = {
                     "video_filename": v_path.name,

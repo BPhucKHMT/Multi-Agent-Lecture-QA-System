@@ -693,8 +693,10 @@ def test_cli_recovers_interrupted_ocr_refresh(monkeypatch, tmp_path, refresh_cor
     assert {chunk["page_content"] for chunk in json.loads(artifact.read_text())} == {"capnhat", "cungdanhsach"}
 
 
-def test_full_retry_retires_same_hash_ocr_free_predecessor(monkeypatch, tmp_path, refresh_corpus):
+@pytest.mark.parametrize("published", [False, True])
+def test_full_retry_retires_same_hash_ocr_free_predecessor(monkeypatch, tmp_path, refresh_corpus, published):
     db = refresh_corpus.db
+    artifact = refresh_corpus.artifact
     path = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER / "video.json"
     write_json(path, [ocr_frame(2)])
     neighbor = path.with_name("neighbor.json")
@@ -706,7 +708,17 @@ def test_full_retry_retires_same_hash_ocr_free_predecessor(monkeypatch, tmp_path
         raise KeyboardInterrupt
 
     with monkeypatch.context() as faults:
-        faults.setattr(type(db), "delete", interrupt)
+        if published:
+            faults.setattr(type(db), "delete", interrupt)
+        else:
+            replace = Path.replace
+
+            def interrupt_publication(source, target):
+                if target.absolute() == artifact:
+                    interrupt()
+                return replace(source, target)
+
+            faults.setattr(Path, "replace", interrupt_publication)
         with pytest.raises(KeyboardInterrupt):
             run_cli(monkeypatch, skip_visual=False)
 
@@ -719,6 +731,74 @@ def test_full_retry_retires_same_hash_ocr_free_predecessor(monkeypatch, tmp_path
     current = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
     assert enriched_id in current["ids"]
     assert sorted(current["documents"]) == ["botailieu", "goc"]
+    assert next(
+        chunk["metadata"]["ocr_content"]
+        for chunk in json.loads(artifact.read_text(encoding="utf-8"))
+        if chunk["page_content"] == "goc"
+    ) == OCR_TEXT
+
+
+def test_standalone_chunking_preserves_managed_artifact(monkeypatch, tmp_path, refresh_corpus):
+    artifact = refresh_corpus.artifact
+    before = artifact.read_bytes()
+    transcript = write_transcript(refresh_corpus.data_root, "bai moi", filename="new")
+    metadata_path = transcript.parents[1] / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["videos"].append({
+        "video_id": "new", "title": "Bài mới", "url": "https://www.youtube.com/watch?v=new",
+    })
+    write_json(metadata_path, metadata)
+    module = "src.data_pipeline.data_loader.file_loader"
+    monkeypatch.delitem(sys.modules, module)
+
+    with pytest.raises(ValueError, match="PUQ_CHUNKS_DIR"):
+        runpy.run_module(module, run_name="__main__")
+
+    export = tmp_path / "export"
+    monkeypatch.setenv("PUQ_CHUNKS_DIR", str(export))
+    runpy.run_module(module, run_name="__main__")
+    assert artifact.read_bytes() == before
+    exported = json.loads((export / FOLDER / artifact.name).read_text(encoding="utf-8"))
+    assert [chunk["page_content"] for chunk in exported] == ["bai moi"]
+
+
+def test_interrupted_crawl_preserves_metadata_for_renamed_playlist(monkeypatch, tmp_path):
+    root = tmp_path / "data"
+    monkeypatch.setenv("PUQ_DATA_DIR", str(root))
+    transcript = write_transcript(root, "capnhat")
+    metadata = transcript.parents[1] / "metadata.json"
+    previous = {"playlist_id": PLAYLIST_ID, "title": FOLDER}
+    write_json(metadata, previous)
+    fetched = {"playlist_id": PLAYLIST_ID, "title": "ten-moi", "videos": []}
+    fetchers = ModuleType("src.data_pipeline.data_loader.youtube_fetchers")
+    fetchers.PlaylistMetadataFetch = lambda pid: SimpleNamespace(
+        playlist_name="ten-moi", convert_to_json_data=lambda: fetched.copy(),
+    )
+    fetchers.TranscriptAPIFetcher = object
+    fetchers.TranscriptWhisperFetcher = lambda **kwargs: None
+    fetchers.extract_playlist_id = lambda pid: pid
+    for name in ("normalize_api_segments", "normalize_whisper_segments", "segments_to_txt_with_timestamp"):
+        setattr(fetchers, name, None)
+    monkeypatch.setitem(sys.modules, fetchers.__name__, fetchers)
+    mod = runpy.run_module("src.data_pipeline.data_loader.coordinator")
+    coordinator = mod["DataCoordinator"]()
+
+    def interrupt(source, target):
+        assert target == metadata
+        assert json.loads(source.read_text(encoding="utf-8")) == fetched
+        assert json.loads(metadata.read_text(encoding="utf-8")) == previous
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as faults:
+        faults.setattr(Path, "replace", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            coordinator.process_playlist(PLAYLIST_ID)
+
+    assert json.loads(metadata.read_text(encoding="utf-8")) == previous
+    assert coordinator.process_playlist(PLAYLIST_ID) == FOLDER
+    assert json.loads(metadata.read_text(encoding="utf-8")) == fetched
+    assert not (root / "ten-moi").exists()
+    assert "capnhat" in transcript.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("switch_strategy", [False, True])
@@ -950,13 +1030,16 @@ def fake_keyframe_decoder(monkeypatch):
     return cv2
 
 
-@pytest.mark.parametrize("kind", ["scene", "ocr"])
-def test_visual_cache_replaces_unreadable_json_atomically(monkeypatch, tmp_path, kind):
+@pytest.mark.parametrize(("kind", "bad_cache"), [
+    ("scene", "["), ("scene", '{"scenes": []}'),
+    ("ocr", "["), ("ocr", '[{"frame_idx": 24, "timestamp_s": 2, "text": "slide"}]'),
+])
+def test_visual_cache_replaces_unusable_json_atomically(monkeypatch, tmp_path, kind, bad_cache):
     fake_keyframe_decoder(monkeypatch)
     output = tmp_path / "cache"
     target = output / FOLDER / "video.json"
     target.parent.mkdir(parents=True)
-    target.write_text("[", encoding="utf-8")
+    target.write_text(bad_cache, encoding="utf-8")
     if kind == "scene":
         module = runpy.run_module("src.data_pipeline.data_loader.scene_detector")
         processor = module["SceneDetector"](output_root=str(output))
@@ -978,14 +1061,14 @@ def test_visual_cache_replaces_unreadable_json_atomically(monkeypatch, tmp_path,
     def interrupt(source, destination):
         assert destination == target
         assert json.loads(source.read_text(encoding="utf-8"))
-        assert target.read_text(encoding="utf-8") == "["
+        assert target.read_text(encoding="utf-8") == bad_cache
         raise KeyboardInterrupt
 
     with monkeypatch.context() as fault:
         fault.setattr(Path, "replace", interrupt)
         with pytest.raises(KeyboardInterrupt):
             processor.process_playlist(*args)
-    assert target.read_text(encoding="utf-8") == "["
+    assert target.read_text(encoding="utf-8") == bad_cache
     assert set(target.parent.iterdir()) == {target}
     processor.process_playlist(*args)
     result = json.loads(target.read_text(encoding="utf-8"))
@@ -1044,7 +1127,7 @@ def test_keyframe_extraction_retries_only_missing_scene_samples(monkeypatch, tmp
     assert {path.name for path in output_dir.iterdir()} == {"000020.webp", "000060.webp", "60.jpg"}
 
 
-@pytest.mark.parametrize("damage", ["omitted", "reordered", "malformed"])
+@pytest.mark.parametrize("damage", ["omitted", "reordered", "malformed", "music"])
 def test_spellcheck_keeps_original_batch_when_caption_timing_changes(monkeypatch, damage):
     from src.data_pipeline.data_loader import llm_utils
 
@@ -1057,6 +1140,8 @@ def test_spellcheck_keeps_original_batch_when_caption_timing_changes(monkeypatch
                 corrected.pop()
             elif damage == "reordered":
                 corrected.reverse()
+            elif damage == "music":
+                corrected[-1] += " [Âm nhạc]"
             else:
                 corrected[-1] = "cách viết"
         return "\n".join(corrected)
@@ -1224,11 +1309,12 @@ def test_cli_validates_ocr_timing_and_coverage(monkeypatch, tmp_path, refresh_co
         assert artifact.read_bytes() == before
 
 
-@pytest.mark.parametrize(("edited", "neighbor_enriched"), [(False, True), (True, False)])
-def test_full_visual_run_scopes_ocr_to_affected_sources(monkeypatch, tmp_path, refresh_corpus, edited, neighbor_enriched):
+@pytest.mark.parametrize("invalid_cache", [None, "truncated", "wrong_time", "missing_time", "missing_text", "unknown_frame"])
+def test_full_visual_run_scopes_ocr_to_affected_sources(monkeypatch, tmp_path, refresh_corpus, invalid_cache):
+    edited = invalid_cache is not None
     package = "src.data_pipeline.data_loader"
     extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
-    if neighbor_enriched:
+    if not edited:
         write_json(extraction / "neighbor.json", [ocr_frame(2)])
         write_transcript(refresh_corpus.data_root, "cungdanhsachmoi", filename="neighbor")
         assert run_cli(monkeypatch) == 0
@@ -1264,7 +1350,25 @@ def test_full_visual_run_scopes_ocr_to_affected_sources(monkeypatch, tmp_path, r
                         lambda **kwargs: SimpleNamespace(process_playlist=run_ocr))
     if edited:
         extraction.mkdir(parents=True, exist_ok=True)
-        (extraction / "video.json").write_text("[", encoding="utf-8")
+        bad_ocr = extraction / "video.json"
+        if invalid_cache == "truncated":
+            bad_ocr.write_text("[", encoding="utf-8")
+        elif invalid_cache == "missing_time":
+            write_json(bad_ocr, [{"frame_idx": 48, "text": OCR_TEXT}])
+        elif invalid_cache == "missing_text":
+            write_json(bad_ocr, [{"frame_idx": 48, "timestamp_s": 2}])
+        elif invalid_cache == "wrong_time":
+            write_json(bad_ocr, [{**ocr_frame(2), "timestamp_s": 4}])
+        else:
+            write_json(bad_ocr, [ocr_frame(200)])
+            get_frame_times = downloader.get_frame_times
+
+            def probe(self, folder, requested, **kwargs):
+                if requested == {"video": {4800}}:
+                    return {}
+                return get_frame_times(self, folder, requested, **kwargs)
+
+            monkeypatch.setattr(downloader, "get_frame_times", probe)
         write_transcript(refresh_corpus.data_root, "capnhat")
 
     assert run_cli(monkeypatch, skip_visual=False) == 0

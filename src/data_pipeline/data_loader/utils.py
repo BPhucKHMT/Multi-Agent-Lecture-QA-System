@@ -10,6 +10,10 @@ from src.shared.config import get_path
 CAPTION_LINE = re.compile(r"(\d+:[0-5]?\d:[0-5]?\d)\s*-\s*(\d+:[0-5]?\d:[0-5]?\d),\s*(\S.*)")
 
 
+def is_indexable_caption(line: str) -> bool:
+    return bool(line.strip()) and "[âm nhạc]" not in line.lower()
+
+
 def playlist_folder(root: Path, playlist_id: str, folder_name: str) -> Path:
     matches = []
     target = root / folder_name
@@ -47,7 +51,7 @@ def atomic_write(path: Path, data: bytes):
 def read_scenes(path: Path) -> list:
     data = json.loads(path.read_text(encoding="utf-8"))
     scenes = data.get("scenes") if isinstance(data, dict) else data
-    if not isinstance(scenes, list) or not all(
+    if not isinstance(scenes, list) or not scenes or not all(
         isinstance(scene, list) and len(scene) == 2 and all(type(i) is int for i in scene)
         and 0 <= scene[0] <= scene[1]
         for scene in scenes

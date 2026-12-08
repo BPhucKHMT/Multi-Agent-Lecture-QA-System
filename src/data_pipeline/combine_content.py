@@ -85,7 +85,7 @@ def dedup_ocr_frames(frames: List[Dict[str, Any]]) -> list[str]:
     return slides
 
 
-def read_ocr_frames(path: Path) -> dict[int, dict]:
+def read_ocr_frames(path: Path, timestamps: dict[int, float] | None = None) -> dict[int, dict]:
     rows = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(rows, list):
         raise ValueError("Tệp OCR phải chứa danh sách frame")
@@ -94,7 +94,16 @@ def read_ocr_frames(path: Path) -> dict[int, dict]:
         index = row["frame_idx"]
         if type(index) is not int or index < 0 or index in frames:
             raise ValueError(f"Chỉ số frame không hợp lệ: {index}")
-        frames[index] = row
+        supplied = [float(row[key]) for key in ("timestamp_s", "timestamp_seconds") if row.get(key) is not None]
+        if not supplied or not all(math.isfinite(ts) and ts >= 0 for ts in supplied):
+            raise ValueError(f"Timestamp OCR không hợp lệ tại frame {index}")
+        timestamp = supplied[0] if timestamps is None else timestamps[index]
+        if not all(math.isclose(ts, timestamp, rel_tol=0, abs_tol=1e-6) for ts in supplied):
+            raise ValueError(f"Timestamp không khớp mốc trình chiếu của frame {index}")
+        text = row.get("text") or row.get("ocr_text")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"Nội dung OCR không hợp lệ tại frame {index}")
+        frames[index] = {"frame_idx": index, "timestamp_s": timestamp, "text": text}
     return frames
 
 
@@ -109,18 +118,7 @@ class ContentCombiner:
             if not json_file.is_file():
                 continue
             try:
-                by_frame = {}
-                for index, frame in read_ocr_frames(json_file).items():
-                    timestamp = timestamps[index]
-                    supplied = [frame[key] for key in ("timestamp_s", "timestamp_seconds") if frame.get(key) is not None]
-                    if not supplied or not all(math.isclose(float(ts), timestamp, rel_tol=0, abs_tol=1e-6) for ts in supplied):
-                        raise ValueError(f"Timestamp không khớp mốc trình chiếu của frame {index}")
-                    text = frame.get("text") or frame.get("ocr_text", "")
-                    if not isinstance(text, str):
-                        raise ValueError(f"Nội dung OCR không hợp lệ tại frame {index}")
-                    by_frame[index] = {
-                        "frame_idx": index, "timestamp_s": timestamp, "text": text,
-                    }
+                by_frame = read_ocr_frames(json_file, timestamps)
                 ocr_index[video_id] = [by_frame[index] for index in sorted(by_frame)]
             except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
                 print(f"⚠️ Không xác minh được frame OCR trong {json_file}: {exc}")

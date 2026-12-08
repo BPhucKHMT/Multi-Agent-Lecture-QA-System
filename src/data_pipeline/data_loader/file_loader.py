@@ -8,7 +8,7 @@ import multiprocessing
 
 from dotenv import load_dotenv
 
-from src.data_pipeline.data_loader.utils import CAPTION_LINE
+from src.data_pipeline.data_loader.utils import CAPTION_LINE, is_indexable_caption
 from src.storage.vectorstore import VectorDB # để kiểm tra các file đã chunk chưa
 from src.shared.config import get_path
 from src.retrieval.text_splitters.chunker import TranscriptChunker, timestamp_to_seconds
@@ -53,7 +53,7 @@ def parse_transcript(file_path: str) -> tuple[str, list[dict], str]:
     with open(file_path, "r", encoding="utf-8") as file:
         for line_number, line in enumerate(file, start=1):
             line = line.strip()
-            if not line or "[âm nhạc]" in line.lower():
+            if not is_indexable_caption(line):
                 continue
             match = CAPTION_LINE.fullmatch(line)
             if not match:
@@ -182,9 +182,18 @@ class Loader:
             ]
 
         for playlist_folder in tqdm(playlists, desc="Playlists", unit="playlist"):
+            output_path = os.path.join(output_dir, playlist_folder)
+            artifact = self.chunker.output_path(output_path)
+            if artifact.is_file() and any(
+                "transcript_sha256" in chunk["metadata"]
+                for chunk in json.loads(artifact.read_text(encoding="utf-8"))
+            ):
+                raise ValueError(
+                    f"Artifact {artifact} do pipeline quản lý. "
+                    "Chạy src.data_pipeline.data_loader.pipeline hoặc chọn PUQ_CHUNKS_DIR khác để xuất chunks."
+                )
             try:
                 playlist_path = os.path.join(root_data_dir, playlist_folder)
-                output_path = os.path.join(output_dir, playlist_folder)
                 os.makedirs(output_path, exist_ok=True)
 
                 metadata_path = os.path.join(playlist_path, metadata_dir)

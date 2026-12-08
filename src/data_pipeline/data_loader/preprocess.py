@@ -39,7 +39,7 @@ from .youtube_fetchers import (
     save_json,
 )
 from .llm_utils import correct_transcript_spelling
-from .utils import CAPTION_LINE
+from .utils import CAPTION_LINE, is_indexable_caption
 
 # =====================================================================
 # Đường dẫn
@@ -201,7 +201,7 @@ class LLMSpellChecker:
                 match = CAPTION_LINE.fullmatch(line.strip())
                 if not match:
                     return None
-                timestamps.append(match.group(1, 2))
+                timestamps.append((*match.group(1, 2), is_indexable_caption(line)))
             return timestamps
 
         for i in range(0, len(lines), batch_size):

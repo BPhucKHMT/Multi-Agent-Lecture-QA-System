@@ -83,10 +83,10 @@ class DataPipeline:
         payload = json.dumps(chunk, sort_keys=True, ensure_ascii=False).encode("utf-8")
         return f"puq:{sha256(payload).hexdigest()}"
 
-    def _verified_index_rows(self, ids: set[str]) -> dict:
+    def _verified_index_chunks(self, ids: set[str]) -> dict:
         stored = self.vector_db.get(ids=sorted(ids), include=["documents", "metadatas"])
         return {
-            chunk_id: row
+            chunk_id: {"page_content": text, "metadata": row}
             for chunk_id, text, row in zip(stored["ids"], stored["documents"], stored["metadatas"], strict=True)
             if row and self._chunk_id({"page_content": text, "metadata": row}) == chunk_id
         }
@@ -97,16 +97,34 @@ class DataPipeline:
         if current != digests:
             raise ValueError(f"Transcript thay đổi trong lúc cập nhật: {transcript_dir}")
 
-    def _has_only_ocr_predecessors(self, chunks: list[dict], ids: set[str], current_ids: set[str]) -> bool:
+    def _transcript_only_id(self, chunk: dict) -> str:
+        return self._chunk_id({"page_content": chunk["page_content"], "metadata": {
+            key: value for key, value in chunk["metadata"].items() if key != "ocr_content"
+        }})
+
+    def _recover_ocr_backfill(self, chunks: list[dict], ids: set[str], current_ids: set[str]) -> list[dict]:
         if not ids < current_ids:
-            return False
+            return []
+        verified = self._verified_index_chunks(current_ids)
+        if current_ids != verified.keys():
+            return []
+        extra_ids = current_ids - ids
         predecessors = {
-            self._chunk_id({"page_content": chunk["page_content"], "metadata": {
-                key: value for key, value in chunk["metadata"].items() if key != "ocr_content"
-            }})
+            self._transcript_only_id(chunk)
             for chunk in chunks if chunk["metadata"].get("ocr_content")
         }
-        return current_ids - ids <= predecessors and current_ids == self._verified_index_rows(current_ids).keys()
+        if extra_ids <= predecessors:
+            return chunks
+
+        pending = {}
+        for chunk_id in extra_ids:
+            chunk = verified[chunk_id]
+            text = chunk["metadata"].get("ocr_content")
+            predecessor = self._transcript_only_id(chunk)
+            if not isinstance(text, str) or not text.strip() or predecessor not in ids or predecessor in pending:
+                return []
+            pending[predecessor] = chunk
+        return [pending.get(self._chunk_id(chunk), chunk) for chunk in chunks]
 
     @staticmethod
     def _matches_transcript(chunks: list[dict], digest: str) -> bool:
@@ -273,7 +291,7 @@ class DataPipeline:
                 if name not in affected and name in retiring_names:
                     retained[name].add(self._chunk_id(chunk))
             check_ids = retiring_ocr | set().union(*retained.values())
-            verified = self._verified_index_rows(check_ids)
+            verified = self._verified_index_chunks(check_ids)
             eligible = affected | {name for name, ids in retained.items() if ids <= verified.keys()}
             replacements = {
                 ocr_signature(row) for chunk in chunks_data if
@@ -281,7 +299,7 @@ class DataPipeline:
             }
             protected -= {
                 chunk_id for chunk_id in retiring_ocr & stale_ids & verified.keys()
-                if ocr_signature(verified[chunk_id]) in replacements
+                if ocr_signature(verified[chunk_id]["metadata"]) in replacements
             }
         if protected:
             names = ", ".join(sorted({published_ocr[chunk_id] for chunk_id in protected}))
@@ -386,23 +404,22 @@ class DataPipeline:
                 self._matches_transcript(chunks, digest)
                 and all(chunk["metadata"].get("video_url") == video_urls[filename] for chunk in chunks)
                 and (not skip_transcript or ids == old.keys())
-                and (
-                    ids == current_ids
-                    or (not skip_transcript and self._has_only_ocr_predecessors(chunks, ids, current_ids))
-                )
             ):
-                text, _, _ = parse_transcript(path)
-                if not text:
-                    raise ValueError(f"Transcript không có nội dung hợp lệ: {path}")
-                staged.extend(chunks)
-            else:
-                changed[path] = digest
+                if ids != current_ids:
+                    chunks = [] if skip_transcript else self._recover_ocr_backfill(chunks, ids, current_ids)
+                if chunks:
+                    text, _, _ = parse_transcript(path)
+                    if not text:
+                        raise ValueError(f"Transcript không có nội dung hợp lệ: {path}")
+                    staged.extend(chunks)
+                    continue
+            changed[path] = digest
 
         if skip_transcript and (changed or not transcripts):
             raise ValueError(replay_error)
         if skip_transcript and skip_visual:
             ids = {self._chunk_id(chunk) for chunk in staged}
-            if ids != self._verified_index_rows(ids).keys():
+            if ids != self._verified_index_chunks(ids).keys():
                 raise ValueError(replay_error)
             self._check_transcript_digests(transcript_dir, digests)
             return
@@ -434,7 +451,7 @@ class DataPipeline:
                 if ocr_file.is_file():
                     try:
                         indices = set(read_ocr_frames(ocr_file))
-                    except (OSError, ValueError, TypeError, KeyError) as exc:
+                    except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
                         print(f"⚠️ Không đọc được frame OCR trong {ocr_file}: {exc}")
                     else:
                         if indices:
@@ -447,13 +464,23 @@ class DataPipeline:
                 downloader = VideoDownloader(output_root=get_path("videos_dir"))
             if extract_ids or (requested and not skip_visual):
                 self.step4_download({name: video_urls[name] for name in sorted(requested.keys() | extract_ids)}, folder_name)
+            if requested:
+                probed = downloader.get_frame_times(folder_name, requested)
+                for name in requested:
+                    try:
+                        timestamps = probed[name]
+                        read_ocr_frames(Path(paths["ocr_dir"]) / f"{name}.json", timestamps)
+                    except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        print(f"⚠️ Không xác minh được frame OCR của {name}: {exc}")
+                        if not skip_visual:
+                            extract_ids.add(name)
+                    else:
+                        frame_times[name] = timestamps
             if extract_ids:
                 fresh_frames = self.step5_visual_extract(folder_name, extract_ids, downloader)
                 if fresh_frames:
                     self.step6_ocr(folder_name, fresh_frames)
                     frame_times.update(fresh_frames)
-            if requested:
-                frame_times.update(downloader.get_frame_times(folder_name, requested))
             self.step7_combine(folder_name, chunks_file, frame_times)
             self.step8_index(folder_name, chunks_file, target, indexed, transcript_dir, digests, published_ocr, affected)
 

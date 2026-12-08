@@ -78,8 +78,8 @@ class OCRProcessor:
             if not timestamps:
                 continue
             try:
-                read_ocr_frames(out_json)
-            except (OSError, ValueError, TypeError, KeyError):
+                read_ocr_frames(out_json, timestamps)
+            except (OSError, ValueError, TypeError, KeyError, ArithmeticError):
                 pass
             else:
                 continue
