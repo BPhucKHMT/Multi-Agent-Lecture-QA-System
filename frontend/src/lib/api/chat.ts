@@ -1,6 +1,6 @@
 import { apiClient, authenticatedFetch } from "./client";
-import { normalizeSourceUrl } from "../utils/citation";
-import { normalizeDisplayText, stripDirectionalOverrides, visibleText } from "../utils/visibleText";
+import { normalizeSourceUrl } from "../utils/sourceUrl";
+import { hasVisibleText, stripDirectionalOverrides } from "../utils/visibleText";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
@@ -21,7 +21,7 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 function isNonblank(value: unknown): value is string {
-  return typeof value === "string" && Boolean(visibleText(value));
+  return typeof value === "string" && hasVisibleText(value);
 }
 
 function isConfidence(value: unknown): value is RagConfidence {
@@ -42,13 +42,11 @@ function isMathData(value: unknown): value is MathData {
 }
 
 function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
-  if (!isRecord(value) || typeof value.question !== "string" || !isStringArray(value.options)) return;
-  if (!visibleText(value.question)) return;
+  if (!isRecord(value) || !isNonblank(value.question) || !isStringArray(value.options)
+    || !value.options.every(hasVisibleText)) return;
   const { question_type: kind, correct_answer: inputAnswer, video_url = "", timestamp = "", explanation, video_title } = value;
   if (kind !== undefined && !["multiple_choice", "true_false", "short_answer"].includes(kind as string)) return;
-  const visibleOptions = value.options.map(visibleText);
-  if (kind !== "short_answer" && (!visibleOptions.length || !visibleOptions.every(Boolean)
-    || new Set(visibleOptions).size !== visibleOptions.length)) return;
+  if (kind !== "short_answer" && !value.options.length) return;
   if (typeof video_url !== "string" || typeof timestamp !== "string") return;
   const url = normalizeSourceUrl(video_url);
   const time = timestamp.replace(/^[\t-\r ]+|[\t-\r ]+$/g, "");
@@ -58,16 +56,14 @@ function normalizeQuizQuestion(value: unknown): QuizQuestion | undefined {
     || (video_title !== undefined && typeof video_title !== "string")) return;
 
   const normalized = {
-    ...value, question: normalizeDisplayText(value.question), options: value.options.map(normalizeDisplayText),
+    ...value, question: stripDirectionalOverrides(value.question), options: value.options.map(stripDirectionalOverrides),
     video_url: url, timestamp: time,
     ...(explanation === undefined ? {} : { explanation: stripDirectionalOverrides(explanation) }),
     ...(video_title === undefined ? {} : { video_title: stripDirectionalOverrides(video_title) }),
   };
   if (inputAnswer === undefined) return normalized;
-  if (typeof inputAnswer !== "string") return;
-  const answer = visibleText(inputAnswer);
-  if (answer && (kind === "short_answer" || visibleOptions.includes(answer))) {
-    return { ...normalized, correct_answer: normalizeDisplayText(inputAnswer) };
+  if (isNonblank(inputAnswer)) {
+    return { ...normalized, correct_answer: stripDirectionalOverrides(inputAnswer) };
   }
 }
 

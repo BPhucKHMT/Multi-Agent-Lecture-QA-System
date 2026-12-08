@@ -20,9 +20,8 @@ from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
 from src.rag_core.utils import (
-    normalize_display_text,
+    has_visible_text,
     normalize_source_url,
-    normalize_visible_text,
     strip_directional_overrides,
 )
 
@@ -92,27 +91,25 @@ def normalize_quiz_question(question: object) -> dict | None:
     prompt = question.get("question")
     kind = question.get("question_type", "multiple_choice")
     options = question.get("options")
-    if not isinstance(prompt, str) or not normalize_visible_text(prompt):
+    if not isinstance(prompt, str) or not has_visible_text(prompt):
         return None
     if kind not in ("multiple_choice", "true_false", "short_answer"):
         return None
-    if not isinstance(options, list) or not all(isinstance(option, str) for option in options):
+    if not isinstance(options, list) or not all(
+        isinstance(option, str) and has_visible_text(option) for option in options
+    ):
         return None
-    visible_options = [normalize_visible_text(option) for option in options]
-    if kind != "short_answer" and (not visible_options or not all(visible_options) or len(set(visible_options)) != len(visible_options)):
+    if kind != "short_answer" and not options:
         return None
     normalized = {
-        **question, "question": normalize_display_text(prompt),
-        "options": [normalize_display_text(option) for option in options],
+        **question, "question": strip_directional_overrides(prompt),
+        "options": [strip_directional_overrides(option) for option in options],
     }
     if "correct_answer" in question:
         answer = question["correct_answer"]
-        if not isinstance(answer, str):
+        if not isinstance(answer, str) or not has_visible_text(answer):
             return None
-        key = normalize_visible_text(answer)
-        if not key or (kind != "short_answer" and key not in visible_options):
-            return None
-        normalized["correct_answer"] = normalize_display_text(answer)
+        normalized["correct_answer"] = strip_directional_overrides(answer)
     for key in ("explanation", "video_title"):
         if key in question:
             if not isinstance(question[key], str):
@@ -132,20 +129,18 @@ def normalize_quiz_question(question: object) -> dict | None:
 def _canonical_correct_answer(options: list[str], answer: object) -> Optional[str]:
     if not isinstance(answer, str):
         return None
-    answer_key = normalize_visible_text(answer)
-    if not answer_key:
-        return None
-    visible_options = [(option, normalize_visible_text(option)) for option in options]
-    if any(key == answer_key for _, key in visible_options):
+    if answer in options:
         return answer
 
-    normalized = answer_key.casefold()
+    normalized = answer.strip().casefold()
     matches = []
-    for option, key in visible_options:
-        if key.casefold() == normalized:
+    for option in options:
+        if not isinstance(option, str):
+            continue
+        if option.strip().casefold() == normalized:
             matches.append(option)
             continue
-        labeled = re.match(r"^([A-Za-z])[.)]\s*(.+)$", key)
+        labeled = re.match(r"^\s*([A-Za-z])[.)]\s*(.+?)\s*$", option)
         if labeled and normalized in {
             labeled.group(1).casefold(), labeled.group(2).strip().casefold()
         }:
@@ -418,21 +413,18 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                     if expected_options is not None
                     else "Câu hỏi nhiều lựa chọn phải có options dạng danh sách"
                 )
-            if question_type != "short_answer":
-                if not all(isinstance(option, str) for option in options):
-                    raise ValueError("Lựa chọn phải có nội dung văn bản")
-                correct_answer = _canonical_correct_answer(
-                    options, question.get("correct_answer")
-                )
-                if correct_answer is None:
-                    raise ValueError("Đáp án đúng phải trùng một trong các lựa chọn")
-                question["correct_answer"] = correct_answer
-
             question["question_type"] = question_type
             question["options"] = options
             question = normalize_quiz_question(question)
             if question is None:
                 raise ValueError("Câu hỏi, lựa chọn hoặc nguồn quiz không hợp lệ")
+            if question_type != "short_answer":
+                correct_answer = _canonical_correct_answer(
+                    question["options"], question.get("correct_answer")
+                )
+                if correct_answer is None:
+                    raise ValueError("Đáp án đúng phải trùng một trong các lựa chọn")
+                question["correct_answer"] = correct_answer
             text_parts.append(f"**Câu {index}:** {question['question']}\n")
             text_parts.extend(f"- {option}\n" for option in question["options"])
 

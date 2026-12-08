@@ -27,7 +27,7 @@ from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
 from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS, normalize_quiz_question
 from src.rag_core.lang_graph_rag import workflow
-from src.rag_core.utils import normalize_source_url, normalize_visible_text
+from src.rag_core.utils import has_visible_text, normalize_source_url
 from src.shared.metrics import (
     CHAT_ACTIVE,
     CHAT_DURATION,
@@ -443,7 +443,7 @@ def _is_string_list(value: Any) -> bool:
 
 
 def _is_nonblank(value: Any) -> bool:
-    return isinstance(value, str) and bool(normalize_visible_text(value))
+    return isinstance(value, str) and has_visible_text(value)
 
 
 def _is_math_data(data: Any) -> bool:

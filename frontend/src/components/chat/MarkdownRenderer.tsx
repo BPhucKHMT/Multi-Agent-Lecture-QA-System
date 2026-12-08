@@ -6,7 +6,7 @@ import rehypeKatex from 'rehype-katex';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
-import { buildCitationItems, buildCitationItemsFromContext, linkCitationMarkers } from '../../lib/utils/citation';
+import { buildCitationItems, buildCitationItemsFromContext } from '../../lib/utils/citation';
 import type { RagResponse } from '../../types/rag';
 
 type MarkdownRendererProps = {
@@ -119,6 +119,38 @@ export default function MarkdownRenderer({
   isStreaming = false
 }: MarkdownRendererProps) {
 
+  const processedContent = useMemo(() => {
+    if (!content) return "";
+
+    // Tìm tất cả các trích dẫn [n]
+    const matches = Array.from(content.matchAll(/\[(\d+)\]/g));
+    if (matches.length === 0) return content;
+
+    // Lấy danh sách citation items để có URL thật
+    const citationItems = response
+      ? buildCitationItems(content, response)
+      : (tempContext && tempContext.length > 0 ? buildCitationItemsFromContext(content, tempContext) : []);
+
+    let result = content;
+    // Duyệt ngược từ cuối lên để tránh làm lệch index khi replace
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const match = matches[i];
+      const fullMatch = match[0];
+      const index = parseInt(match[1], 10);
+      const citation = citationItems.find(c => c.index === index);
+
+      if (citation && citation.video_url) {
+        const startIdx = match.index!;
+        // Thay [n] bằng [ [n] ](url) để hiển thị đẹp và clickable
+        result = result.substring(0, startIdx) +
+                 `[\\[${index}\\]](${citation.video_url})` +
+                 result.substring(startIdx + fullMatch.length);
+      }
+    }
+    return result;
+  }, [content, response, tempContext]);
+
+  // Vẫn cần danh sách citations cho CitationList hoặc logic khác nếu cần
   const citations = useMemo(() => {
     if (response) return buildCitationItems(content, response);
     if (tempContext && tempContext.length > 0) return buildCitationItemsFromContext(content, tempContext);
@@ -127,17 +159,21 @@ export default function MarkdownRenderer({
 
 
   const displayContent = useMemo(() => {
-    let fixed = content;
+    let fixed = processedContent;
     const codeBlockMatches = fixed.match(/```/g) || [];
     if (codeBlockMatches.length % 2 !== 0) {
       fixed += "\n```";
+    }
+    const mathDelimiterMatches = fixed.match(/(?<!\\)\$/g) || [];
+    if (mathDelimiterMatches.length % 2 !== 0) {
+      fixed += "$";
     }
     const boldMatches = fixed.match(/(?<!\\)\*\*/g) || [];
     if (boldMatches.length % 2 !== 0) {
        fixed += "**";
     }
     return fixed;
-  }, [content]);
+  }, [processedContent]);
 
   return (
     <div className="relative min-w-0 max-w-full overflow-hidden">
@@ -154,7 +190,7 @@ export default function MarkdownRenderer({
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto
       break-words ${className}`}>
       <ReactMarkdown 
-        remarkPlugins={[remarkGfm, remarkMath, [linkCitationMarkers, citations]]}
+        remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
         components={{
           code({ className, children, ...props }) {
@@ -176,11 +212,39 @@ export default function MarkdownRenderer({
               </code>
             );
           },
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const isCitation = href?.startsWith('cite:');
+
+            if (isCitation) {
+              const index = parseInt(href!.split(':')[1], 10);
+              const citation = citations.find(c => c.index === index);
+
+              if (citation && citation.video_url) {
+                return (
+                  <a
+                    href={citation.video_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mx-0.5 inline-flex items-center justify-center rounded-md bg-teal-50 border border-teal-100 px-1.5 py-0.5 text-[12.5px] font-bold text-teal-800 transition-all hover:bg-teal-600 hover:text-white hover:scale-105 active:scale-95 no-underline decoration-transparent"
+                    title={citation.title || "Xem nguồn video"}
+                  >
+                    {children}
+                  </a>
+                );
+              }
+              return (
+                <span className="mx-0.5 inline-flex items-center justify-center rounded-md bg-slate-100 px-1.5 py-0.5 text-[12.5px] font-bold text-slate-400 cursor-not-allowed">
+                  {children}
+                </span>
+              );
+            }
+
+            return (
+              <a href={href} target="_blank" rel="noreferrer">
+                {children}
+              </a>
+            );
+          },
           img: ({ src, alt }) => (
             <span className="not-prose my-4 block">
               <img

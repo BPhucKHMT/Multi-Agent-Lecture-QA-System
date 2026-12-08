@@ -66,17 +66,15 @@ describe("normalizeRagResponse", () => {
     });
   });
 
-  it("normalizes visible choices and keeps unsafe legacy quizzes in Markdown", () => {
-    expect(normalizeRagResponse(quizResponse({
-      question: "\uFEFFĐáp án\u0085nào đúng?\u200B\u2060",
-      options: ["\uFEFFĐu\u200B\u2060\u0301ng ", "S\u200dai"],
-      correct_answer: "Đúng\u2060 ",
-    })).quizzes).toMatchObject([{
-      question: "Đáp án nào đúng?", options: ["Đúng", "S\u200dai"], correct_answer: "Đúng",
-    }]);
+  it("preserves display strings and exact grading values for legacy quizzes", () => {
+    const payload = quizResponse({
+      question: "Đáp án nào đúng? اِختر",
+      options: ["Sai", "S\u200dai", " Đu\u0301ng "],
+      correct_answer: "Sai",
+    });
+    expect(normalizeRagResponse(payload).quizzes).toEqual(payload.quizzes);
     const invalid = quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" });
     expect(normalizeRagResponse(invalid)).toMatchObject({ text: invalid.text, quizzes: undefined });
-    expect(normalizeRagResponse(quizResponse({ options: ["\u200BĐúng", "Đúng", "Sai"] })).quizzes).toBeUndefined();
   });
 
   it.each([
@@ -118,24 +116,19 @@ it.each([
   quizResponse({ question: "" }),
   quizResponse({ options: [" ", "B"] }),
   quizResponse({ options: [] }),
-  quizResponse({ correct_answer: "C" }),
-  quizResponse({ options: ["Đúng", " Đúng ", "Sai"], correct_answer: "Đúng" }),
-  quizResponse({ options: ["\uFEFFA", "A", "B", "C"] }),
   quizResponse({ question: "\uFEFF\u0085" }),
   quizResponse({ question: "\u200B" }),
   quizResponse({ options: ["\u200B", "Sai"] }),
-  quizResponse({ options: ["\u200BĐúng", "Đúng", "Sai"], correct_answer: "Đúng" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u200B" }),
   quizResponse({ question: "\u2060" }),
   quizResponse({ options: ["\u2060", "Sai"] }),
-  quizResponse({ options: ["\u2060Đúng", "Đúng", "Sai"], correct_answer: "Đúng" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u2060" }),
   quizResponse({ question: "\u200e" }),
   quizResponse({ options: ["\u200f", "Sai"] }),
-  quizResponse({ options: ["\u200eĐúng", "Đúng", "Sai"], correct_answer: "Đúng" }),
-  quizResponse({ options: ["\u061cĐúng", "\u2067Đúng\u2069", "Sai"] }),
-  quizResponse({ options: ["abc", "\u202Eabc\u202C", "xyz"], correct_answer: "abc" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u202a\u202c" }),
+  quizResponse({ question: "\u200d" }),
+  quizResponse({ options: ["\u200c", "Sai"] }),
+  quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u200c\u200d" }),
   quizResponse({ video_url: "https://example.test:443\u0085" }),
   quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "01:70" }),
@@ -165,6 +158,8 @@ it.each([
   mathResponse("$x=1$"),
   quizResponse(),
   quizResponse({ correct_answer: "B" }),
+  quizResponse({ options: ["Sai", "S\u200dai"], correct_answer: "Sai" }),
+  quizResponse({ options: ["Đúng", " Đúng ", "Sai"], correct_answer: "C" }),
   quizResponse({ question: "Chọn \u2067Đúng\u2069", options: ["\u200eĐúng", "S\u200dai"], correct_answer: "\u200fĐúng" }),
   quizResponse({ question: "\u2067اِختر\u2069", options: ["نَعَ\u200Dم", "لا"], correct_answer: "نَعَ\u200Dم" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "Phép cộng" }),

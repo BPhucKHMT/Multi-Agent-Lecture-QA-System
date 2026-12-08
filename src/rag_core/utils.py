@@ -1,16 +1,14 @@
 import re
-import unicodedata
 
 from pydantic import AnyHttpUrl
 
 from src.rag_core.state import State
 
 
-_VISIBLE_WHITESPACE = re.compile(
-    r"[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a"
-    r"\u2028\u2029\u202f\u205f\u3000\ufeff]+"
+_VISIBLE_CHARACTER = re.compile(
+    r"[^\u0009-\u000d\u0020\u0085\u00a0\u061c\u1680\u2000-\u200f"
+    r"\u2028-\u202f\u205f\u2060\u2066-\u2069\u3000\ufeff]"
 )
-_BIDI_CONTROLS = re.compile(r"[\u061c\u200e\u200f\u2066-\u2069]")
 _DIRECTIONAL_OVERRIDES = re.compile(r"[\u202a-\u202e]")
 _URL_WHITESPACE_OR_CONTROL = re.compile(
     r"[\\\x00-\x20\x7f-\x9f\u00a0\u1680\u2000-\u200b"
@@ -22,13 +20,8 @@ def strip_directional_overrides(value: str) -> str:
     return _DIRECTIONAL_OVERRIDES.sub("", value)
 
 
-def normalize_display_text(value: str) -> str:
-    text = unicodedata.normalize("NFC", strip_directional_overrides(value).replace("\u200b", "").replace("\u2060", ""))
-    return _VISIBLE_WHITESPACE.sub(" ", text).strip(" ")
-
-
-def normalize_visible_text(value: str) -> str:
-    return normalize_display_text(_BIDI_CONTROLS.sub("", value))
+def has_visible_text(value: str) -> bool:
+    return _VISIBLE_CHARACTER.search(value) is not None
 
 
 def normalize_source_url(value: str) -> str | None:
