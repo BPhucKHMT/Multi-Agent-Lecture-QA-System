@@ -23,6 +23,10 @@ def _normalize_text(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", ascii_text.lower()).strip()
 
 
+def _normalize_search_text(value: str) -> str:
+    return _normalize_text(value.replace("đ", "d").replace("Đ", "D"))
+
+
 def _normalize_video_title(stem: str) -> str:
     cleaned = re.sub(r"\.f\d+$", "", stem, flags=re.IGNORECASE)
     cleaned = re.sub(r"^\d+\s*-\s*", "", cleaned)
@@ -83,7 +87,7 @@ def _build_video_index() -> List[Dict[str, Any]]:
                 "file_name": None,  # Không dùng file local
                 "relative_path": None,
                 "file_size_mb": None,
-                "_search_key": _normalize_text(
+                "_search_key": _normalize_search_text(
                     f"{normalized_title} {course_name} {video_id}"
                 ),
             }
@@ -109,7 +113,7 @@ def list_videos(query: str = "", page: int = 1, page_size: int = 20) -> Dict[str
             "videos": [],
         }
 
-    query_text = _normalize_text(query)
+    query_text = _normalize_search_text(query)
     if query_text:
         all_videos = [v for v in all_videos if query_text in v.get("_search_key", "")]
 

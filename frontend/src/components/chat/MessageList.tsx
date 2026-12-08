@@ -154,7 +154,7 @@ export default function MessageList({ messages, isLoading = false, streamingStat
                 )}
 
                 {isUser ? (
-                  <p className="whitespace-pre-wrap text-[15px] font-medium leading-relaxed tracking-tight">{message.content}</p>
+                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] font-medium leading-relaxed tracking-tight">{message.content}</p>
                 ) : (
                   <div className="flex min-w-0 max-w-full flex-col gap-3">
                     {isAssistantWaiting ? (

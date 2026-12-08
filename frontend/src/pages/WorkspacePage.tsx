@@ -7,7 +7,7 @@ import MessageList from "../components/chat/MessageList";
 import ConversationSidebar from "../components/sidebar/ConversationSidebar";
 import { useConversationStore } from "../store/conversationStore";
 import { getVideos, summarizeVideo } from "../lib/api/videos";
-import type { VideoItem } from "../types/api";
+import type { VideoListResponse } from "../types/api";
 import type { AppSection, DiscussionContext } from "../types/app";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
@@ -36,20 +36,17 @@ const SummaryLoading = () => (
   </div>
 );
 
+type CatalogRequest = { query: string; page: number };
+type CatalogResult = { request: CatalogRequest; response: VideoListResponse | null };
+
 function SummaryHubPanel({
   onDiscussInChat,
 }: {
   onDiscussInChat: (context: DiscussionContext) => void;
 }) {
-  const [videos, setVideos] = useState<VideoItem[]>([]);
-  const [isLoadingVideos, setIsLoadingVideos] = useState(true);
-  const [videoError, setVideoError] = useState<string | null>(null);
   const [searchText, setSearchText] = useState("");
-  const [appliedSearch, setAppliedSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize] = useState(12);
-  const [totalVideos, setTotalVideos] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
+  const [catalogRequest, setCatalogRequest] = useState<CatalogRequest>({ query: "", page: 1 });
+  const [catalogResult, setCatalogResult] = useState<CatalogResult | null>(null);
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const [summaryText, setSummaryText] = useState("");
   const [summarizedVideoId, setSummarizedVideoId] = useState<string | null>(null);
@@ -63,51 +60,44 @@ function SummaryHubPanel({
   };
 
   useEffect(() => {
-    let mounted = true;
-    setIsLoadingVideos(true);
-    setVideoError(null);
-
-    getVideos({ query: appliedSearch, page, pageSize })
+    let active = true;
+    getVideos({ ...catalogRequest, pageSize: 12 })
       .then((response) => {
-        if (!mounted) return;
-        setVideos(response.videos);
-        setTotalVideos(response.total);
-        setTotalPages(response.total_pages);
-        setSelectedVideoId((current) => current ?? response.videos[0]?.id ?? null);
+        if (active) setCatalogResult({ request: catalogRequest, response });
       })
-      .catch((error: unknown) => {
-        if (!mounted) return;
-        setVideoError(error instanceof Error ? error.message : "Không tải được danh sách video.");
-      })
-      .finally(() => {
-        if (mounted) setIsLoadingVideos(false);
+      .catch(() => {
+        if (active) setCatalogResult({ request: catalogRequest, response: null });
       });
 
     return () => {
-      mounted = false;
+      active = false;
     };
-  }, [appliedSearch, page, pageSize]);
+  }, [catalogRequest]);
 
-  const selectedVideo = useMemo(
-    () => videos.find((video) => video.id === selectedVideoId) ?? videos[0] ?? null,
-    [videos, selectedVideoId],
-  );
-
-  const canGoPrevious = page > 1;
-  const canGoNext = totalPages > 0 && page < totalPages;
+  const { query, page } = catalogRequest;
+  const trimmedSearch = searchText.trim();
+  const isSearchPending = trimmedSearch !== query;
+  const currentResult = !isSearchPending && catalogResult?.request === catalogRequest ? catalogResult : null;
+  const isLoadingVideos = currentResult === null;
+  const catalog = currentResult?.response;
+  const videos = catalog?.videos ?? [];
+  const selectedVideo = videos.find((video) => video.id === selectedVideoId) ?? videos[0] ?? null;
+  const canGoPrevious = !isSearchPending && page > 1;
+  const canGoNext = Boolean(catalog && page < catalog.total_pages);
 
   const applySearch = () => {
-    setPage(1);
-    setAppliedSearch(searchText.trim());
+    if (isSearchPending || page !== 1) {
+      setCatalogRequest({ query: trimmedSearch, page: 1 });
+    }
   };
 
   useEffect(() => {
+    if (!isSearchPending) return;
     const timeoutId = window.setTimeout(() => {
-      setPage(1);
-      setAppliedSearch(searchText.trim());
+      setCatalogRequest({ query: trimmedSearch, page: 1 });
     }, 250);
     return () => window.clearTimeout(timeoutId);
-  }, [searchText]);
+  }, [isSearchPending, trimmedSearch]);
 
   useEffect(() => {
     if (!selectedVideo) return;
@@ -203,16 +193,16 @@ function SummaryHubPanel({
             <p className="mt-2 text-[13px] text-slate-400">Tóm tắt để kích hoạt chế độ thảo luận sâu.</p>
           ) : null}
 
-          {summaryError ? <p className="mt-2 text-sm text-red-500">{summaryError}</p> : null}
+          {selectedVideo && summaryError ? <p className="mt-2 text-sm text-red-500">{summaryError}</p> : null}
         </div>
 
-        {isSummarizing ? (
+        {selectedVideo && isSummarizing ? (
           <div className="puq-pane rounded-xl bg-white p-8 shadow-sm border border-slate-200/60">
              <SummaryLoading />
           </div>
         ) : null}
 
-        {summaryText ? (
+        {selectedVideo && summarizedVideoId === selectedVideo.id && summaryText ? (
           <div className="puq-pane rounded-xl bg-white/80 p-5 shadow-sm pr-2 border border-slate-200/60">
             <p className="mb-2 text-sm font-semibold text-teal-800">Kết quả tóm tắt AI</p>
             <MessageList 
@@ -252,11 +242,13 @@ function SummaryHubPanel({
           </button>
         </div>
 
-        <p className="mt-2 text-xs text-slate-500">Tổng: {totalVideos} video</p>
+        <p role="status" className="mt-2 text-xs text-slate-500">
+          {isLoadingVideos ? "Đang tải danh sách video…" : catalog && `Tổng: ${catalog.total} video`}
+        </p>
 
         <div className="mt-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
           {isLoadingVideos ? (
-            <div className="space-y-2">
+            <div aria-hidden="true" className="space-y-2">
               {Array.from({ length: 6 }).map((_, idx) => (
                 <div key={idx} className="rounded-xl border border-slate-200 p-2.5">
                   <div className="flex items-start gap-3">
@@ -270,9 +262,20 @@ function SummaryHubPanel({
               ))}
             </div>
           ) : null}
-          {videoError ? <p className="text-sm text-red-600">{videoError}</p> : null}
-          {!isLoadingVideos && !videoError && videos.length === 0 ? (
-            <p className="text-sm text-slate-500">Không tìm thấy video phù hợp.</p>
+          {catalog === null ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+              <p role="alert" className="text-sm text-red-700">Không tải được danh sách video.</p>
+              <button
+                type="button"
+                onClick={() => setCatalogRequest({ query, page })}
+                className="mt-2 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition-colors hover:bg-red-100"
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : null}
+          {catalog && videos.length === 0 ? (
+            <p role="status" className="text-sm text-slate-500">Không tìm thấy video phù hợp.</p>
           ) : null}
 
           {videos.map((video) => {
@@ -315,16 +318,18 @@ function SummaryHubPanel({
           <button
             type="button"
             disabled={!canGoPrevious}
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
+            onClick={() => setCatalogRequest({ query, page: page - 1 })}
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50 transition-colors duration-200"
           >
             Trang trước
           </button>
-          <span className="text-xs font-semibold text-slate-500">Trang {totalPages === 0 ? 0 : page}/{totalPages}</span>
+          <span className="text-xs font-semibold text-slate-500">
+            {catalog ? `Trang ${catalog.total_pages === 0 ? 0 : page}/${catalog.total_pages}` : !isSearchPending && `Trang ${page}`}
+          </span>
           <button
             type="button"
             disabled={!canGoNext}
-            onClick={() => setPage((current) => current + 1)}
+            onClick={() => setCatalogRequest({ query, page: page + 1 })}
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50 transition-colors duration-200"
           >
             Trang sau
