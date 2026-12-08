@@ -143,11 +143,7 @@ Cài dependencies từ root:
 pip install -r requirements.txt
 ```
 
-Chạy data pipeline khi cần cập nhật dữ liệu:
-
-```powershell
-python -m src.data_pipeline.pipeline
-```
+Xem [hướng dẫn chạy data pipeline và cập nhật transcript](data_pipeline/README.md).
 
 Compile nhanh module AI:
 

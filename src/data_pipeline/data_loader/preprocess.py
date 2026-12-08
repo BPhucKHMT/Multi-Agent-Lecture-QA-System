@@ -39,6 +39,7 @@ from .youtube_fetchers import (
     save_json,
 )
 from .llm_utils import correct_transcript_spelling
+from .utils import CAPTION_LINE, is_indexable_caption
 
 # =====================================================================
 # Đường dẫn
@@ -192,13 +193,25 @@ class LLMSpellChecker:
 
         print(f"   (Batching: {len(lines)} dòng -> {len(lines)//batch_size + 1} đợt)")
 
+        def caption_times(batch: str):
+            timestamps = []
+            for line in batch.splitlines():
+                if not line.strip():
+                    continue
+                match = CAPTION_LINE.fullmatch(line.strip())
+                if not match:
+                    return None
+                timestamps.append((*match.group(1, 2), is_indexable_caption(line)))
+            return timestamps
+
         for i in range(0, len(lines), batch_size):
             batch = "\n".join(lines[i:i + batch_size])
             if not batch.strip():
                 continue
 
             corrected_batch = correct_transcript_spelling(batch)
-            if corrected_batch:
+            original_times = caption_times(batch)
+            if corrected_batch and original_times and caption_times(corrected_batch) == original_times:
                 corrected_lines.append(corrected_batch)
             else:
                 # Nếu API lỗi, lấy lại bản gốc của batch đó để không mất dữ liệu
