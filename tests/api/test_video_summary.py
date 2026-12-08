@@ -16,6 +16,7 @@ from src.data_pipeline.data_loader.utils import write_transcript
 
 SUMMARY = "Đồ thị gồm các đỉnh và các cạnh."
 TRANSCRIPT = "Bài giảng thử nghiệm về đồ thị."
+TIMESTAMP_HEADER = "0:00:00 - 0:00:08, "
 
 
 @pytest.fixture
@@ -198,6 +199,32 @@ def test_summary_selects_processed_then_raw_and_reports_missing(
     processed.write_text(TRANSCRIPT, encoding="utf-8")
     assert request("lecture").json()["summary"] == SUMMARY
     assert provider.ainvoke.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("content", "usable"),
+    [(TIMESTAMP_HEADER[:end], False) for end in range(2, len(TIMESTAMP_HEADER) + 1)]
+    + [(TIMESTAMP_HEADER + TRANSCRIPT, True), (TRANSCRIPT, True), ("0", True)],
+)
+def test_summary_rejects_timestamp_header_prefixes(summary_endpoint, tmp_path, content, usable):
+    request, _, provider, cache = summary_endpoint
+    course = tmp_path / "CS101"
+    processed = course / "processed_transcripts" / "lecture.txt"
+    raw = course / "transcripts" / "lecture.txt"
+    original = "Bản chép lời gốc."
+    processed.write_text(content, encoding="utf-8")
+    raw.parent.mkdir()
+    raw.write_text(original, encoding="utf-8")
+
+    assert request("lecture").status_code == 200
+    expected = content if usable else original
+    assert f"Transcript:\n{expected}\n\n" in provider.ainvoke.await_args.args[0][0].content
+
+    processed.unlink()
+    raw.write_text(content, encoding="utf-8")
+    assert request("lecture").status_code == (200 if usable else 404)
+    assert cache.get.call_count == (2 if usable else 1)
+    provider.ainvoke.assert_awaited_once()
 
 
 @pytest.mark.parametrize("invalid_raw", [b"", b"0:00:00 - 0:00:", b"\xff"])

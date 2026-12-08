@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 _SUMMARY_CACHE_LOCAL_MAX_ENTRIES = 128
 _summary_cache_local: OrderedDict[str, str] = OrderedDict()
 _TIMESTAMP_ONLY_LINE = re.compile(
-    r"^[ \t]*\d+:\d+:\d*(?:[ \t]*-(?:[ \t]*\d+(?::\d*(?::\d*)?)?)?)?[ \t]*(?:,[ \t]*)?$",
+    r"^[ \t]*\d+:\d*(?::\d*)?(?:[ \t]*-(?:[ \t]*\d+(?::\d*(?::\d*)?)?)?)?[ \t]*(?:,[ \t]*)?$",
     re.MULTILINE,
 )
 
