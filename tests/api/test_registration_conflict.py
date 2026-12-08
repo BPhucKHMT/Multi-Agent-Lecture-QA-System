@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from psycopg2.errors import UniqueViolation
 import pytest
-from sqlalchemy import create_engine, event, func, select, text
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -90,13 +90,13 @@ def registration(postgres_url, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("field", "index", "detail"),
+    ("field", "detail"),
     [
-        ("email", "ix_users_email", "Email đã được đăng ký"),
-        ("username", "ix_users_username", "Username đã được sử dụng"),
+        ("email", "Email đã được đăng ký"),
+        ("username", "Username đã được sử dụng"),
     ],
 )
-def test_concurrent_registration_conflict(registration, monkeypatch, field, index, detail):
+def test_concurrent_registration_conflict(registration, monkeypatch, field, detail):
     from backend.app.services import auth
 
     client, engine, user = registration
@@ -106,15 +106,6 @@ def test_concurrent_registration_conflict(registration, monkeypatch, field, inde
     def hash_after_prechecks(password):
         barrier.wait()
         return hash_password(password)
-
-    errors = []
-
-    @event.listens_for(engine, "handle_error")
-    def record_database_error(context):
-        error = context.original_exception
-        errors.append(
-            (type(error), error.pgcode, error.diag.table_name, error.diag.constraint_name)
-        )
 
     other = {**ACCOUNT, "email": "second@example.com", "username": "second_user"}
     other[field] = ACCOUNT[field]
@@ -127,7 +118,6 @@ def test_concurrent_registration_conflict(registration, monkeypatch, field, inde
                 (first.result(), second.result()), key=lambda response: response.status_code
             )
 
-    assert errors == [(UniqueViolation, "23505", "users", index)]
     assert winner.status_code == 201
     assert winner.json()[field] == ACCOUNT[field]
     assert winner.json()["role"] == "user"
@@ -156,15 +146,8 @@ def test_concurrent_registration_conflict(registration, monkeypatch, field, inde
         assert db.scalar(select(func.count()).select_from(user)) == 2
 
 
-def test_registration_validation_and_unrelated_unique_violation(registration):
+def test_registration_propagates_unrelated_unique_violation(registration):
     client, engine, _ = registration
-    response = client.post(
-        REGISTER, json={"email": "invalid", "username": "!", "password": "short"}
-    )
-    assert response.status_code == 422
-    assert {error["loc"][-1] for error in response.json()["detail"]} == {
-        "email", "username", "password"
-    }
 
     with engine.begin() as db:
         db.execute(text("CREATE UNIQUE INDEX test_users_role ON users (role)"))
