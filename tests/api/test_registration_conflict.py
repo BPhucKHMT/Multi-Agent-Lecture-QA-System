@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from psycopg2.errors import UniqueViolation
 import pytest
 from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,40 +36,52 @@ def postgres_url(tmp_path_factory):
         pytest.skip("Cần PUQ_TEST_POSTGRES_BIN để chạy PostgreSQL tạm")
 
     data = tmp_path_factory.mktemp("registration-postgres")
-    password = token_hex(32)
+    url = URL.create(
+        "postgresql+psycopg2", username="test", password=token_hex(32),
+        host="127.0.0.1", database="postgres",
+    )
 
-    def run(program, *args, input=None):
+    def pg_ctl(*args):
         subprocess.run(
-            [Path(bin_dir) / program, *args],
-            input=input,
+            [Path(bin_dir) / "pg_ctl", *args],
             check=True,
             timeout=20,
         )
 
-    run(
-        "initdb", "-D", data, "-U", "test", "--no-locale", "-E", "UTF8",
-        "--auth-host=scram-sha-256", "--auth-local=scram-sha-256", "--pwfile=/dev/stdin",
-        input=f"{password}\n".encode(),
-    )
+    try:
+        subprocess.run(
+            [
+                Path(bin_dir) / "initdb", "-D", data, "-U", "test", "--no-locale",
+                "-E", "UTF8", "--auth-host=scram-sha-256", "--pwfile=/dev/stdin",
+            ],
+            input=f"{url.password}\n".encode(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"initdb thất bại ({type(exc).__name__})") from None
+
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
 
     try:
-        run(
-            "pg_ctl", "-D", data, "-l", data / "server.log", "-t", "10",
+        pg_ctl(
+            "-D", data, "-l", data / "server.log", "-t", "10",
             "-o", f"-h 127.0.0.1 -p {port} -k '' -c statement_timeout=10000",
             "-w", "start",
         )
-        yield f"postgresql+psycopg2://test:{password}@127.0.0.1:{port}/postgres"
+        yield url.set(port=port)
     finally:
         if (data / "postmaster.pid").exists():
-            run("pg_ctl", "-D", data, "-m", "immediate", "-w", "stop")
+            pg_ctl("-D", data, "-m", "immediate", "-w", "stop")
 
 
 @pytest.fixture
 def registration(postgres_url, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", postgres_url)
+    monkeypatch.setenv("DATABASE_URL", postgres_url.render_as_string(hide_password=True))
     from backend.app.api.v1.endpoints.auth import get_db, router
     from backend.app.models.user import User
 
