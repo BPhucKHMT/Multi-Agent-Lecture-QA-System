@@ -153,6 +153,13 @@ Backend nhận request trong khi RAG prewarm chạy nền. Prewarm tạo embeddi
 
 Xem [cách lấy tài nguyên RAG trong request](../src/rag_core/README.md#tài-nguyên-rag-dùng-chung).
 
+### Kiểm tra trạng thái
+
+- `GET /health` báo tiến trình API đang chạy.
+- `GET /health/ready` trả `200` khi PostgreSQL (`SELECT 1`), Redis (`PING`) và RAG prewarm đều đạt. Khi có lỗi hoặc prewarm chưa xong, endpoint trả `503` và trường `checks` đánh dấu từng kiểm tra bằng `true` hoặc `false`.
+
+Docker Compose dùng `/health/ready` cho cả API CPU và GPU, với 5 phút khởi động trước khi tính lần kiểm tra thất bại. Frontend chờ API của profile đang bật trong lúc khởi động. Nếu API bị đánh dấu `unhealthy`, Compose cảnh báo và có thể vẫn khởi động frontend vì dependency theo profile là tùy chọn. Lệnh `up --no-deps` bỏ qua bước chờ này.
+
 ---
 
 ## Database
