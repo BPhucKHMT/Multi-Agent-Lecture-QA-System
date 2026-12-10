@@ -128,7 +128,10 @@ API chọn hội thoại có hoạt động gần nhất. Response tuân theo
 Tiêu đề và `created_at` lấy từ tin nhắn đầu tiên của mỗi hội thoại.
 
 `DELETE /api/v1/chat/sessions/{session_id}` trả `204` sau khi xóa hoặc `404` nếu
-người dùng hiện tại không có hội thoại đó. Các mục semantic cache hết hạn theo TTL đã cấu hình.
+người dùng hiện tại không có hội thoại đó. Câu hỏi và câu trả lời của hội thoại
+đã xóa có thể vẫn nằm trong bộ nhớ đệm ngữ nghĩa Redis riêng của tài khoản đến
+khi mục cache hết hạn theo TTL cấu hình (mặc định 24 giờ). Người dùng khác không
+thể truy cập các mục cache này.
 
 ---
 
