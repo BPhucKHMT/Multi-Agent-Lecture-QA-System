@@ -213,12 +213,12 @@ export default function MarkdownRenderer({
     <div className="relative min-w-0 max-w-full overflow-hidden">
       <div className={`prose prose-slate prose-base max-w-none 
       prose-headings:font-bold prose-headings:text-slate-900 
-      prose-p:leading-[1.75] prose-p:text-slate-800 prose-p:my-4
+      prose-p:leading-[1.75] prose-p:text-slate-800 prose-p:my-4 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0
       prose-strong:font-bold prose-strong:text-slate-900
       prose-ul:my-4 prose-ul:list-disc prose-ul:pl-6
       prose-ol:my-4 prose-ol:list-decimal prose-ol:pl-6
       prose-li:my-1.5 prose-li:leading-relaxed
-      prose-a:text-teal-600 prose-a:no-underline hover:prose-a:underline
+      prose-a:text-teal-800 prose-a:no-underline hover:prose-a:underline
       prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded-md prose-code:bg-slate-100 prose-code:text-teal-700 prose-code:before:content-none prose-code:after:content-none prose-code:break-words prose-code:whitespace-pre-wrap
       prose-pre:bg-transparent prose-pre:p-0 prose-pre:my-0 prose-pre:max-w-full prose-pre:overflow-x-auto
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto

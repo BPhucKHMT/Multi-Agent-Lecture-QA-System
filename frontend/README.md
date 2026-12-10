@@ -33,7 +33,7 @@ frontend/
 │   │   ├── providers.tsx     # React Context provider
 │   │   ├── router.tsx        # React Router routes
 │   │   └── layouts/
-│   │       └── MainLayout.tsx # Layout chính (sidebar + content)
+│   │       └── AuthLayout.tsx # Layout đăng nhập và đăng ký
 │   ├── components/
 │   │   ├── README.md
 │   │   ├── chat/
@@ -44,8 +44,6 @@ frontend/
 │   │   │   ├── MessageList.tsx      # Danh sách messages
 │   │   │   ├── MessageList.test.tsx # Test MessageList
 │   │   │   └── QuizComponent.tsx    # Render quiz UI
-│   │   ├── shared/
-│   │   │   └── Icons.tsx            # Lucide React icons tập trung
 │   │   └── sidebar/
 │   │       └── ConversationSidebar.tsx # Sidebar lịch sử chat
 │   ├── lib/
