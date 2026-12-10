@@ -19,7 +19,7 @@ service = chat.chat_service
 
 
 @pytest.fixture
-def chat_api(monkeypatch, tmp_path):
+def chat_api(monkeypatch, tmp_path, chat_body_without_quota):
     engine = create_engine(f"sqlite:///{tmp_path / 'chat.sqlite'}")
     Base.metadata.create_all(engine)
     user_id = uuid.uuid4()
@@ -37,7 +37,7 @@ def chat_api(monkeypatch, tmp_path):
         chat.get_db: get_db,
         chat.get_current_user: lambda: SimpleNamespace(id=user_id),
         chat.get_redis_binary: lambda: None,
-        chat.limit_chat_rate: lambda: None,
+        chat.limit_chat_rate: chat_body_without_quota,
     })
     monkeypatch.setattr(service, "get_langfuse_client", lambda: None)
     monkeypatch.setattr(service, "SEMANTIC_CACHE_ENABLED", False)

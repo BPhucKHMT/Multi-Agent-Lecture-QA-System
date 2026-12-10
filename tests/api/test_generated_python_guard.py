@@ -22,7 +22,7 @@ from src.rag_core.tools import sandbox
     ids=["coding", "math"],
 )
 def test_chat_stream_reports_generated_python_as_unverified(
-    monkeypatch, agent, tool, response_type
+    monkeypatch, agent, tool, response_type, chat_body_without_quota
 ):
     code = "print(6 * 7)"
     replies = [f"```python\n{code}\n```"]
@@ -77,7 +77,7 @@ def test_chat_stream_reports_generated_python_as_unverified(
                 )
                 overrides.setitem(app.dependency_overrides, chat.get_db, lambda: db)
                 overrides.setitem(app.dependency_overrides, chat.get_redis_binary, lambda: None)
-                overrides.setitem(app.dependency_overrides, chat.limit_chat_rate, lambda: None)
+                overrides.setitem(app.dependency_overrides, chat.limit_chat_rate, chat_body_without_quota)
                 response = asyncio.run(post_stream())
 
             assert response.status_code == 200

@@ -142,7 +142,7 @@ class CacheIndex:
 
 
 @pytest.fixture
-def cache_chat(monkeypatch):
+def cache_chat(monkeypatch, chat_body_without_quota):
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
@@ -178,7 +178,7 @@ def cache_chat(monkeypatch):
         chat_endpoint.get_db: session,
         chat_endpoint.get_current_user: lambda: user,
         chat_endpoint.get_redis_binary: lambda: redis,
-        chat_endpoint.limit_chat_rate: lambda: None,
+        chat_endpoint.limit_chat_rate: chat_body_without_quota,
     }
 
     with TestClient(app) as client, Session(engine) as db:

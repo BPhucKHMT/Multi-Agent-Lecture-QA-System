@@ -61,7 +61,7 @@ def chat_quota(monkeypatch):
     app.dependency_overrides[deps.get_redis_dep] = lambda: redis
     app.dependency_overrides[chat.get_redis_binary] = lambda: None
 
-    async def post(token, address, headers):
+    async def post(token, address, headers, payload):
         if token:
             headers["Authorization"] = f"Bearer {token}"
         async with httpx.AsyncClient(
@@ -70,12 +70,12 @@ def chat_quota(monkeypatch):
         ) as client:
             return await client.post(
                 "/api/v1/chat/stream",
-                json={"user_message": CHAT_MESSAGE},
+                json={"user_message": CHAT_MESSAGE, **payload},
                 headers=headers,
             )
 
-    def send(token=None, *, address="192.0.2.10", **headers):
-        return asyncio.run(post(token, address, headers))
+    def send(token=None, *, address="192.0.2.10", payload=None, **headers):
+        return asyncio.run(post(token, address, headers, payload or {}))
 
     return SimpleNamespace(
         send=send,
@@ -133,6 +133,30 @@ def test_chat_requires_authentication_before_consuming_quota(chat_quota, token):
     response = chat_quota.send(token)
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert chat_quota.redis.dbsize() == 0
+
+
+def test_chat_replays_share_one_quota_slot(chat_quota):
+    quota = chat_quota
+    turn = {"conversation_id": "first", "turn_id": "original"}
+    for _ in range(11):
+        assert quota.send(quota.alice, payload=turn).status_code == 200
+
+    for index in range(8):
+        distinct_turn = {**turn, "turn_id": f"turn-{index}"}
+        assert quota.send(quota.alice, payload=distinct_turn).status_code == 200
+
+    other_conversation_turn = {**turn, "conversation_id": "second"}
+    assert quota.send(quota.alice, payload=other_conversation_turn).status_code == 200
+    assert quota.send(quota.alice, payload={**turn, "turn_id": "new"}).status_code == 429
+    assert quota.send(quota.alice_other_session, payload=turn).status_code == 200
+
+
+def test_invalid_chat_turn_does_not_consume_quota(chat_quota):
+    response = chat_quota.send(chat_quota.alice, payload={"turn_id": "missing-conversation"})
+    assert response.status_code == 422
+    [error] = response.json()["detail"]
+    assert error["loc"] == ["body"]
     assert chat_quota.redis.dbsize() == 0
 
 
