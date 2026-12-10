@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from fakeredis import FakeRedis
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lupa.lua51 import LuaRuntime
@@ -38,6 +39,7 @@ class CacheRedis:
     def __init__(self):
         self.hashes = {}
         self.pointers = {}
+        self.answers = FakeRedis()
         self.indexes = {}
         self.expires_at = {}
         self.now = 0
@@ -47,7 +49,14 @@ class CacheRedis:
         self.memory_full = False
 
     def get(self, key):
-        return self.pointers.get(key)
+        if self.fail_read:
+            raise ConnectionError("Redis không khả dụng")
+        return self.pointers.get(key) or self.answers.get(key)
+
+    def set(self, key, value, *, ex):
+        if self.fail_write:
+            raise ConnectionError("Redis không khả dụng")
+        return self.answers.set(key, value, ex=ex)
 
     def hgetall(self, key):
         if self.fail_read:
@@ -159,14 +168,25 @@ def cache_chat(monkeypatch, chat_body_without_quota):
     generated = []
 
     class Workflow:
+        route = "tutor"
+        response = {
+            "type": "rag",
+            "video_url": ["https://example.test/video"],
+            "title": ["Bài giảng RAG"],
+            "filename": ["lecture"],
+            "start_timestamp": ["00:00"],
+            "end_timestamp": ["00:30"],
+            "confidence": ["high"],
+        }
+
         async def astream_events(self, state, **_kwargs):
             generated.append(state)
             yield {
                 "event": "on_chain_end",
-                "metadata": {"langgraph_node": "tutor"},
+                "metadata": {"langgraph_node": self.route},
                 "data": {"output": {"response": {
                     "text": f"Câu trả lời tổng hợp từ dữ liệu kiểm thử số {len(generated)}.",
-                    "type": "rag",
+                    **self.response,
                 }}},
             }
 
@@ -217,6 +237,109 @@ def test_cache_misses_outside_originating_context(cache_chat, boundary, prompt):
     second = request(prompt, conversation)
     assert second["text"] != first["text"]
     assert len(generated) == 2
+
+
+@pytest.fixture
+def shared_corpus(monkeypatch, tmp_path):
+    monkeypatch.setattr(chat_service, "SHARED_ANSWER_CACHE_ENABLED", True)
+    monkeypatch.setenv("PUQ_CHUNKS_DIR", str(tmp_path))
+    chunks = tmp_path / "chunks_recursive.json"
+    chunks.write_text('[{"page_content": "Phiên bản A"}]', encoding="utf-8")
+    return chunks
+
+
+def test_shared_first_turn_hit_across_users(cache_chat, shared_corpus, monkeypatch):
+    request, db, redis, user, users, generated = cache_chat
+    monkeypatch.setattr(chat_service, "SEMANTIC_CACHE_ENABLED", False)
+    first = request()
+    user.id = users[1]
+
+    variant = "rag  LÀ GÌ?"
+    second = request(variant, conversation="other-fixture")
+
+    assert second["text"] == first["text"]
+    assert second["video_url"] == first["video_url"]
+    assert second["metadata"]["cache_hit_type"] == "shared_exact"
+    assert len(generated) == 1
+    key, = redis.answers.keys()
+    assert 0 < redis.answers.ttl(key) <= 86400
+    rows = db.scalars(select(ChatHistory).where(ChatHistory.user_id == user.id)).all()
+    assert {row.role: row.content for row in rows} == {
+        "user": variant, "assistant": first["text"],
+    }
+    assert {row.session_id for row in rows} == {"other-fixture"}
+
+
+def test_shared_cache_skips_follow_up_reads_and_writes(cache_chat, shared_corpus):
+    request, _, redis, user, users, generated = cache_chat
+    first = request()
+    user.id = users[1]
+    request(PARAPHRASE)
+
+    assert request()["text"] != first["text"]
+    assert len(generated[-1]["messages"]) == 3
+    follow_up = "BM25 hoạt động như thế nào?"
+    request(follow_up)
+    assert len(redis.answers.keys()) == 2
+    request(follow_up, conversation="new")
+    assert len(generated) == 5
+
+
+@pytest.mark.parametrize("route", ["quiz", "math", "coding", "direct", "tutor"])
+def test_shared_cache_skips_ineligible_answers(cache_chat, shared_corpus, route, monkeypatch):
+    request, _, redis, user, users, generated = cache_chat
+    # Kiểm tra cả trường hợp route khác trả về response giống RAG.
+    monkeypatch.setattr(chat_service.workflow, "route", route)
+    if route == "tutor":
+        monkeypatch.setitem(chat_service.workflow.response, "confidence", ["zero"])
+
+    request()
+    user.id = users[1]
+    request()
+
+    assert len(generated) == 2
+    assert not redis.answers.keys()
+
+
+def test_shared_cache_misses_after_corpus_publication(cache_chat, shared_corpus):
+    request, _, _, user, users, generated = cache_chat
+    first = request()
+    user.id = users[1]
+    assert request(conversation="before-update")["text"] == first["text"]
+    replacement = shared_corpus.with_suffix(".tmp")
+    replacement.write_text('[{"page_content": "Phiên bản B"}]', encoding="utf-8")
+    replacement.replace(shared_corpus)
+
+    assert request(conversation="after-update")["text"] != first["text"]
+    assert len(generated) == 2
+
+
+@pytest.mark.parametrize("missing", ["flag", "corpus"])
+def test_shared_cache_requires_flag_and_corpus(cache_chat, shared_corpus, missing, monkeypatch):
+    request, _, redis, user, users, generated = cache_chat
+    if missing == "flag":
+        monkeypatch.setattr(chat_service, "SHARED_ANSWER_CACHE_ENABLED", False)
+    else:
+        shared_corpus.unlink()
+    first = request()
+    user.id = users[1]
+
+    assert request()["text"] != first["text"]
+    assert len(generated) == 2
+    assert not redis.answers.keys()
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_shared_cache_failure_keeps_stream_and_persistence(cache_chat, shared_corpus, operation):
+    request, db, redis, _, _, generated = cache_chat
+    setattr(redis, f"fail_{operation}", True)
+
+    response = request()
+
+    assert len(generated) == 1
+    rows = db.scalars(select(ChatHistory)).all()
+    assert {row.role: row.content for row in rows} == {"user": PROMPT, "assistant": response["text"]}
+    assert not redis.answers.keys()
 
 
 @pytest.mark.parametrize("change", ["order", "role", "content"])
