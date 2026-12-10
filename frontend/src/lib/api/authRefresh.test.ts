@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "./client";
-import { streamChat } from "./chat";
+import { deleteChatSession, streamChat } from "./chat";
 
 const refreshedTokens = { access_token: "access-new", refresh_token: "refresh-new", token_type: "bearer" };
 let storage: Map<string, string>;
@@ -47,6 +47,30 @@ afterEach(() => {
 });
 
 describe("automatic token refresh", () => {
+  it("retries a conversation DELETE after token renewal and accepts an empty response", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/refresh")) return Response.json(refreshedTokens);
+
+      expect(url).toBe("/api/v1/chat/sessions/course%2Fweek%201");
+      expect(init?.method).toBe("DELETE");
+      return new Response(null, { status: authHeader(init) === "Bearer access-new" ? 204 : 401 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteChatSession("course/week 1")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("reconciles an already-deleted conversation and propagates other failures", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteChatSession("old-session")).resolves.toBeUndefined();
+    await expect(deleteChatSession("another-session")).rejects.toMatchObject({ status: 503 });
+  });
+
   it("rotates both tokens and retries the original POST with the new access token", async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/auth/refresh")) {

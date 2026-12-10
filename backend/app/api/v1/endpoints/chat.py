@@ -1,6 +1,6 @@
 from typing import Optional
-from fastapi import APIRouter, Depends
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 import redis
 import uuid
@@ -65,3 +65,15 @@ def get_sessions(
     """Lấy danh sách các phiên hội thoại của user hiện tại."""
     sessions = chat_service.get_chat_sessions(db, current_user.id)
     return sessions
+
+
+@router.delete("/sessions/{session_id:path}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_session(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Xóa toàn bộ tin nhắn trong một hội thoại của user hiện tại."""
+    if not chat_service.delete_chat_session(db, current_user.id, session_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hội thoại.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

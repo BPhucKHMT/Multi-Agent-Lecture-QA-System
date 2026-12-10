@@ -45,6 +45,12 @@ class _MockQuery:
     def all(self):
         return self.results
 
+    def with_for_update(self, **kwargs):
+        return self
+
+    def first(self):
+        return next(iter(self.results), None)
+
 
 class _MockDBSession:
     def __init__(self, query_results=None):

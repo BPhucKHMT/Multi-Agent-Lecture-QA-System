@@ -150,7 +150,19 @@ async function get<TResponse>(path: string): Promise<TResponse> {
   return (await response.json()) as TResponse;
 }
 
+async function remove(path: string, signal?: AbortSignal): Promise<void> {
+  const response = await withTimeout(
+    (timeoutSignal) => authenticatedFetch(path, {
+      method: "DELETE",
+      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+    }),
+    resolveTimeoutMs(),
+  );
+  if (!response.ok) throw new ApiRequestError(response.status);
+}
+
 export const apiClient = {
+  delete: remove,
   get,
   post,
 };

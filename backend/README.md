@@ -91,6 +91,7 @@ backend/
 | `POST /api/v1/chat/stream` | Stream phản hồi chat qua SSE |
 | `GET /api/v1/chat/history` | Đọc lịch sử của một hội thoại |
 | `GET /api/v1/chat/sessions` | Liệt kê hội thoại theo hoạt động gần nhất |
+| `DELETE /api/v1/chat/sessions/{session_id}` | Xóa toàn bộ tin nhắn của hội thoại thuộc người dùng hiện tại |
 | `GET /api/v1/videos` | Danh sách video bài giảng |
 | `POST /api/v1/videos/summary` | Tóm tắt video bài giảng. Xem hợp đồng API tại `/docs`. |
 
@@ -125,6 +126,12 @@ API chọn hội thoại có hoạt động gần nhất. Response tuân theo
 
 `GET /api/v1/chat/sessions` trả tối đa 20 hội thoại theo hoạt động gần nhất.
 Tiêu đề và `created_at` lấy từ tin nhắn đầu tiên của mỗi hội thoại.
+
+`DELETE /api/v1/chat/sessions/{session_id}` trả `204` sau khi xóa hoặc `404` nếu
+người dùng hiện tại không có hội thoại đó. Câu hỏi và câu trả lời của hội thoại
+đã xóa có thể vẫn nằm trong bộ nhớ đệm ngữ nghĩa Redis riêng của tài khoản đến
+khi mục cache hết hạn theo TTL cấu hình (mặc định 24 giờ). Người dùng khác không
+thể truy cập các mục cache này.
 
 ---
 

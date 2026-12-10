@@ -2,7 +2,7 @@ import { createContext, createElement, useCallback, useContext, useMemo, useRef,
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AUTH_EXPIRED_EVENT } from "../lib/api/client";
-import { streamChat, fetchChatHistory, fetchChatSessions, normalizeRagResponse } from "../lib/api/chat";
+import { streamChat, fetchChatHistory, fetchChatSessions, deleteChatSession, normalizeRagResponse } from "../lib/api/chat";
 import type { ChatRequest } from "../types/api";
 import type { RagResponse } from "../types/rag";
 
@@ -38,6 +38,8 @@ type ConversationStoreValue = {
   addMessage: (message: Omit<ConversationMessage, "id">) => void;
   streamingStatus: string | null;
   switchSession: (sessionId: string) => Promise<void>;
+  deletingSessionId: string | null;
+  deleteConversation: (sessionId: string) => Promise<boolean>;
   refreshSessions: () => Promise<ChatSession[] | undefined>;
   login: (accessToken: string, refreshToken: string) => Promise<void>;
   logout: () => void;
@@ -123,6 +125,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const [conversationId, setConversationId] = useState(() => createConversationId());
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [chatTurn, setChatTurn] = useState<ConversationStoreValue["chatTurn"]>(null);
   const [failedConversationLoad, setFailedConversationLoad] = useState<{ sessionId?: string } | null>(null);
@@ -134,6 +137,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const requestTokenRef = useRef(0);
   const sessionRequestRef = useRef(0);
   const sessionFollowUpRef = useRef<number | undefined>(undefined);
+  const deletionRef = useRef<{ sessionId: string; controller: AbortController } | null>(null);
 
   const streamControllerRef = useRef<AbortController | null>(null);
 
@@ -178,6 +182,9 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     sessionRequestRef.current += 1;
     window.clearTimeout(sessionFollowUpRef.current);
     sessionFollowUpRef.current = undefined;
+    deletionRef.current?.controller.abort();
+    deletionRef.current = null;
+    setDeletingSessionId(null);
   }, []);
 
   const reconcileInterruptedStream = useCallback(() => {
@@ -194,6 +201,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   }, [reconcileInterruptedStream, resetConversation]);
 
   const loadConversation = useCallback(async (sessionId?: string) => {
+    if (sessionId !== undefined && deletionRef.current?.sessionId === sessionId) return;
     const interruptedStream = resetConversation(sessionId);
     const requestToken = requestTokenRef.current;
     inFlightLockRef.current = true;
@@ -243,6 +251,34 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     if (sessionId !== conversationId || historyLoadFailed) await loadConversation(sessionId);
   }, [conversationId, historyLoadFailed, loadConversation]);
 
+  const deleteConversation = useCallback(async (sessionId: string) => {
+    const wasOpen = sessionId === conversationId;
+    if (deletionRef.current || (wasOpen && inFlightLockRef.current)) return false;
+
+    const deletion = { sessionId, controller: new AbortController() };
+    const requestToken = requestTokenRef.current;
+    deletionRef.current = deletion;
+    setDeletingSessionId(sessionId);
+    try {
+      await deleteChatSession(sessionId, deletion.controller.signal);
+      if (deletionRef.current !== deletion) return false;
+
+      const stillOpen = wasOpen && requestToken === requestTokenRef.current;
+      if (stillOpen) resetConversation();
+      setSessions((previous) => previous.filter((session) => session.session_id !== sessionId));
+      refreshSidebar();
+      return stillOpen;
+    } catch (error) {
+      if (deletionRef.current === deletion) throw error;
+      return false;
+    } finally {
+      if (deletionRef.current === deletion) {
+        deletionRef.current = null;
+        setDeletingSessionId(null);
+      }
+    }
+  }, [conversationId, refreshSidebar, resetConversation]);
+
   useEffect(() => {
     if (localStorage.getItem("access_token")) void loadConversation();
     return () => {
@@ -254,7 +290,8 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const sendPrompt = useCallback(
     async (prompt: string, retryPayload?: ChatRequest) => {
       const userPrompt = prompt.trim();
-      if (!userPrompt || inFlightLockRef.current || historyLoadFailed) {
+      if (!userPrompt || inFlightLockRef.current || historyLoadFailed
+        || deletionRef.current?.sessionId === conversationId) {
         return;
       }
 
@@ -459,11 +496,13 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       addMessage,
       streamingStatus,
       switchSession,
+      deletingSessionId,
+      deleteConversation,
       refreshSessions,
       login,
       logout,
     }),
-    [clearConversation, clearError, conversationId, error, failedPromptState, historyLoadFailed, isLoading, chatTurn, messages, retryConversationLoad, retryLastFailedPrompt, sendPrompt, addMessage, streamingStatus, sessions, switchSession, refreshSessions, login, logout],
+    [clearConversation, clearError, conversationId, deletingSessionId, deleteConversation, error, failedPromptState, historyLoadFailed, isLoading, chatTurn, messages, retryConversationLoad, retryLastFailedPrompt, sendPrompt, addMessage, streamingStatus, sessions, switchSession, refreshSessions, login, logout],
   );
 
   return createElement(ConversationStoreContext.Provider, { value }, children);
