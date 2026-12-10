@@ -2,7 +2,6 @@
 
 from datetime import datetime, timezone
 import hmac
-import json
 import logging
 import time
 from typing import Optional
@@ -19,6 +18,7 @@ from backend.app.db.session import get_db
 from backend.app.db.redis import get_redis, is_jti_blacklisted
 from backend.app.models.user import User, UserSession
 from backend.app.schemas.api import ChatRequest
+from backend.app.services.chat import _ChatTurnError, _saved_turn_response
 
 logger = logging.getLogger(__name__)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
@@ -122,9 +122,22 @@ async def get_admin_user(
 def limit_chat_rate(
     body: ChatRequest,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
     redis_client: redis_lib.Redis = Depends(get_redis_dep),
 ) -> ChatRequest:
     """Giới hạn chat theo tài khoản đã xác thực bằng cửa sổ trượt Redis."""
+    if body.turn_id is not None:
+        try:
+            saved = _saved_turn_response(
+                db, current_user.id, body.conversation_id, body.turn_id, body.user_message
+            )
+        except _ChatTurnError:
+            saved = None
+        finally:
+            db.rollback()
+        if saved is not None:
+            return body
+
     secret = settings.JWT_SECRET.encode("utf-8")
     account_digest = hmac.new(
         secret,
@@ -137,13 +150,7 @@ def limit_chat_rate(
 
     now = time.time()
     cutoff = now - window_seconds
-    if body.turn_id is None:
-        member = str(uuid.uuid4())
-    else:
-        turn = json.dumps([body.conversation_id, body.turn_id])
-        member = hmac.new(
-            secret, f"chat-turn:{current_user.id}:{turn}".encode("utf-8"), "sha256"
-        ).hexdigest()
+    member = str(uuid.uuid4())
 
     try:
         admitted = redis_client.eval(
