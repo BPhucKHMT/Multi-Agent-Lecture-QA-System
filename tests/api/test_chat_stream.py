@@ -735,6 +735,56 @@ def test_cancelled_stream_closes_request_without_done(monkeypatch):
     assert (REGISTRY.get_sample_value("puq_chat_active") or 0) == active_before
 
 
+def test_cancelled_stream_waits_for_commit_before_session_cleanup(monkeypatch):
+    class Workflow:
+        async def astream_events(self, *_args, **_kwargs):
+            yield {
+                "event": "on_chain_end",
+                "metadata": {"langgraph_node": "direct"},
+                "data": {"output": {"response": {"type": "direct", "text": "Trả lời"}}},
+            }
+
+    monkeypatch.setattr(chat_service, "workflow", Workflow())
+
+    async def run():
+        started = asyncio.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        class DB(_MockDBSession):
+            transaction_open = False
+
+            def commit(self):
+                self.transaction_open = True
+                loop.call_soon_threadsafe(started.set)
+                release.wait(timeout=2)
+                finished.set()
+                raise RuntimeError("fixture commit failure")
+
+            def rollback(self):
+                self.transaction_open = False
+
+        db = DB()
+        task = asyncio.create_task(_collect_stream(
+            chat_service.generate_chat_stream(db, "user-1", "conv-1", "Hỏi")
+        ))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=3)
+            assert not finished.is_set()
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+        finally:
+            release.set()
+            (result,) = await asyncio.gather(task, return_exceptions=True)
+        assert isinstance(result, asyncio.CancelledError)
+        assert finished.is_set()
+        assert not db.transaction_open
+
+    asyncio.run(run())
+
+
 def test_status_only_stream_does_not_record_first_answer_token(monkeypatch):
     class StatusOnlyWorkflow:
         async def astream_events(self, *_args, **_kwargs):

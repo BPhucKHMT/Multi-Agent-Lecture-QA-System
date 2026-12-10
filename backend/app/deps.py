@@ -42,7 +42,7 @@ def get_redis_dep() -> redis_lib.Redis:
     return get_redis()
 
 
-async def get_current_user(
+def get_current_user(
     token: Optional[str] = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
     redis: redis_lib.Redis = Depends(get_redis_dep),
@@ -82,22 +82,27 @@ async def get_current_user(
             detail="Token has been revoked",
         )
 
-    session = db.query(UserSession).filter(UserSession.id == sid).first()
-    if (
-        session is None
-        or session.revoked_at is not None
-        or session.expires_at <= datetime.now(timezone.utc)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Session is no longer active",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    try:
+        session = db.query(UserSession).filter(UserSession.id == sid).first()
+        if (
+            session is None
+            or session.revoked_at is not None
+            or session.expires_at <= datetime.now(timezone.utc)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session is no longer active",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
-    user = db.query(User).filter(User.email == email).first()
-    if user is None or not user.is_active or user.id != session.user_id:
-        raise credentials_exc
-    return user
+        user = db.query(User).filter(User.email == email).first()
+        if user is None or not user.is_active or user.id != session.user_id:
+            raise credentials_exc
+        db.expunge(user)
+        return user
+    finally:
+        # Trả kết nối về pool trước khi các dependency tiếp theo cần worker.
+        db.rollback()
 
 
 async def get_admin_user(
