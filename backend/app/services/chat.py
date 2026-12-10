@@ -18,6 +18,7 @@ import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
+from anyio import CancelScope
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -394,6 +395,40 @@ def _saved_turn_response(
     return messages["assistant"].metadata_json or {}
 
 
+async def _run_db(operation, *args):
+    work = asyncio.create_task(asyncio.to_thread(operation, *args))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        # Chờ worker ngừng dùng session trước khi rollback hoặc đóng session.
+        with CancelScope(shield=True):
+            completion = asyncio.gather(work, return_exceptions=True)
+            while not completion.done():
+                try:
+                    await asyncio.shield(completion)
+                except asyncio.CancelledError:
+                    continue
+        raise
+
+
+def _load_stream_turn(
+    db: Session, user_id: Any, session_id: str, turn_id: str | None, user_message: str,
+) -> tuple[dict | None, list[HumanMessage | AIMessage]]:
+    saved = (
+        _saved_turn_response(db, user_id, session_id, turn_id, user_message) if turn_id is not None else None
+    )
+    messages = []
+    if saved is None:
+        history = get_chat_history(db, user_id, session_id, limit=MAX_HISTORY_MESSAGES)
+        messages = [
+            HumanMessage(content=msg.content) if msg.role == "user" else AIMessage(content=msg.content)
+            for msg in history
+        ]
+        messages.append(HumanMessage(content=user_message))
+    db.rollback()
+    return saved, messages
+
+
 def _save_completed_turn(
     db: Session,
     user_id: Any,
@@ -505,18 +540,9 @@ async def _generate_chat_stream(
 ) -> AsyncGenerator[str, None]:
     """Đọc lịch sử, phát phản hồi và lưu đủ cặp hỏi đáp trước khi báo thành công."""
     with _request_stage(trace_client, "history_load"):
-        saved = (
-            _saved_turn_response(db, user_id, session_id, turn_id, user_message)
-            if turn_id is not None else None
+        saved, langchain_messages = await _run_db(
+            _load_stream_turn, db, user_id, session_id, turn_id, user_message,
         )
-        if saved is None:
-            history = get_chat_history(db, user_id, session_id, limit=MAX_HISTORY_MESSAGES)
-            langchain_messages = [
-                HumanMessage(content=msg.content) if msg.role == "user" else AIMessage(content=msg.content)
-                for msg in history
-            ]
-            langchain_messages.append(HumanMessage(content=user_message))
-        db.rollback()
 
     if saved is not None:
         for frame in _success_frames(telemetry, trace_client, session_id, saved):
@@ -553,8 +579,8 @@ async def _generate_chat_stream(
             await asyncio.sleep(0.018 if chunk.strip() else 0.006)
 
         with _request_stage(trace_client, "assistant_message_commit"):
-            response, _ = _save_completed_turn(
-                db, user_id, session_id, turn_id, user_message, cached_resp, "cache",
+            response, _ = await _run_db(
+                _save_completed_turn, db, user_id, session_id, turn_id, user_message, cached_resp, "cache",
             )
         for frame in _success_frames(telemetry, trace_client, session_id, response):
             yield frame
@@ -651,8 +677,8 @@ async def _generate_chat_stream(
         raise _ChatTurnError("Không nhận được phản hồi từ AI. Vui lòng thử lại.")
 
     with _request_stage(trace_client, "assistant_message_commit"):
-        response, saved = _save_completed_turn(
-            db, user_id, session_id, turn_id, user_message, final_response, telemetry.route,
+        response, saved = await _run_db(
+            _save_completed_turn, db, user_id, session_id, turn_id, user_message, final_response, telemetry.route,
         )
 
     if cache_provider and cache_scope and query_vector is not None and saved:
@@ -724,19 +750,26 @@ async def generate_chat_stream(
                             yield frame
                 except (asyncio.CancelledError, GeneratorExit):
                     telemetry.outcome = "cancelled"
+                    with CancelScope(shield=True):
+                        try:
+                            await _run_db(db.rollback)
+                        except Exception as rollback_error:
+                            logger.warning("Không thể rollback lượt chat bị hủy (%s)", type(rollback_error).__name__)
                     raise
                 except Exception as error:
-                    db.rollback()
+                    await _run_db(db.rollback)
                     if turn_id is not None and telemetry.response is None:
                         saved = None
                         try:
-                            saved = _saved_turn_response(db, user_id, session_id, turn_id, user_message)
+                            saved = await _run_db(
+                                _saved_turn_response, db, user_id, session_id, turn_id, user_message,
+                            )
                         except _ChatTurnError as conflict:
                             error = conflict
                         except Exception as lookup_error:
                             logger.warning("Không thể đọc lượt chat đã lưu (%s)", type(lookup_error).__name__)
                         finally:
-                            db.rollback()
+                            await _run_db(db.rollback)
                         if _has_answer(saved):
                             for frame in _success_frames(telemetry, client, session_id, saved):
                                 yield frame
