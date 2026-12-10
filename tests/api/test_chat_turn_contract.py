@@ -119,6 +119,71 @@ def test_api_history_returns_newest_page_of_one_session(chat_api, monkeypatch):
     assert workflow.inputs == [[*(f"Tin {i}" for i in range(51, 55)), "Câu mới"]]
 
 
+def test_api_deletes_only_the_current_users_session(chat_api):
+    client, engine, user_id = chat_api
+    other_id = uuid.uuid4()
+    session_id = "course/week 1"
+    with Session(engine) as db:
+        db.add(User(id=other_id, email="other@example.test", username="other", password_hash="unused"))
+        db.add_all([
+            ChatHistory(user_id=user_id, session_id=session_id, turn_id=f"turn-{index}", role=role, content="Tin")
+            for index in range(26)
+            for role in ("user", "assistant")
+        ])
+        db.add_all([
+            ChatHistory(user_id=user_id, session_id="keep", role="user", content="Phiên khác"),
+            ChatHistory(user_id=other_id, session_id=session_id, role="user", content="Cùng mã phiên"),
+            ChatHistory(user_id=other_id, session_id="private", role="user", content="Phiên riêng tư"),
+        ])
+        db.commit()
+
+    missing = client.delete("/chat/sessions/missing")
+    assert missing.status_code == 404
+    private = client.delete("/chat/sessions/private")
+    assert private.status_code == 404
+    assert private.json() == missing.json()
+
+    result = client.delete("/chat/sessions/course%2Fweek%201")
+    assert result.status_code == 204
+    assert result.content == b""
+    assert client.delete("/chat/sessions/course%2Fweek%201").status_code == 404
+    assert client.get("/chat/history", params={"session_id": session_id}).json() == []
+    assert [row["session_id"] for row in client.get("/chat/sessions").json()] == ["keep"]
+
+    with Session(engine) as db:
+        assert {row.content for row in db.query(ChatHistory).all()} == {
+            "Phiên khác", "Cùng mã phiên", "Phiên riêng tư",
+        }
+
+
+@pytest.mark.parametrize("history_limit", [0, 8])
+def test_api_does_not_restore_a_session_deleted_during_a_turn(chat_api, monkeypatch, history_limit):
+    client, engine, user_id = chat_api
+    with Session(engine) as db:
+        db.add(ChatHistory(user_id=user_id, session_id="first", role="user", content="Câu cũ"))
+        db.commit()
+
+    class WorkflowWithDelete(Workflow):
+        async def astream_events(self, state, **kwargs):
+            async for event in super().astream_events(state, **kwargs):
+                yield event
+            with Session(engine) as db:
+                assert service.delete_chat_session(db, user_id, "first")
+
+    workflow = WorkflowWithDelete("Không được lưu")
+    monkeypatch.setattr(service, "workflow", workflow)
+    monkeypatch.setattr(service, "MAX_HISTORY_MESSAGES", history_limit)
+    frames = events(client.post("/chat/stream", json={
+        "conversation_id": "first", "turn_id": "new", "user_message": "Câu mới",
+    }))
+
+    assert frames[-2]["type"] == "error"
+    assert "đã bị xóa" in frames[-2]["content"]
+    expected_messages = ["Câu cũ", "Câu mới"] if history_limit else ["Câu mới"]
+    assert workflow.inputs == [expected_messages]
+    assert client.get("/chat/sessions").json() == []
+
+
 def test_api_sends_sse_error_on_history_failure(chat_api):
     client, engine, _ = chat_api
 

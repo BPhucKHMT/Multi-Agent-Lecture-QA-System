@@ -25,7 +25,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app.api.v1.endpoints import chat as chat_endpoint
 from backend.app.core.cache.semantic import SemanticCache
 from backend.app.core.config import settings
-from backend.app.models.user import Base, ChatHistory
+from backend.app.models.user import Base, ChatHistory, User
 from backend.app.services import chat as chat_service
 
 
@@ -146,8 +146,14 @@ def cache_chat(monkeypatch):
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
-    Base.metadata.create_all(engine, tables=[ChatHistory.__table__])
+    Base.metadata.create_all(engine, tables=[User.__table__, ChatHistory.__table__])
     users = [uuid.uuid4(), uuid.uuid4()]
+    with Session(engine) as db:
+        db.add_all(
+            User(id=user_id, email=f"user{index}@example.test", username=f"user{index}", password_hash="unused")
+            for index, user_id in enumerate(users)
+        )
+        db.commit()
     user = SimpleNamespace(id=users[0])
     redis = CacheRedis()
     generated = []

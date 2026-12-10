@@ -1,4 +1,4 @@
-import { apiClient, authenticatedFetch } from "./client";
+import { ApiRequestError, apiClient, authenticatedFetch } from "./client";
 import { normalizeSourceUrl } from "../utils/sourceUrl";
 import { hasVisibleText, stripDirectionalOverrides } from "../utils/visibleText";
 import type { ChatRequest, ChatStreamEvent } from "../../types/api";
@@ -207,5 +207,14 @@ export async function fetchChatHistory(sessionId: string): Promise<any[]> {
 
 export async function fetchChatSessions(): Promise<any[]> {
   return apiClient.get<any[]>("/api/v1/chat/sessions");
+}
+
+export async function deleteChatSession(sessionId: string, signal?: AbortSignal): Promise<void> {
+  try {
+    await apiClient.delete(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`, signal);
+  } catch (error) {
+    // Danh sách có thể còn giữ một hội thoại đã xóa ở tab khác.
+    if (!(error instanceof ApiRequestError && error.status === 404)) throw error;
+  }
 }
 

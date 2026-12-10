@@ -390,10 +390,13 @@ export default function WorkspacePage() {
     addMessage,
     streamingStatus,
     switchSession,
+    deletingSessionId,
+    deleteConversation,
     logout,
   } = useConversationStore();
 
   const [summaryContext, setSummaryContext] = useState<DiscussionContext | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia(DESKTOP_MEDIA_QUERY).matches);
   const sidebarDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -461,6 +464,22 @@ export default function WorkspacePage() {
       onSelectConversation={(id) => {
         closeSidebar();
         void switchSession(id);
+      }}
+      deletingSessionId={deletingSessionId}
+      isCurrentConversationBusy={isChatBusy}
+      deleteError={deleteError}
+      onDeleteConversation={async (id) => {
+        setDeleteError(null);
+        try {
+          if (await deleteConversation(id)) {
+            setSummaryContext(null);
+            closeSidebar();
+          }
+          return true;
+        } catch {
+          setDeleteError("Không thể xóa hội thoại. Vui lòng thử lại.");
+          return false;
+        }
       }}
       onClose={isDesktop ? undefined : closeSidebar}
     />
@@ -616,7 +635,7 @@ export default function WorkspacePage() {
                 <div className="mx-auto w-full max-w-4xl px-3 pb-4 pt-2 sm:px-6 sm:pb-8 [&_input]:min-w-0">
                   <ChatInput
                     inputRef={chatInputRef}
-                    disabled={isChatBusy || historyLoadFailed}
+                    disabled={isChatBusy || historyLoadFailed || deletingSessionId === conversationId}
                     onSubmit={sendPrompt}
                     contextPill={summaryContext}
                     onClearContextPill={() => setSummaryContext(null)}

@@ -1,5 +1,6 @@
+import { useRef } from "react";
 import { motion } from "framer-motion";
-import { X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 
 type AppSection = "chatspace" | "summaryhub";
 
@@ -16,6 +17,10 @@ type ConversationSidebarProps = {
   historyItems: HistoryItem[];
   onNewConversation: () => void;
   onSelectConversation: (id: string) => void;
+  onDeleteConversation: (id: string) => Promise<boolean>;
+  deletingSessionId: string | null;
+  isCurrentConversationBusy: boolean;
+  deleteError: string | null;
   onClose?: () => void;
 };
 
@@ -66,8 +71,14 @@ export default function ConversationSidebar({
   historyItems,
   onNewConversation,
   onSelectConversation,
+  onDeleteConversation,
+  deletingSessionId,
+  isCurrentConversationBusy,
+  deleteError,
   onClose,
 }: ConversationSidebarProps) {
+  const newConversationRef = useRef<HTMLButtonElement>(null);
+
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200/60 bg-white/30 p-4 backdrop-blur-2xl sm:p-6">
       <div className="mb-6 flex items-center gap-3">
@@ -97,6 +108,7 @@ export default function ConversationSidebar({
 
       <div className="mt-4 flex min-h-0 flex-1 flex-col">
         <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Lịch sử chat</p>
+        {deleteError && <p role="alert" className="mb-2 text-sm text-red-700">{deleteError}</p>}
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
           {historyItems.length === 0 ? (
             <div className="mt-8 flex flex-col items-center justify-center text-center opacity-60">
@@ -109,28 +121,53 @@ export default function ConversationSidebar({
               </p>
             </div>
           ) : (
-            historyItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectConversation(item.id)}
-                className={`group w-full rounded-xl border px-4 py-3 text-left transition-all duration-300 ease-out active:scale-[0.97] hover:translate-x-1 ${
-                  conversationId === item.id
-                    ? "border-slate-200 bg-white shadow-sm"
-                    : "border-transparent bg-white/40 hover:border-slate-200 hover:bg-white hover:shadow-sm"
-                }`}
-              >
-                <p className={`truncate text-sm font-bold transition-colors duration-300 ${conversationId === item.id ? "text-teal-700" : "text-slate-600 group-hover:text-slate-800"}`}>
-                  {item.title}
-                </p>
-                <p className="truncate text-xs text-slate-400 mt-0.5">{item.subtitle}</p>
-              </button>
-            ))
+            historyItems.map((item) => {
+              const isCurrent = conversationId === item.id;
+              const deleteDisabled = deletingSessionId !== null || (isCurrent && isCurrentConversationBusy);
+              return (
+                <div
+                  key={item.id}
+                  className={`group flex items-center rounded-xl border transition-colors ${
+                    isCurrent
+                      ? "border-slate-200 bg-white shadow-sm"
+                      : "border-transparent bg-white/40 hover:border-slate-200 hover:bg-white hover:shadow-sm"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={deletingSessionId === item.id}
+                    onClick={() => onSelectConversation(item.id)}
+                    className="min-w-0 flex-1 rounded-xl py-3 pl-4 pr-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600"
+                  >
+                    <p className={`truncate text-sm font-bold ${isCurrent ? "text-teal-700" : "text-slate-600 group-hover:text-slate-800"}`}>
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-slate-400">{item.subtitle}</p>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Xóa hội thoại ${item.title}`}
+                    aria-disabled={deleteDisabled || undefined}
+                    onClick={async (event) => {
+                      if (deleteDisabled || !window.confirm(`Xóa hội thoại “${item.title}” và toàn bộ tin nhắn?`)) return;
+                      const button = event.currentTarget;
+                      if (await onDeleteConversation(item.id) && document.activeElement === button) {
+                        newConversationRef.current?.focus();
+                      }
+                    }}
+                    className="mr-1 grid h-11 w-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600 aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+                  >
+                    <Trash2 aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </div>
 
       <button
+        ref={newConversationRef}
         type="button"
         onClick={onNewConversation}
         className="group mt-5 flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-[15px] font-semibold text-white shadow-md shadow-slate-900/10 transition-all duration-300 ease-out hover:bg-slate-800 active:scale-[0.97]"

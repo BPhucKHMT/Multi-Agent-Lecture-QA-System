@@ -37,7 +37,7 @@ from src.shared.metrics import (
     measure_chat_stage,
 )
 from src.shared.observability import get_langfuse_client, trace_content_enabled
-from backend.app.models.user import ChatHistory
+from backend.app.models.user import ChatHistory, User
 from backend.app.core.config import settings
 from backend.app.core.cache.semantic import SemanticCache, conversation_cache_scope
 
@@ -413,20 +413,27 @@ async def _run_db(operation, *args):
 
 def _load_stream_turn(
     db: Session, user_id: Any, session_id: str, turn_id: str | None, user_message: str,
-) -> tuple[dict | None, list[HumanMessage | AIMessage]]:
+) -> tuple[dict | None, list[HumanMessage | AIMessage], uuid.UUID | None]:
     saved = (
         _saved_turn_response(db, user_id, session_id, turn_id, user_message) if turn_id is not None else None
     )
     messages = []
+    previous_message_id = None
     if saved is None:
-        history = get_chat_history(db, user_id, session_id, limit=MAX_HISTORY_MESSAGES)
+        history = get_chat_history(db, user_id, session_id, limit=max(1, MAX_HISTORY_MESSAGES))
+        previous_message_id = history[-1].id if history else None
         messages = [
             HumanMessage(content=msg.content) if msg.role == "user" else AIMessage(content=msg.content)
-            for msg in history
+            for msg in history[:MAX_HISTORY_MESSAGES]
         ]
         messages.append(HumanMessage(content=user_message))
     db.rollback()
-    return saved, messages
+    return saved, messages, previous_message_id
+
+
+def _lock_chat_writes(db: Session, user_id: Any) -> None:
+    # Tuần tự hóa thao tác lưu và xóa trong các transaction ngắn, kể cả giữa các worker.
+    db.query(User.id).filter(User.id == user_id).with_for_update(key_share=True).first()
 
 
 def _save_completed_turn(
@@ -437,7 +444,14 @@ def _save_completed_turn(
     user_message: str,
     response: dict,
     route: str,
+    previous_message_id: uuid.UUID | None,
 ) -> tuple[dict, bool]:
+    _lock_chat_writes(db, user_id)
+    if previous_message_id is not None and db.query(ChatHistory.id).filter(
+        ChatHistory.id == previous_message_id,
+    ).first() is None:
+        raise _ChatTurnError("Hội thoại đã bị xóa.")
+
     # Lưu cả cặp trong một transaction ngắn để lần thử lại không để lại câu hỏi trùng.
     completed_at = datetime.now(timezone.utc)
     db.add(ChatHistory(
@@ -540,7 +554,7 @@ async def _generate_chat_stream(
 ) -> AsyncGenerator[str, None]:
     """Đọc lịch sử, phát phản hồi và lưu đủ cặp hỏi đáp trước khi báo thành công."""
     with _request_stage(trace_client, "history_load"):
-        saved, langchain_messages = await _run_db(
+        saved, langchain_messages, previous_message_id = await _run_db(
             _load_stream_turn, db, user_id, session_id, turn_id, user_message,
         )
 
@@ -580,7 +594,7 @@ async def _generate_chat_stream(
 
         with _request_stage(trace_client, "assistant_message_commit"):
             response, _ = await _run_db(
-                _save_completed_turn, db, user_id, session_id, turn_id, user_message, cached_resp, "cache",
+                _save_completed_turn, db, user_id, session_id, turn_id, user_message, cached_resp, "cache", previous_message_id,
             )
         for frame in _success_frames(telemetry, trace_client, session_id, response):
             yield frame
@@ -678,7 +692,7 @@ async def _generate_chat_stream(
 
     with _request_stage(trace_client, "assistant_message_commit"):
         response, saved = await _run_db(
-            _save_completed_turn, db, user_id, session_id, turn_id, user_message, final_response, telemetry.route,
+            _save_completed_turn, db, user_id, session_id, turn_id, user_message, final_response, telemetry.route, previous_message_id,
         )
 
     if cache_provider and cache_scope and query_vector is not None and saved:
@@ -827,6 +841,16 @@ async def generate_chat_stream(
                     )
     finally:
         CHAT_ACTIVE.dec()
+
+
+def delete_chat_session(db: Session, user_id: Any, session_id: str) -> bool:
+    """Xóa tin nhắn và lượt đã lưu của hội thoại thuộc user."""
+    _lock_chat_writes(db, user_id)
+    deleted = db.query(ChatHistory).filter(
+        ChatHistory.user_id == user_id, ChatHistory.session_id == session_id,
+    ).delete(synchronize_session=False)
+    db.commit()
+    return deleted > 0
 
 
 def get_chat_history(
