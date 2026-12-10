@@ -18,3 +18,17 @@ it.each([
 
   expect(html).toContain(`Đọc <a href="${url}" target="_blank" rel="noreferrer">[0]</a>`);
 });
+
+it("renders unfinished display math as source until the math fence closes", () => {
+  const partial = String.raw`Đạo hàm $x^2$.
+
+> $$
+> \frac{1}{x}`;
+  const render = (content: string) =>
+    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming />);
+
+  expect(render(partial)).toContain(String.raw`\frac{1}{x}</code>`);
+  expect(render(partial)).toContain('class="katex"');
+  expect(render(partial)).not.toContain('class="katex-display"');
+  expect(render(partial + "\n> $$")).toContain('class="katex-display"');
+});

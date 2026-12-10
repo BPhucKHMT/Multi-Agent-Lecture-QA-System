@@ -18,13 +18,14 @@ describe("assistant Markdown", () => {
     expect(html).not.toContain('class="katex"');
   });
 
-  it("completes a delimiter only for the active reply", () => {
+  it("preserves literal currency while the answer streams and after it completes", () => {
     const partial = renderToStaticMarkup(
       <MessageList messages={[{ ...answer, isStreaming: true }]} />,
     );
     const final = renderToStaticMarkup(<MessageList messages={[answer]} />);
 
-    expect(partial).toContain('class="katex"');
+    expect(partial).toContain("<p>Chi phí là $5.</p>");
+    expect(partial).not.toContain('class="katex"');
     expect(final).toContain("<p>Chi phí là $5.</p>");
     expect(final).not.toContain('class="katex"');
   });
