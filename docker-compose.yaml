@@ -20,6 +20,7 @@ services:
       RAG_RETRIEVER_FETCH_K: ${RAG_RETRIEVER_FETCH_K:-80}
       REDIS_URL: ${REDIS_URL:-redis://redis-stack:6379/0}
       TRANSNET_V2_PATH: /app/artifacts/data_extraction/TransNetV2
+      SHARED_ANSWER_CACHE_ENABLED: ${SHARED_ANSWER_CACHE_ENABLED:-true}
       SEMANTIC_CACHE_ENABLED: ${SEMANTIC_CACHE_ENABLED:-true}
       HF_HOME: /app/.cache/huggingface
       TRANSFORMERS_CACHE: /app/.cache/huggingface

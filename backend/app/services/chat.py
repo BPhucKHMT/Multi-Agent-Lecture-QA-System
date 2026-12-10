@@ -39,9 +39,15 @@ from src.shared.metrics import (
 from src.shared.observability import get_langfuse_client, trace_content_enabled
 from backend.app.models.user import ChatHistory, User
 from backend.app.core.config import settings
-from backend.app.core.cache.semantic import SemanticCache, conversation_cache_scope
+from backend.app.core.cache.semantic import (
+    SemanticCache,
+    conversation_cache_scope,
+    is_response_cacheable,
+)
+from backend.app.core.cache.shared_answer import get_shared_answer, set_shared_answer
 
 SEMANTIC_CACHE_ENABLED = settings.SEMANTIC_CACHE_ENABLED
+SHARED_ANSWER_CACHE_ENABLED = settings.SHARED_ANSWER_CACHE_ENABLED
 
 logger = logging.getLogger(__name__)
 
@@ -541,6 +547,15 @@ def _has_answer(response: Any) -> bool:
     return True
 
 
+def _is_shareable_rag_answer(response: Any) -> bool:
+    return (
+        _has_answer(response)
+        and response["type"] == "rag"
+        and bool(confidence := response.get("confidence"))
+        and "zero" not in confidence
+    )
+
+
 async def _generate_chat_stream(
     db: Session,
     user_id: Any,
@@ -567,8 +582,25 @@ async def _generate_chat_stream(
     cache_provider = None
     cached_resp = None
     query_vector = None
+    shared_key = None
+    # Khi tắt tải lịch sử, một tin nhắn trong workflow không đủ để xác định lượt đầu.
+    if (
+        SHARED_ANSWER_CACHE_ENABLED and redis_client
+        and MAX_HISTORY_MESSAGES > 0 and len(langchain_messages) == 1
+    ):
+        try:
+            with _request_stage(trace_client, "shared_answer_cache_get"):
+                shared_key, shared_response = await asyncio.to_thread(get_shared_answer, redis_client, user_message)
+            if shared_key:
+                telemetry.cache = "miss"
+            if _is_shareable_rag_answer(shared_response):
+                shared_response["metadata"] = {"cache_hit": True, "cache_hit_type": "shared_exact"}
+                cached_resp = shared_response
+        except Exception as error:
+            logger.warning("Không thể đọc cache câu trả lời dùng chung (%s)", type(error).__name__)
+
     with _request_stage(trace_client, "semantic_cache_get"):
-        if SEMANTIC_CACHE_ENABLED and redis_client:
+        if cached_resp is None and SEMANTIC_CACHE_ENABLED and redis_client:
             cache_scope = conversation_cache_scope(user_id, session_id, langchain_messages[:-1])
             if cache_scope:
                 telemetry.cache = "miss"
@@ -694,6 +726,16 @@ async def _generate_chat_stream(
         response, saved = await _run_db(
             _save_completed_turn, db, user_id, session_id, turn_id, user_message, final_response, telemetry.route, previous_message_id,
         )
+
+    if (
+        shared_key and redis_client and saved and telemetry.route == "tutor"
+        and _is_shareable_rag_answer(response) and is_response_cacheable(user_message, response)
+    ):
+        try:
+            with _request_stage(trace_client, "shared_answer_cache_set"):
+                await asyncio.to_thread(set_shared_answer, redis_client, shared_key, response)
+        except Exception as error:
+            logger.warning("Không thể ghi cache câu trả lời dùng chung (%s)", type(error).__name__)
 
     if cache_provider and cache_scope and query_vector is not None and saved:
         try:
