@@ -2,13 +2,12 @@
 
 import hashlib
 import json
-import os
 from typing import Any
 
 from redis import Redis
 
 from backend.app.core.cache.semantic import is_cache_lookup_allowed, normalize_query
-from src.shared.config import get_path
+from src.rag_core.resource_manager import get_corpus_revision
 
 _TTL_SECONDS = 86400
 _ANSWER_FIELDS = (
@@ -21,26 +20,11 @@ def get_shared_answer(client: Redis, prompt: str) -> tuple[str | None, Any]:
     if not is_cache_lookup_allowed(prompt).allowed:
         return None, None
 
-    # Pipeline thay tệp chunks đã xuất bản bằng thao tác nguyên tử.
-    revision = []
-    try:
-        with os.scandir(get_path("chunks_dir")) as entries:
-            for entry in entries:
-                name = entry.name
-                if name != "semantic_chunks.json" and not (
-                    name.startswith("chunks_") and name.endswith(".json")
-                ):
-                    continue
-                if entry.is_file():
-                    stat = entry.stat()
-                    revision.append((name, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
-    except FileNotFoundError:
+    revision = get_corpus_revision()
+    if revision is None:
         return None, None
 
-    if not revision:
-        return None, None
-
-    data = json.dumps([sorted(revision), normalize_query(prompt)])
+    data = json.dumps([revision, normalize_query(prompt)])
     key = f"shared_answer:v1:{hashlib.sha256(data.encode()).hexdigest()}"
     payload = client.get(key)
     if payload is None:

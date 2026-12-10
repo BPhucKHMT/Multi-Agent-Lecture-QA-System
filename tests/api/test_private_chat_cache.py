@@ -28,6 +28,7 @@ from backend.app.core.cache.semantic import SemanticCache
 from backend.app.core.config import settings
 from backend.app.models.user import Base, ChatHistory, User
 from backend.app.services import chat as chat_service
+from src.rag_core import resource_manager
 
 
 PROMPT = "RAG là gì?"
@@ -245,7 +246,21 @@ def shared_corpus(monkeypatch, tmp_path):
     monkeypatch.setenv("PUQ_CHUNKS_DIR", str(tmp_path))
     chunks = tmp_path / "chunks_recursive.json"
     chunks.write_text('[{"page_content": "Phiên bản A"}]', encoding="utf-8")
+    monkeypatch.setattr(resource_manager, "_vector_db", SimpleNamespace(get_documents=list))
+    monkeypatch.setattr(resource_manager, "_corpus_revision", None)
+    _reload_corpus(monkeypatch)
     return chunks
+
+
+def _reload_corpus(monkeypatch):
+    monkeypatch.setattr(resource_manager, "_documents", None)
+    resource_manager.get_documents()
+
+
+def _publish(chunks, content):
+    replacement = chunks.with_suffix(".tmp")
+    replacement.write_text(content, encoding="utf-8")
+    replacement.replace(chunks)
 
 
 def test_shared_first_turn_hit_across_users(cache_chat, shared_corpus, monkeypatch):
@@ -301,16 +316,26 @@ def test_shared_cache_skips_ineligible_answers(cache_chat, shared_corpus, route,
     assert not redis.answers.keys()
 
 
-def test_shared_cache_misses_after_corpus_publication(cache_chat, shared_corpus):
+def test_shared_cache_misses_after_corpus_publication(cache_chat, shared_corpus, monkeypatch):
     request, _, _, user, users, generated = cache_chat
     first = request()
     user.id = users[1]
     assert request(conversation="before-update")["text"] == first["text"]
-    replacement = shared_corpus.with_suffix(".tmp")
-    replacement.write_text('[{"page_content": "Phiên bản B"}]', encoding="utf-8")
-    replacement.replace(shared_corpus)
+    _publish(shared_corpus, '[{"page_content": "Phiên bản B"}]')
+    _reload_corpus(monkeypatch)
 
     assert request(conversation="after-update")["text"] != first["text"]
+    assert len(generated) == 2
+
+
+def test_shared_cache_keys_by_loaded_corpus_not_disk(cache_chat, shared_corpus, monkeypatch):
+    request, _, _, user, users, generated = cache_chat
+    _publish(shared_corpus, '[{"page_content": "Phiên bản B"}]')
+    stale = request()
+    _reload_corpus(monkeypatch)
+    user.id = users[1]
+
+    assert request()["text"] != stale["text"]
     assert len(generated) == 2
 
 
@@ -321,6 +346,7 @@ def test_shared_cache_requires_flag_and_corpus(cache_chat, shared_corpus, missin
         monkeypatch.setattr(chat_service, "SHARED_ANSWER_CACHE_ENABLED", False)
     else:
         shared_corpus.unlink()
+        _reload_corpus(monkeypatch)
     first = request()
     user.id = users[1]
 
