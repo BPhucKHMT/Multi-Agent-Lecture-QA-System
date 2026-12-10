@@ -15,12 +15,17 @@ import os
 from threading import Event
 
 import anyio
-from fastapi import FastAPI
+from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from prometheus_client import start_http_server
+from redis.exceptions import RedisError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.core.config import settings
 from backend.app.api.v1.router import router as api_v1_router
+from backend.app.db.redis import get_redis
 from backend.app.db.session import engine
 from backend.app.models.user import Base
 from src.rag_core import resource_manager
@@ -141,3 +146,33 @@ app.include_router(api_v1_router)
 def health_check():
     """Health check endpoint."""
     return {"status": "ok", "version": settings.APP_VERSION}
+
+
+@app.get("/health/ready", responses={503: {"description": "API chưa sẵn sàng"}})
+def readiness_check() -> JSONResponse:
+    """Kiểm tra PostgreSQL, Redis và trạng thái prewarm của RAG."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        database_ready = False
+    else:
+        database_ready = True
+
+    try:
+        redis_ready = bool(get_redis().ping())
+    except (RedisError, ValueError):
+        redis_ready = False
+
+    (prewarm_metric,) = resource_manager.RAG_PREWARM_READY.collect()
+    checks = {
+        "database": database_ready,
+        "redis": redis_ready,
+        "rag_prewarm": prewarm_metric.samples[0].value == 1,
+    }
+    ready = all(checks.values())
+    return JSONResponse(
+        content={"status": "ready" if ready else "not_ready", "checks": checks},
+        status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Cache-Control": "no-store"},
+    )

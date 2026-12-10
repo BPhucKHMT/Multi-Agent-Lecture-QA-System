@@ -4,6 +4,7 @@ import sys
 import threading
 from base64 import b64encode, encodebytes
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -19,6 +20,8 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from prometheus_client import REGISTRY
+from redis.exceptions import ConnectionError as RedisConnectionError
+from sqlalchemy.exc import OperationalError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
@@ -26,6 +29,7 @@ sys.path.insert(0, os.fspath(PROJECT_ROOT))
 from backend.app import main
 from backend.app.core import config
 from backend.app.core.config import Settings
+from backend.app.db import redis as redis_db
 from src.rag_core import resource_manager
 from src.rag_core.agents import tutor
 from src.shared.metrics import RAG_PREWARM_READY
@@ -39,6 +43,49 @@ def _patch_lightweight_startup(monkeypatch, jwt_secret):
     monkeypatch.delenv("PUQ_METRICS_ENABLED", raising=False)
     monkeypatch.setattr(main.Base.metadata, "create_all", lambda **kwargs: None)
     monkeypatch.setattr(main.settings, "SEMANTIC_CACHE_ENABLED", False)
+
+
+@pytest.mark.parametrize(
+    ("database_ready", "redis_ready", "prewarm_ready", "expected_status"),
+    [
+        pytest.param(True, True, True, 200, id="ready"),
+        pytest.param(False, True, True, 503, id="database-down"),
+        pytest.param(True, False, True, 503, id="redis-down"),
+        pytest.param(True, True, False, 503, id="prewarm-incomplete"),
+        pytest.param(False, False, False, 503, id="all-checks-failed"),
+    ],
+)
+def test_readiness_reports_each_dependency(
+    monkeypatch, database_ready, redis_ready, prewarm_ready, expected_status
+):
+    def execute(statement):
+        assert str(statement) == "SELECT 1"
+        if not database_ready:
+            raise OperationalError(None, None, OSError("database offline"))
+
+    def ping():
+        if not redis_ready:
+            raise RedisConnectionError("Redis offline")
+        return True
+
+    monkeypatch.setattr(main.engine, "connect", lambda: nullcontext(SimpleNamespace(execute=execute)))
+    monkeypatch.setattr(redis_db, "_redis_client", SimpleNamespace(ping=ping))
+    previous = REGISTRY.get_sample_value("puq_rag_prewarm_ready")
+    RAG_PREWARM_READY.set(int(prewarm_ready))
+    try:
+        with closing(TestClient(main.app)) as client:
+            response = client.get("/health/ready")
+            liveness = client.get("/health")
+    finally:
+        RAG_PREWARM_READY.set(previous)
+
+    assert response.status_code == expected_status
+    assert response.json() == {
+        "status": "ready" if expected_status == 200 else "not_ready",
+        "checks": {"database": database_ready, "redis": redis_ready, "rag_prewarm": prewarm_ready},
+    }
+    assert liveness.status_code == 200
+    assert liveness.json() == {"status": "ok", "version": main.settings.APP_VERSION}
 
 
 @pytest.mark.parametrize(
