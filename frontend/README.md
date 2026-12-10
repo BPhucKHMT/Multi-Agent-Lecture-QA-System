@@ -158,7 +158,7 @@ Frontend gọi backend qua `src/lib/api/`:
 | Module | Endpoints |
 |---|---|
 | `client.ts` | Base fetch wrapper, auth token injection |
-| `chat.ts` | Stream chat, history, sessions (SSE) |
+| `chat.ts` | Stream chat (SSE), history, liệt kê và xóa sessions |
 | `videos.ts` | Danh sách video và metadata |
 
 Xem [hợp đồng API chat](../backend/README.md#chat-streaming-contract) để biết định dạng SSE và cách đọc lịch sử.
