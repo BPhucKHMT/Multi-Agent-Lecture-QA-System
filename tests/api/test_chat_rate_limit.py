@@ -20,6 +20,7 @@ from backend.app import deps
 from backend.app.api.v1.endpoints import chat
 from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
+from backend.app.models.user import ChatHistory
 
 CHAT_MESSAGE = "Câu hỏi thử nghiệm"
 
@@ -35,23 +36,37 @@ def chat_quota(monkeypatch):
 
     alice = deps.User(id=uuid4(), email="alice@example.invalid", is_active=True)
     bob = deps.User(id=uuid4(), email="bob@example.invalid", is_active=True)
-    records = {deps.User: {user.email: user for user in (alice, bob)}, deps.UserSession: {}}
+    records = {deps.User: [alice, bob], deps.UserSession: [], ChatHistory: []}
 
     def login(user):
         session_id = str(uuid4())
-        records[deps.UserSession][session_id] = SimpleNamespace(
+        records[deps.UserSession].append(SimpleNamespace(
+            id=session_id,
             user_id=user.id,
             revoked_at=None,
             expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-        )
+        ))
         return create_access_token(user.email, sid=session_id)
 
+    def query(model):
+        def filter(*expressions):
+            matches = [
+                record for record in records[model]
+                if all(getattr(record, e.left.key) == e.right.value for e in expressions)
+            ]
+            return SimpleNamespace(first=lambda: next(iter(matches), None), all=lambda: matches)
+
+        return SimpleNamespace(filter=filter)
+
+    def save_turn(user_id, conversation_id, turn_id):
+        for role in ("user", "assistant"):
+            records[ChatHistory].append(SimpleNamespace(
+                user_id=user_id, session_id=conversation_id, turn_id=turn_id,
+                role=role, content=CHAT_MESSAGE, metadata_json={},
+            ))
+
     db = Mock()
-    db.query.side_effect = lambda model: SimpleNamespace(
-        filter=lambda expression: SimpleNamespace(
-            first=lambda: records[model].get(expression.right.value)
-        )
-    )
+    db.query.side_effect = query
 
     async def stream(**kwargs):
         yield "data: [DONE]\n\n"
@@ -61,7 +76,7 @@ def chat_quota(monkeypatch):
     app.dependency_overrides[deps.get_redis_dep] = lambda: redis
     app.dependency_overrides[chat.get_redis_binary] = lambda: None
 
-    async def post(token, address, headers):
+    async def post(token, address, headers, payload):
         if token:
             headers["Authorization"] = f"Bearer {token}"
         async with httpx.AsyncClient(
@@ -70,12 +85,12 @@ def chat_quota(monkeypatch):
         ) as client:
             return await client.post(
                 "/api/v1/chat/stream",
-                json={"user_message": CHAT_MESSAGE},
+                json={"user_message": CHAT_MESSAGE, **payload},
                 headers=headers,
             )
 
-    def send(token=None, *, address="192.0.2.10", **headers):
-        return asyncio.run(post(token, address, headers))
+    def send(token=None, *, address="192.0.2.10", payload=None, **headers):
+        return asyncio.run(post(token, address, headers, payload or {}))
 
     return SimpleNamespace(
         send=send,
@@ -86,6 +101,7 @@ def chat_quota(monkeypatch):
         bob_id=bob.id,
         redis=redis,
         clock=clock,
+        save_turn=save_turn,
     )
 
 
@@ -133,6 +149,38 @@ def test_chat_requires_authentication_before_consuming_quota(chat_quota, token):
     response = chat_quota.send(token)
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert chat_quota.redis.dbsize() == 0
+
+
+def test_unsaved_turn_retries_consume_quota(chat_quota):
+    quota = chat_quota
+    turn = {"conversation_id": "first", "turn_id": "original"}
+    for _ in range(10):
+        assert quota.send(quota.alice, payload=turn).status_code == 200
+    assert quota.send(quota.alice, payload=turn).status_code == 429
+
+
+def test_saved_turn_replays_free_at_full_quota(chat_quota):
+    quota = chat_quota
+    turn = {"conversation_id": "first", "turn_id": "original"}
+    quota.save_turn(quota.alice_id, **turn)
+    for _ in range(10):
+        assert quota.send(quota.alice).status_code == 200
+    assert quota.send(quota.alice).status_code == 429
+
+    for _ in range(3):
+        assert quota.send(quota.alice, payload=turn).status_code == 200
+        assert quota.send(quota.alice_other_session, payload=turn).status_code == 200
+    assert quota.send(quota.alice, payload={**turn, "user_message": "Câu hỏi khác"}).status_code == 429
+    assert quota.send(quota.bob, payload=turn).status_code == 200
+    assert quota.send(quota.alice, payload={**turn, "conversation_id": "second"}).status_code == 429
+
+
+def test_invalid_chat_turn_does_not_consume_quota(chat_quota):
+    response = chat_quota.send(chat_quota.alice, payload={"turn_id": "missing-conversation"})
+    assert response.status_code == 422
+    [error] = response.json()["detail"]
+    assert error["loc"] == ["body"]
     assert chat_quota.redis.dbsize() == 0
 
 

@@ -17,6 +17,8 @@ from backend.app.core.security import decode_token
 from backend.app.db.session import get_db
 from backend.app.db.redis import get_redis, is_jti_blacklisted
 from backend.app.models.user import User, UserSession
+from backend.app.schemas.api import ChatRequest
+from backend.app.services.chat import _ChatTurnError, _saved_turn_response
 
 logger = logging.getLogger(__name__)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
@@ -118,12 +120,27 @@ async def get_admin_user(
 
 
 def limit_chat_rate(
+    body: ChatRequest,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
     redis_client: redis_lib.Redis = Depends(get_redis_dep),
-) -> None:
+) -> ChatRequest:
     """Giới hạn chat theo tài khoản đã xác thực bằng cửa sổ trượt Redis."""
+    if body.turn_id is not None:
+        try:
+            saved = _saved_turn_response(
+                db, current_user.id, body.conversation_id, body.turn_id, body.user_message
+            )
+        except _ChatTurnError:
+            saved = None
+        finally:
+            db.rollback()
+        if saved is not None:
+            return body
+
+    secret = settings.JWT_SECRET.encode("utf-8")
     account_digest = hmac.new(
-        settings.JWT_SECRET.encode("utf-8"),
+        secret,
         f"chat-quota:{current_user.id}".encode("utf-8"),
         "sha256",
     ).hexdigest()
@@ -140,11 +157,12 @@ def limit_chat_rate(
             _ADMIT_CHAT_REQUEST, 1, key, cutoff, limit, now, member, window_seconds
         )
     except redis_lib.RedisError:
+        # Vẫn cho phép chat khi Redis không kiểm tra được hạn mức.
         logger.error("Lỗi Redis khi kiểm tra hạn mức chat")
-        return
+        return body
 
     if admitted:
-        return
+        return body
 
     raise HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,

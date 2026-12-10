@@ -4,6 +4,16 @@ import pytest
 
 
 @pytest.fixture
+def chat_body_without_quota():
+    from backend.app.schemas.api import ChatRequest
+
+    def validated_body(body: ChatRequest) -> ChatRequest:
+        return body
+
+    return validated_body
+
+
+@pytest.fixture
 def jwt_secret(monkeypatch):
     from backend.app.core.config import Settings, settings
 
