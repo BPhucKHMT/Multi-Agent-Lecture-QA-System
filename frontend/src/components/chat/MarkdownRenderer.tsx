@@ -5,10 +5,8 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import type { Nodes as MdNode, Root as MdRoot } from 'mdast';
 import type { Handle } from 'mdast-util-from-markdown';
-import { decodeString } from 'micromark-util-decode-string';
 import type {} from 'remark-parse';
 import type { Processor } from 'unified';
-import type { VFile } from 'vfile';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
@@ -185,44 +183,6 @@ function preserveOpenMath(this: Processor) {
   };
 }
 
-function closeOpenInline() {
-  return (tree: MdRoot, file: VFile) => {
-    const block = lastBlock(tree);
-    if (block?.type !== 'paragraph' && block?.type !== 'heading') return;
-    const children = block.children;
-    const tail = children.at(-1);
-    if (tail?.type !== 'text') return;
-    const start = tail.position?.start.offset;
-    const end = tail.position?.end.offset;
-    if (start === undefined || end === undefined) return;
-    const source = String(file);
-    const trailing = /^([\t ]*)(?:\r\n?|\n)?$/.exec(source.slice(end));
-    if (!trailing || (block.type === 'heading' && trailing[0] !== trailing[1])) return;
-
-    const raw = source.slice(start, end);
-    const code = /(?<![\\`])`+(?=[^\s`])/.exec(raw);
-    const strong = /(?<![\\\p{L}\p{N}*])\*\*(?=[^\s*])/u.exec(raw);
-    const bold = strong && (!code || strong.index < code.index) ? strong : null;
-    const opener = bold ?? code;
-    if (!opener) return;
-    const suffix = decodeString(raw.slice(opener.index));
-    if (!tail.value.endsWith(suffix)) return;
-
-    const prefix = tail.value.slice(0, -suffix.length);
-    const boldText = bold && decodeString(raw.slice(bold.index + 2, code?.index));
-    const preview = [
-      ...(boldText ? [{ type: 'text' as const, value: boldText }] : []),
-      ...(code ? [{
-        type: 'inlineCode' as const,
-        value: (raw.slice(code.index + code[0].length) + trailing[1]).replace(/\r\n?|\n/g, ' '),
-      }] : []),
-    ];
-    children.splice(-1, 1,
-      ...(prefix ? [{ type: 'text' as const, value: prefix }] : []),
-      ...(bold ? [{ type: 'strong' as const, children: preview }] : preview));
-  };
-}
-
 const markdownComponents: Components = {
   pre({ node, children, ...props }) {
     const code = node?.children[0];
@@ -306,7 +266,7 @@ export default memo(function MarkdownRenderer({
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto
       break-words ${className}`}>
       <ReactMarkdown 
-        remarkPlugins={isStreaming ? [remarkGfm, remarkMath, preserveOpenMath, closeOpenInline] : [remarkGfm, remarkMath]}
+        remarkPlugins={isStreaming ? [remarkGfm, remarkMath, preserveOpenMath] : [remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
         components={markdownComponents}
       >

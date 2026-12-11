@@ -33,52 +33,32 @@ it("renders unfinished display math as source until the math fence closes", () =
   expect(render(partial + "\n> $$\n")).toContain('class="katex-display"');
 });
 
-it("keeps bold and inline code stable while their closing delimiter is still streaming", () => {
-  const render = (content: string, isStreaming = true) =>
-    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming={isStreaming} />);
-  const strip = (html: string) => html.replace(/<[^>]+>/g, "");
+it("keeps Markdown delimiters literal in streaming fenced code", () => {
+  const content = "```python\nprint(2 ** 3, `a`)\n**b";
+  const html = renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming />);
 
-  const boldPartial = render("Kết luận: **Định lý");
-  expect(boldPartial).toContain("<strong>Định lý</strong>");
-  expect(strip(boldPartial)).not.toContain("**");
-  expect(render("Kết luận: **Định lý Lagrange**")).toContain("<strong>Định lý Lagrange</strong>");
-
-  const codePartial = render("Gọi `np.mean(**x");
-  expect(codePartial).toContain("<code>np.mean(**x</code>");
-  expect(render("Gọi `np.mean(**x)`")).toContain("<code>np.mean(**x)</code>");
-
-  const fenced = render("```python\nprint(2 ** 3, `a`)\n**b");
-  expect(strip(fenced)).toContain("**b");
-  expect(fenced).not.toContain("<strong>");
-  expect(render("Tính 2 ** 3")).toContain("2 ** 3");
-  expect(render("Hoàn tất: **Định lý", false)).toContain("**Định lý");
-
-  for (const literalTail of ["Ta có x**2 và **đúng** rồi", "Ta có \\*\\*x", "Ta có ***x", "Ta có \\`x"]) {
-    expect(render(literalTail)).toBe(render(literalTail, false));
-  }
-  expect(render("Ta có x**2 và **đúng")).toContain("x**2 và <strong>đúng</strong>");
+  expect(html.replace(/<[^>]+>/g, "")).toContain("**b");
+  expect(html).not.toContain("<strong>");
+  expect(html).toContain('aria-label="Sao chép mã"');
 });
 
 it.each([
-  ["Kết luận: **Dùng `np", "<strong>Dùng <code>np</code></strong>"],
-  ["Giá 5\\$ và **Định lý", "Giá 5$ và <strong>Định lý</strong>"],
-  ["A &amp; **B", "A &amp; <strong>B</strong>"],
-])("keeps an opening delimiter stable in %s", (content, expected) => {
-  const html = renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming />);
+  ["**Bước 1", "\nlàm tiếp", "**", "<strong>Bước 1\nlàm tiếp</strong>"],
+  ["> **Bước 1", "\n> làm tiếp", "**", "<strong>Bước 1\nlàm tiếp</strong>"],
+  ["Gọi `np", "\n.mean()", "`", "Gọi <code>np .mean()</code>"],
+  ["- Gọi `np", "\n  .mean()", "`", "Gọi <code>np .mean()</code>"],
+  ["**Mục A, ", "**Mục B", "**", "**Mục A, <strong>Mục B</strong>"],
+])("follows the inline parser across consecutive frames starting with %j", (first, next, closer, expected) => {
+  const render = (content: string, isStreaming: boolean) =>
+    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming={isStreaming} />);
 
-  expect(html).toContain(expected);
-});
+  for (const frame of [first, first + next]) {
+    expect(render(frame, true)).toBe(render(frame, false));
+  }
 
-it("keeps pending bold and code stable across a paragraph line break", () => {
-  const render = (content: string) =>
-    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming />);
-
-  expect(render("**Bước 1")).toContain("<strong>Bước 1</strong>");
-  expect(render("**Bước 1\nlàm tiếp")).toContain("<strong>Bước 1\nlàm tiếp</strong>");
-  expect(render("**Bước 1\nlàm tiếp**")).toContain("<strong>Bước 1\nlàm tiếp</strong>");
-  expect(render("Gọi `np")).toContain("<code>np</code>");
-  expect(render("Gọi `np\n.mean()")).toContain("<code>np .mean()</code>");
-  expect(render("Gọi `np\n.mean()`")).toContain("<code>np .mean()</code>");
+  const complete = first + next + closer;
+  expect(render(complete, true)).toContain(expected);
+  expect(render(complete, true)).toBe(render(complete, false));
 });
 
 it.each(["metadata", "context"])("keeps a parsed citation from %s beside a literal backtick", (source) => {
@@ -99,16 +79,10 @@ it.each(["metadata", "context"])("keeps a parsed citation from %s beside a liter
 it.each([
   ["Dùng ``a `b", "``", "Dùng <code>a `b</code>"],
   ["**dấu \\* sao", "**", "<strong>dấu * sao</strong>"],
-])("renders the same inline content before and after closing %s", (partial, closing, expected) => {
-  expect(renderToStaticMarkup(<MarkdownRenderer content={partial} isStreaming />)).toContain(expected);
-  expect(renderToStaticMarkup(<MarkdownRenderer content={partial + closing} />)).toContain(expected);
-});
-
-it.each([
   ["Dùng `__init__", "`", "Dùng <code>__init__</code>"],
   ["Dùng ``a `b` c", "``", "Dùng <code>a `b` c</code>"],
   ["> Mã\n> **Dùng `__init__", "`**", "<strong>Dùng <code>__init__</code></strong>"],
-])("preserves parsed siblings until the delimiter closes in %s", (partial, closing, expected) => {
+])("keeps parser output until the delimiter closes in %s", (partial, closing, expected) => {
   expect(renderToStaticMarkup(<MarkdownRenderer content={partial} isStreaming />))
     .toBe(renderToStaticMarkup(<MarkdownRenderer content={partial} />));
   expect(renderToStaticMarkup(<MarkdownRenderer content={partial + closing} isStreaming />)).toContain(expected);
