@@ -24,10 +24,26 @@ describe("buildStudyNotes", () => {
     );
   });
 
-  it("downloads the answer and a localized source notice when nothing is cited", () => {
-    expect(buildStudyNotes("Chào bạn!", response)).toBe(
-      "Chào bạn!\n\n## Nguồn tham khảo\n\nKhông có nguồn bài giảng được liên kết.\n",
-    );
+  it.each(["Chào bạn!", "```python\nrows[0]\n```", "`rows[0]`", "Chỉ có [2]."])("exports %s without an empty references section", (content) => {
+    expect(buildStudyNotes(content, { ...response, type: "coding" })).toBe(content);
+  });
+
+  it.each([
+    ["````python\nrows[1]\n```", "````"],
+    ["  ~~~python\r\nrows[1]\r\n~~~ chưa đóng", "~~~"],
+    ["$$\nx[1]^2", "$$"],
+  ])("closes the unfinished fence %s before appending references", (code, fence) => {
+    const content = `Xem [0].\n\n${code}`;
+    const notes = buildStudyNotes(content, response);
+
+    expect(notes).toContain(`${content}\n${fence}\n\n## Nguồn tham khảo\n\n- [\\[0\\]`);
+    expect(notes).not.toContain("https://youtu.be/unused");
+  });
+
+  it("adds references after an already closed fence without adding another fence", () => {
+    const content = "Xem [0].\n\n```python\nrows[1]\n````";
+
+    expect(buildStudyNotes(content, response)).toContain(`${content}\n\n## Nguồn tham khảo`);
   });
 
   it("keeps the answer when cited URLs are unsupported, malformed or missing", () => {
@@ -42,15 +58,16 @@ describe("buildStudyNotes", () => {
     );
   });
 
-  it("lists validated quiz reference links with their displayed timestamps", () => {
+  it("preserves the timestamped lecture link in quiz Markdown", () => {
     const question = {
       question: "Mô hình nào phù hợp?", options: ["A", "B"], video_title: "Hồi quy",
       video_url: "https://youtu.be/quiz", timestamp: "01:15",
     };
-    expect(buildStudyNotes("**Câu 1:** Mô hình nào phù hợp?", {
+    const content = "**Câu 1:** Phần tử [0] có giá trị gì?\n\n> 📖 *Gợi ý: Xem lại [Hồi quy tại 01:15](https://youtu.be/quiz?t=75)*\n";
+    expect(buildStudyNotes(content, {
       ...response,
       type: "quiz",
       quizzes: [question, question, { ...question, video_url: "javascript:123" }],
-    })).toContain("\n\n## Nguồn tham khảo\n\n- [Hồi quy · 01:15](<https://youtu.be/quiz>)\n");
+    })).toBe(content);
   });
 });

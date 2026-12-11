@@ -1,22 +1,18 @@
+import { findCitationMarkers } from "./markdown";
 import { normalizeSourceUrl } from "./sourceUrl";
 import { timestampToSeconds } from "./timestamp";
 
+function uniqueCitationMarkers(text: string) {
+  const seen = new Set<number>();
+  return findCitationMarkers(text).filter(({ index }) => {
+    if (seen.has(index)) return false;
+    seen.add(index);
+    return true;
+  });
+}
+
 export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
-  const matches = [...text.matchAll(/\[(\d+)\]/g)];
-
-  // Deduplicate by index
-  const uniqueIndices = new Set<number>();
-  const uniqueMatches: { index: number, marker: string }[] = [];
-
-  for (const match of matches) {
-    const index = Number(match[1]);
-    if (!uniqueIndices.has(index)) {
-      uniqueIndices.add(index);
-      uniqueMatches.push({ index, marker: match[0] });
-    }
-  }
-
-  return uniqueMatches.map(({ index, marker }) => {
+  return uniqueCitationMarkers(text).map(({ index, marker }) => {
     const doc = docs[index];
     if (!doc) {
       return {
@@ -102,21 +98,7 @@ function sanitizeCitationUrl(videoUrl: string): string {
 }
 
 export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {
-  const matches = [...text.matchAll(/\[(\d+)\]/g)];
-
-  // Deduplicate by index
-  const uniqueIndices = new Set<number>();
-  const uniqueMatches: { index: number, marker: string }[] = [];
-
-  for (const match of matches) {
-    const index = Number(match[1]);
-    if (!uniqueIndices.has(index)) {
-      uniqueIndices.add(index);
-      uniqueMatches.push({ index, marker: match[0] });
-    }
-  }
-
-  return uniqueMatches.map(({ index, marker }) => {
+  return uniqueCitationMarkers(text).map(({ index, marker }) => {
     const rawVideoUrl = metadata.video_url[index] ?? "";
     if (index >= metadata.video_url.length) {
       return {

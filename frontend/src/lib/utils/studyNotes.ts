@@ -1,6 +1,6 @@
 import type { RagResponse } from "../../types/rag";
 import { buildCitationItems } from "./citation";
-import { normalizeSourceUrl } from "./sourceUrl";
+import { closeUnfinishedFence } from "./markdown";
 
 function sourceLine(title: string, timestamp: string, url: string): string {
   const label = [title, timestamp].filter(Boolean).join(" · ")
@@ -11,21 +11,17 @@ function sourceLine(title: string, timestamp: string, url: string): string {
 }
 
 export function buildStudyNotes(content: string, response: RagResponse): string {
-  const sources = new Set<string>();
+  if (response.type === "quiz") return content;
+
+  const sources: string[] = [];
   for (const { marker, title, start_timestamp, video_url } of buildCitationItems(content, response)) {
     if (video_url) {
-      sources.add(sourceLine(`${marker} ${title || "Video bài giảng"}`, start_timestamp, video_url));
-    }
-  }
-  for (const question of response.quizzes ?? []) {
-    const url = normalizeSourceUrl(question.video_url);
-    if (url) {
-      sources.add(sourceLine(question.video_title || "Xem bài giảng", question.timestamp, url));
+      sources.push(sourceLine(`${marker} ${title || "Video bài giảng"}`, start_timestamp, video_url));
     }
   }
 
-  const sourceList = sources.size ? [...sources].join("\n") : "Không có nguồn bài giảng được liên kết.";
-  return `${content}\n\n## Nguồn tham khảo\n\n${sourceList}\n`;
+  if (!sources.length) return content;
+  return `${closeUnfinishedFence(content)}\n\n## Nguồn tham khảo\n\n${sources.join("\n")}\n`;
 }
 
 export function downloadStudyNotes(content: string, response: RagResponse): void {
