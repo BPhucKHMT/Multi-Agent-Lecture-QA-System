@@ -10,7 +10,8 @@ const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(r
 export function findStudyNoteMarkers(text: string): string[] {
   const markers: string[] = [];
   if (!/\[\d+\]/.test(text)) return markers;
-  const hasEscapesOrEntities = /[\\&]/.test(text);
+  const hasMarkerEscapes = /\\(?:\[|\])|&(?:bsol|lbrack|lsqb|rbrack|rsqb);/.test(text)
+    || /&#(?:0{0,5}(?:4[89]|5[0-7]|9[1-3])|[xX]0{0,4}(?:3\d|5[B-Db-d]));/.test(text);
 
   function visit(node: Nodes) {
     if (node.type === "link" || node.type === "linkReference") return;
@@ -21,7 +22,7 @@ export function findStudyNoteMarkers(text: string): string[] {
     const end = node.position?.end.offset;
     const prose = start !== undefined && end !== undefined
       ? text.slice(start, end)
-      : hasEscapesOrEntities ? "" : node.value;
+      : hasMarkerEscapes ? "" : node.value;
     for (const [, marker] of prose.matchAll(/(?<!\\)(?:\\\\)*(\[\d+\])/g)) {
       markers.push(marker);
     }

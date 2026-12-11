@@ -84,6 +84,15 @@ describe("buildStudyNotes", () => {
     expect(notes).not.toContain("https://youtu.be/unused");
   });
 
+  it("keeps the citation after a bracketed URL with a query separator", () => {
+    const content = "Xem [https://example.test/a?part=1&lang=vi]. Đọc [0].";
+
+    expect(buildStudyNotes(content, response)).toBe(
+      content + "\n\n## Nguồn tham khảo\n\n"
+      + "- [\\[0\\] Bài \\[giảng\\] \\*mẫu\\* \\<b\\> · 00:01:05](<https://youtu.be/video(a)?t=65>)\n",
+    );
+  });
+
   it("does not turn escaped or encoded brackets near a GFM autolink into sources", () => {
     const content = "Xem [https://example.test/a]. Ký hiệu \\[1] và &#91;1&#93;.\n\nĐọc \\\\[0].";
     const notes = buildStudyNotes(content, response);
