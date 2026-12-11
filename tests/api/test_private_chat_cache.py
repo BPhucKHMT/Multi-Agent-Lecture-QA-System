@@ -3,11 +3,9 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,7 +14,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from lupa.lua51 import LuaRuntime
 from redis import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoPermissionError, OutOfMemoryError, ResponseError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -27,6 +24,7 @@ from backend.app.core.cache.semantic import SemanticCache
 from backend.app.core.config import settings
 from backend.app.models.user import Base, ChatHistory, User
 from backend.app.services import chat as chat_service
+from scripts.temporary_redis import temporary_redis
 
 
 PROMPT = "RAG là gì?"
@@ -385,34 +383,9 @@ def isolated_redis():
     if not executable:
         pytest.skip("Chưa đặt TEST_REDIS_SERVER cho Redis kiểm thử cục bộ")
 
-    with TemporaryDirectory(prefix="puq-redis-", dir=".") as directory:
-        socket_path = os.path.join(os.path.relpath(directory), "redis.sock")
-        with subprocess.Popen(
-            [
-                os.path.abspath(executable), "--port", "0", "--unixsocket", "redis.sock",
-                "--unixsocketperm", "700", "--save", "", "--appendonly", "no",
-                "--maxmemory-policy", "noeviction",
-            ],
-            cwd=directory,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ) as process, Redis(unix_socket_path=socket_path, socket_timeout=1) as client:
-            try:
-                for _ in range(100):
-                    try:
-                        client.ping()
-                    except RedisConnectionError:
-                        if process.poll() is not None:
-                            pytest.fail("Tiến trình Redis kiểm thử đã dừng trước khi sẵn sàng")
-                        time.sleep(0.02)
-                    else:
-                        break
-                else:
-                    pytest.fail("Hết thời gian chờ Redis kiểm thử")
-
-                yield client
-            finally:
-                process.kill()
+    with temporary_redis(executable) as socket_path:
+        with Redis(unix_socket_path=str(socket_path), socket_timeout=1) as client:
+            yield client
 
 
 def test_cache_insert_and_refresh_without_hget(isolated_redis, monkeypatch):

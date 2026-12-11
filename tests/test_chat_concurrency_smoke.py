@@ -90,23 +90,37 @@ def run_benchmark(*args):
     )
 
 
-@pytest.mark.parametrize("mode", ["mock", "postgres"])
-def test_loopback_benchmark_reports_database_and_worker_samples(mode, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("mode", "redis_mode"), [
+    ("mock", "fake"),
+    ("postgres", "fake"),
+    ("postgres", "redis-server"),
+])
+def test_loopback_benchmark(mode, redis_mode, monkeypatch, tmp_path):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("DATABASE_URL", "invalid-benchmark-must-ignore")
+    monkeypatch.setenv("REDIS_URL", "invalid-benchmark-must-ignore")
     args = []
     if mode == "postgres":
         bin_dir = os.environ.get("PUQ_TEST_POSTGRES_BIN")
         if not bin_dir:
             pytest.skip("Cần PUQ_TEST_POSTGRES_BIN để chạy PostgreSQL tạm")
         args = ["--postgres-bin", bin_dir]
+    if redis_mode == "redis-server":
+        executable = os.environ.get("TEST_REDIS_SERVER")
+        if not executable:
+            pytest.skip("Cần TEST_REDIS_SERVER để chạy Redis tạm")
+        args.extend(["--redis-server", executable])
 
     result = run_benchmark(*args)
     assert result.returncode == 0, result.stderr
     assert list(tmp_path.iterdir()) == []
     report = json.loads(result.stdout)
     assert report["database"] == mode
+    assert report["redis"] == redis_mode
+    assert report["redis_transport"] == ("unix" if redis_mode == "redis-server" else "in-process")
+    assert bool(report["redis_server_version"]) == (redis_mode == "redis-server")
     assert report["simulated_delays_ms"]["db_operation"] == (10 if mode == "mock" else None)
+    assert report["simulated_delays_ms"]["redis_operation"] == (5 if redis_mode == "fake" else None)
     row, = report["results"]
     assert row["http_status"] == {"200": 2}
     assert row["outcomes"] == {"success": 2}
@@ -129,4 +143,13 @@ def test_postgres_start_failure_does_not_run_mock(monkeypatch, tmp_path):
     assert result.returncode != 0
     assert result.stdout == ""
     assert "initdb" in result.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_redis_start_failure(monkeypatch, tmp_path):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    result = run_benchmark("--redis-server", sys.executable)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "Redis đã dừng trước khi sẵn sàng" in result.stderr
     assert list(tmp_path.iterdir()) == []
