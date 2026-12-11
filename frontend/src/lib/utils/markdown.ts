@@ -2,15 +2,13 @@ import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
+import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 
-const markdown = unified().use(remarkParse).use(remarkGfm).use(function () {
-  const extensions = this.data("fromMarkdownExtensions") ?? [];
-  this.data("fromMarkdownExtensions", extensions.flat().map(extension => ({ ...extension, transforms: [] })));
-}).use(remarkMath);
+const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify);
 
-export function findCitationMarkers(text: string) {
-  const markers: { index: number; marker: string; offset: number }[] = [];
+export function findStudyNoteMarkers(text: string): string[] {
+  const markers: string[] = [];
   if (!/\[\d+\]/.test(text)) return markers;
 
   function visit(node: Nodes) {
@@ -20,16 +18,32 @@ export function findCitationMarkers(text: string) {
 
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (start === undefined || end === undefined) return;
-
-    for (const match of text.slice(start, end).matchAll(/(?<!\\)(?:\\\\)*(\[(\d+)\])/g)) {
-      const [raw, marker, index] = match;
-      markers.push({ index: Number(index), marker, offset: start + match.index + raw.length - marker.length });
+    const prose = start === undefined || end === undefined ? node.value : text.slice(start, end);
+    for (const [, marker] of prose.matchAll(/(?<!\\)(?:\\\\)*(\[\d+\])/g)) {
+      markers.push(marker);
     }
   }
 
   visit(markdown.parse(text));
   return markers;
+}
+
+export function isolateMathReferences(text: string, prefix: string): string {
+  if (!text.includes("[")) return text;
+
+  const tree = markdown.parse(text);
+  const labels = new Map<string, string>();
+  function visit(node: Nodes) {
+    if ("identifier" in node) {
+      const label = labels.get(node.identifier) ?? `${prefix}-${labels.size + 1}`;
+      labels.set(node.identifier, label);
+      node.identifier = node.label = label;
+    }
+    if ("children" in node) node.children.forEach(visit);
+  }
+
+  visit(tree);
+  return markdown.stringify(tree).trimEnd();
 }
 
 export function closeUnfinishedFence(text: string): string {

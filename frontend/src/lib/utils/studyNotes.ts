@@ -1,6 +1,6 @@
 import type { RagResponse } from "../../types/rag";
 import { buildCitationItems } from "./citation";
-import { closeUnfinishedFence } from "./markdown";
+import { closeUnfinishedFence, findStudyNoteMarkers, isolateMathReferences } from "./markdown";
 
 function markdownLabel(text: string): string {
   return text.replace(/\s+/g, " ").replace(/[\\[\]`*_~!<>&|#$]/g, "\\$&");
@@ -12,17 +12,22 @@ export function buildStudyNotes(content: string, response: RagResponse): string 
   const sections = [content];
   if (response.type === "math" && response.math_data) {
     const { goal, steps, verification } = response.math_data;
+    const original = content.toLowerCase();
+    let prefix = "puq-math-";
+    while (original.includes(prefix)) prefix += "-";
+
     sections.push(`## Mục tiêu giải quyết\n\n${markdownLabel(goal)}`);
     for (const [index, step] of steps.entries()) {
       const title = step.title ? ` · ${markdownLabel(step.title)}` : "";
-      sections.push(`### Bước ${index + 1}${title}\n\n${step.content}`);
+      sections.push(`### Bước ${index + 1}${title}\n\n${isolateMathReferences(step.content, `${prefix}${index + 1}`)}`);
     }
     const status = verification.status === "success" ? "Đã kiểm chứng bằng Sympy" : "Kiểm chứng chưa hoàn thiện";
-    sections.push(`## ${status}\n\n${verification.details}`);
+    sections.push(`## ${status}\n\n${isolateMathReferences(verification.details, `${prefix}kiem-chung`)}`);
   }
 
   const sources: string[] = [];
-  for (const { marker, title, start_timestamp, video_url } of buildCitationItems(content, response)) {
+  const markers = findStudyNoteMarkers(content);
+  for (const { marker, title, start_timestamp, video_url } of buildCitationItems(markers.join(" "), response)) {
     if (video_url) {
       const label = [`${marker} ${title || "Video bài giảng"}`, start_timestamp].filter(Boolean).join(" · ");
       sources.push(`- [${markdownLabel(label)}](<${video_url}>)`);

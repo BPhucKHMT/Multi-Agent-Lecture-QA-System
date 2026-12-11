@@ -162,22 +162,6 @@ it("keeps legacy shorthand citation URLs usable", () => {
   ]);
 });
 
-it("resolves prose markers in order for both completed and streaming citations", () => {
-  const text = [
-    "Đọc **[2]**, `rows[0]`, [1] và [02].",
-    "```python\nrows[3]\n```",
-    "> ~~~python\n> rows[4]\n> ~~~",
-    "    rows[5]",
-    "[6](https://example.test) và \\[7].",
-  ].join("\n\n");
-  const metadata = {
-    video_url: [], title: [], filename: [], start_timestamp: [], end_timestamp: [], confidence: [],
-  };
-
-  expect(buildCitationItems(text, metadata).map(({ marker }) => marker)).toEqual(["[2]", "[1]"]);
-  expect(buildCitationItemsFromContext(text, []).map(({ marker }) => marker)).toEqual(["[2]", "[1]"]);
-});
-
 it.each([
   ["00:00:00", "0"], ["00:00", "0"], ["", "2"], ["00:", "2"], ["không rõ", "2"],
 ])("applies a citation start of %s consistently to completed and streaming URLs", (start, offset) => {

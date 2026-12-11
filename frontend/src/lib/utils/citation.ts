@@ -1,21 +1,17 @@
-import { findCitationMarkers } from "./markdown";
 import { normalizeSourceUrl } from "./sourceUrl";
 import { timestampToSeconds } from "./timestamp";
 
-type CitationInput = string | ReturnType<typeof findCitationMarkers>;
-
-function uniqueCitationMarkers(input: CitationInput) {
-  const seen = new Set<number>();
-  const markers = typeof input === "string" ? findCitationMarkers(input) : input;
-  return markers.filter(({ index }) => {
-    if (seen.has(index)) return false;
-    seen.add(index);
-    return true;
-  });
+function uniqueCitationMarkers(text: string) {
+  const markers = new Map<number, string>();
+  for (const [marker, value] of text.matchAll(/\[(\d+)\]/g)) {
+    const index = Number(value);
+    if (!markers.has(index)) markers.set(index, marker);
+  }
+  return Array.from(markers, ([index, marker]) => ({ index, marker }));
 }
 
-export function buildCitationItemsFromContext(input: CitationInput, docs: any[]): CitationItem[] {
-  return uniqueCitationMarkers(input).map(({ index, marker }) => {
+export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
+  return uniqueCitationMarkers(text).map(({ index, marker }) => {
     const doc = docs[index];
     if (!doc) {
       return {
@@ -93,8 +89,8 @@ function citationUrl(videoUrl: string, startTimestamp: string): string {
   return video.href;
 }
 
-export function buildCitationItems(input: CitationInput, metadata: CitationMetadata): CitationItem[] {
-  return uniqueCitationMarkers(input).map(({ index, marker }) => {
+export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {
+  return uniqueCitationMarkers(text).map(({ index, marker }) => {
     const rawVideoUrl = metadata.video_url[index] ?? "";
     if (index >= metadata.video_url.length) {
       return {

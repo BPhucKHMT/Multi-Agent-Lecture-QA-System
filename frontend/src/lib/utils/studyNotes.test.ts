@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { buildStudyNotes } from "./studyNotes";
 import type { RagResponse } from "../../types/rag";
 
@@ -72,11 +76,12 @@ describe("buildStudyNotes", () => {
   });
 
   it("exports a cited lecture at zero after a bracketed URL", () => {
-    const content = "> Xem [https://example.test/a].\n> Đọc [0].";
+    const content = "> Xem [https://example.test/items[1]/details].\n> Đọc [0].";
     const notes = buildStudyNotes(content, { ...response, start_timestamp: ["00:00:00"] });
 
     expect(notes).toContain(`${content}\n\n## Nguồn tham khảo`);
     expect(notes).toContain("00:00:00](<https://youtu.be/video(a)?t=0>)");
+    expect(notes).not.toContain("https://youtu.be/unused");
   });
 
   it("includes the displayed Math solution and verification in the download", () => {
@@ -97,5 +102,29 @@ describe("buildStudyNotes", () => {
       "### Bước 2 · Kết luận\n\nDiện tích là $25$.",
       "## Đã kiểm chứng bằng Sympy\n\narea = 25\nradius = 5",
     ].join("\n\n"));
+  });
+
+  it("preserves independent Math reference targets in the exported Markdown", () => {
+    const content = "[Nhập môn][nguon]\n\n[nguon]: https://example.test/answer\n[answer-only]: https://example.test/extra";
+    const notes = buildStudyNotes(content, {
+      ...response,
+      type: "math",
+      math_data: {
+        goal: "Tính diện tích",
+        steps: [
+          { title: "Công thức", content: "[Bổ đề][NGUON]\n\n[nguon]: https://example.test/lemma" },
+          { title: "Kết quả", content: "![Hình][nguon] và [nguon][].\n\n[nguon]: https://example.test/diagram" },
+        ],
+        verification: { status: "success", details: "[nguon] và [answer-only]\n\n[nguon]: https://example.test/check" },
+      },
+    });
+    const html = renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, notes));
+
+    expect(notes.startsWith(`${content}\n\n`)).toBe(true);
+    expect(html).toContain('<a href="https://example.test/answer">Nhập môn</a>');
+    expect(html).toContain('<a href="https://example.test/lemma">Bổ đề</a>');
+    expect(html).toContain('<img src="https://example.test/diagram" alt="Hình"/>');
+    expect(html).toContain('<a href="https://example.test/diagram">nguon</a>');
+    expect(html).toContain('<a href="https://example.test/check">nguon</a> và [answer-only]');
   });
 });
