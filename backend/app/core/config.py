@@ -47,6 +47,7 @@ class Settings(BaseSettings):
 
     # --- Redis ---
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    SHARED_ANSWER_CACHE_ENABLED: bool = False
     SEMANTIC_CACHE_ENABLED: bool = os.getenv("SEMANTIC_CACHE_ENABLED", "True").lower() == "true"
     SEMANTIC_CACHE_BACKEND: str = os.getenv("SEMANTIC_CACHE_BACKEND", "redis_stack")
     SEMANTIC_CACHE_EMBEDDING_MODEL: str = os.getenv(

@@ -18,6 +18,7 @@ _request_loads_stop = threading.Event()
 _vector_db = None
 _vector_retriever = None
 _documents = None
+_corpus_revision = None
 _bm25_retriever = None
 _hybrid_retriever = None
 # Reranker đa backend (OpenVINO / ONNX / TensorRT / PyTorch) dùng chung một singleton thread-safe.
@@ -122,8 +123,39 @@ def _build_vector_retriever():
     return get_vector_db().get_retriever()
 
 
+def _read_corpus_revision():
+    import os
+
+    from src.shared.config import get_path
+
+    revision = []
+    try:
+        # Pipeline thay tệp chunks đã xuất bản bằng thao tác nguyên tử.
+        with os.scandir(get_path("chunks_dir")) as entries:
+            for entry in entries:
+                name = entry.name
+                if name != "semantic_chunks.json" and not (
+                    name.startswith("chunks_") and name.endswith(".json")
+                ):
+                    continue
+                if entry.is_file():
+                    stat = entry.stat()
+                    revision.append((name, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+    except FileNotFoundError:
+        return None
+    return sorted(revision) or None
+
+
+def get_corpus_revision():
+    return _corpus_revision
+
+
 def _build_documents():
-    return get_vector_db().get_documents()
+    global _corpus_revision
+    revision = _read_corpus_revision()
+    documents = get_vector_db().get_documents()
+    _corpus_revision = revision
+    return documents
 
 
 def _build_bm25_retriever():
