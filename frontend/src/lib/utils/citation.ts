@@ -2,17 +2,20 @@ import { findCitationMarkers } from "./markdown";
 import { normalizeSourceUrl } from "./sourceUrl";
 import { timestampToSeconds } from "./timestamp";
 
-function uniqueCitationMarkers(text: string) {
+type CitationInput = string | ReturnType<typeof findCitationMarkers>;
+
+function uniqueCitationMarkers(input: CitationInput) {
   const seen = new Set<number>();
-  return findCitationMarkers(text).filter(({ index }) => {
+  const markers = typeof input === "string" ? findCitationMarkers(input) : input;
+  return markers.filter(({ index }) => {
     if (seen.has(index)) return false;
     seen.add(index);
     return true;
   });
 }
 
-export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
-  return uniqueCitationMarkers(text).map(({ index, marker }) => {
+export function buildCitationItemsFromContext(input: CitationInput, docs: any[]): CitationItem[] {
+  return uniqueCitationMarkers(input).map(({ index, marker }) => {
     const doc = docs[index];
     if (!doc) {
       return {
@@ -29,20 +32,8 @@ export function buildCitationItemsFromContext(text: string, docs: any[]): Citati
     }
     
     const rawVideoUrl = doc.video_url || "";
-    const safeVideoUrl = sanitizeCitationUrl(rawVideoUrl);
     const startTimestamp = doc.start || doc.start_timestamp || "";
-    const seconds = timestampToSeconds(startTimestamp);
-    
-    let finalUrl = safeVideoUrl;
-    if (safeVideoUrl && seconds > 0) {
-      try {
-        const urlObj = new URL(safeVideoUrl);
-        urlObj.searchParams.set("t", String(seconds));
-        finalUrl = urlObj.toString();
-      } catch (e) {
-        console.error("Error building citation URL:", e);
-      }
-    }
+    const safeVideoUrl = citationUrl(rawVideoUrl, startTimestamp);
 
     return {
       index,
@@ -52,7 +43,7 @@ export function buildCitationItemsFromContext(text: string, docs: any[]): Citati
       start_timestamp: startTimestamp,
       end_timestamp: doc.end || doc.end_timestamp || "",
       confidence: "medium",
-      video_url: finalUrl,
+      video_url: safeVideoUrl,
       ...(!rawVideoUrl ? { warning: "missing_url" as const } : !safeVideoUrl ? { warning: "unsafe_url" as const } : {}),
     };
   });
@@ -80,7 +71,7 @@ export type CitationItem = {
   warning?: "out_of_range" | "missing_url" | "unsafe_url";
 };
 
-function sanitizeCitationUrl(videoUrl: string): string {
+function citationUrl(videoUrl: string, startTimestamp: string): string {
   if (!videoUrl) return "";
   let url = videoUrl.trim();
   const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(url);
@@ -94,11 +85,16 @@ function sanitizeCitationUrl(videoUrl: string): string {
   }
 
   const safeUrl = normalizeSourceUrl(url);
-  return safeUrl ? new URL(safeUrl).href : "";
+  if (!safeUrl) return "";
+
+  const video = new URL(safeUrl);
+  const seconds = timestampToSeconds(startTimestamp);
+  if (seconds !== undefined) video.searchParams.set("t", String(seconds));
+  return video.href;
 }
 
-export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {
-  return uniqueCitationMarkers(text).map(({ index, marker }) => {
+export function buildCitationItems(input: CitationInput, metadata: CitationMetadata): CitationItem[] {
+  return uniqueCitationMarkers(input).map(({ index, marker }) => {
     const rawVideoUrl = metadata.video_url[index] ?? "";
     if (index >= metadata.video_url.length) {
       return {
@@ -113,20 +109,8 @@ export function buildCitationItems(text: string, metadata: CitationMetadata): Ci
         warning: "out_of_range" as const,
       };
     }
-    const safeVideoUrl = sanitizeCitationUrl(rawVideoUrl);
     const startTimestamp = metadata.start_timestamp[index] ?? "";
-    const seconds = timestampToSeconds(startTimestamp);
-
-    let finalUrl = safeVideoUrl;
-    if (safeVideoUrl && seconds > 0) {
-      try {
-        const urlObj = new URL(safeVideoUrl);
-        urlObj.searchParams.set("t", String(seconds));
-        finalUrl = urlObj.toString();
-      } catch (e) {
-        console.error("Error building citation URL:", e);
-      }
-    }
+    const safeVideoUrl = citationUrl(rawVideoUrl, startTimestamp);
 
     return {
       index,
@@ -136,7 +120,7 @@ export function buildCitationItems(text: string, metadata: CitationMetadata): Ci
       start_timestamp: startTimestamp,
       end_timestamp: metadata.end_timestamp[index] ?? "",
       confidence: metadata.confidence[index] ?? "",
-      video_url: finalUrl,
+      video_url: safeVideoUrl,
       ...(!rawVideoUrl ? { warning: "missing_url" as const } : !safeVideoUrl ? { warning: "unsafe_url" as const } : {}),
     };
   });

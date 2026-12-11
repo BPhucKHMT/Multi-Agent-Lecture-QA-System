@@ -70,4 +70,32 @@ describe("buildStudyNotes", () => {
       quizzes: [question, question, { ...question, video_url: "javascript:123" }],
     })).toBe(content);
   });
+
+  it("exports a cited lecture at zero after a bracketed URL", () => {
+    const content = "> Xem [https://example.test/a].\n> Đọc [0].";
+    const notes = buildStudyNotes(content, { ...response, start_timestamp: ["00:00:00"] });
+
+    expect(notes).toContain(`${content}\n\n## Nguồn tham khảo`);
+    expect(notes).toContain("00:00:00](<https://youtu.be/video(a)?t=0>)");
+  });
+
+  it("includes the displayed Math solution and verification in the download", () => {
+    const content = "Bài giải được tạo từ kết quả kiểm chứng.";
+    const mathData = {
+      goal: "Tính diện tích hình tròn",
+      steps: [
+        { title: "Công thức", content: "$$\\pi r^2$$", trace: "Nội bộ" },
+        { title: "Kết luận", content: "Diện tích là $25$." },
+      ],
+      verification: { status: "success" as const, details: "area = 25\nradius = 5", trace: "Nội bộ" },
+    };
+
+    expect(buildStudyNotes(content, { ...response, type: "math", math_data: mathData })).toBe([
+      content,
+      "## Mục tiêu giải quyết\n\nTính diện tích hình tròn",
+      "### Bước 1 · Công thức\n\n$$\\pi r^2$$",
+      "### Bước 2 · Kết luận\n\nDiện tích là $25$.",
+      "## Đã kiểm chứng bằng Sympy\n\narea = 25\nradius = 5",
+    ].join("\n\n"));
+  });
 });

@@ -2,26 +2,35 @@ import type { RagResponse } from "../../types/rag";
 import { buildCitationItems } from "./citation";
 import { closeUnfinishedFence } from "./markdown";
 
-function sourceLine(title: string, timestamp: string, url: string): string {
-  const label = [title, timestamp].filter(Boolean).join(" · ")
-    .replace(/\s+/g, " ")
-    .replace(/[\\[\]`*_~!<>&|]/g, "\\$&");
-  const destination = url.replace(/</g, "%3C").replace(/>/g, "%3E");
-  return `- [${label}](<${destination}>)`;
+function markdownLabel(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/[\\[\]`*_~!<>&|#$]/g, "\\$&");
 }
 
 export function buildStudyNotes(content: string, response: RagResponse): string {
   if (response.type === "quiz") return content;
 
+  const sections = [content];
+  if (response.type === "math" && response.math_data) {
+    const { goal, steps, verification } = response.math_data;
+    sections.push(`## Mục tiêu giải quyết\n\n${markdownLabel(goal)}`);
+    for (const [index, step] of steps.entries()) {
+      const title = step.title ? ` · ${markdownLabel(step.title)}` : "";
+      sections.push(`### Bước ${index + 1}${title}\n\n${step.content}`);
+    }
+    const status = verification.status === "success" ? "Đã kiểm chứng bằng Sympy" : "Kiểm chứng chưa hoàn thiện";
+    sections.push(`## ${status}\n\n${verification.details}`);
+  }
+
   const sources: string[] = [];
   for (const { marker, title, start_timestamp, video_url } of buildCitationItems(content, response)) {
     if (video_url) {
-      sources.push(sourceLine(`${marker} ${title || "Video bài giảng"}`, start_timestamp, video_url));
+      const label = [`${marker} ${title || "Video bài giảng"}`, start_timestamp].filter(Boolean).join(" · ");
+      sources.push(`- [${markdownLabel(label)}](<${video_url}>)`);
     }
   }
 
-  if (!sources.length) return content;
-  return `${closeUnfinishedFence(content)}\n\n## Nguồn tham khảo\n\n${sources.join("\n")}\n`;
+  if (sources.length) sections.push(`## Nguồn tham khảo\n\n${sources.join("\n")}\n`);
+  return sections.map((section, index) => index < sections.length - 1 ? closeUnfinishedFence(section) : section).join("\n\n");
 }
 
 export function downloadStudyNotes(content: string, response: RagResponse): void {

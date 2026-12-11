@@ -1,4 +1,5 @@
 import { Play } from "lucide-react";
+import { memo } from "react";
 import { buildCitationItems } from "../../lib/utils/citation";
 import type { RagResponse } from "../../types/rag";
 
@@ -6,7 +7,7 @@ type CitationListProps = {
   response: RagResponse;
 };
 
-export default function CitationList({ response }: CitationListProps) {
+export default memo(function CitationList({ response }: CitationListProps) {
   const citations = buildCitationItems(response.text, response);
 
   if (citations.length === 0) {
@@ -39,4 +40,4 @@ export default function CitationList({ response }: CitationListProps) {
       </ul>
     </div>
   );
-}
+});

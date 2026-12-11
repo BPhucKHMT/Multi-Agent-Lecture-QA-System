@@ -4,7 +4,10 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+const markdown = unified().use(remarkParse).use(remarkGfm).use(function () {
+  const extensions = this.data("fromMarkdownExtensions") ?? [];
+  this.data("fromMarkdownExtensions", extensions.flat().map(extension => ({ ...extension, transforms: [] })));
+}).use(remarkMath);
 
 export function findCitationMarkers(text: string) {
   const markers: { index: number; marker: string; offset: number }[] = [];
