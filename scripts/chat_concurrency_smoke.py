@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -41,7 +42,7 @@ def after_delay(ms, value=None):
     return value
 
 
-def build_app(users, sessions, redis, *, mock_db):
+def build_app(users, sessions, fake_redis, *, mock_db):
     from backend.app import deps
     from backend.app.api.v1.endpoints import chat
 
@@ -77,16 +78,15 @@ def build_app(users, sessions, redis, *, mock_db):
         after_delay(REDIS_MS)
         return operation(*args)
 
-    text_redis = SimpleNamespace(
-        exists=partial(redis_call, redis.exists),
-        eval=partial(redis_call, redis.eval),
-    )
     app = FastAPI()
     app.include_router(chat.router, prefix="/api/v1")
-    app.dependency_overrides.update({
-        deps.get_redis_dep: lambda: text_redis,
-        chat.get_redis_binary: lambda: None,
-    })
+    app.dependency_overrides[chat.get_redis_binary] = lambda: None
+    if fake_redis is not None:
+        text_redis = SimpleNamespace(
+            exists=partial(redis_call, fake_redis.exists),
+            eval=partial(redis_call, fake_redis.eval),
+        )
+        app.dependency_overrides[deps.get_redis_dep] = lambda: text_redis
     if mock_db:
         app.dependency_overrides[deps.get_db] = new_db
     return app
@@ -295,7 +295,7 @@ async def serve_loopback(app):
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
         server = uvicorn.Server(uvicorn.Config(
-            app, http="h11", lifespan="off", access_log=False, log_level="warning",
+            app, http="h11", workers=1, lifespan="off", access_log=False, log_level="warning",
             timeout_graceful_shutdown=3,
         ))
         runner = asyncio.create_task(server.serve(sockets=[listener]))
@@ -312,11 +312,10 @@ async def serve_loopback(app):
             await asyncio.wait_for(runner, timeout=SERVER_TIMEOUT)
 
 
-async def run(levels, rounds, *, pool=None):
-    from fakeredis import FakeRedis
-
+async def run(levels, rounds, fake_redis, *, pool=None):
     from backend.app.api.v1.endpoints import chat
     from backend.app.core.security import create_access_token
+    from backend.app.db.redis import get_redis
 
     users, sessions = {}, {}
     expires_at = datetime.now(UTC) + timedelta(hours=1)
@@ -355,11 +354,10 @@ async def run(levels, rounds, *, pool=None):
 
     summaries = []
     with (
-        FakeRedis(decode_responses=True) as redis,
         patch.object(chat.chat_service, "get_langfuse_client", return_value=None),
         measure_db_stages(chat.chat_service, pool),
     ):
-        app = build_app(users, sessions, redis, mock_db=pool is None)
+        app = build_app(users, sessions, fake_redis, mock_db=pool is None)
         async with serve_loopback(measured_app) as origin, AsyncExitStack() as stack:
             # Mỗi vị trí tải dùng một kết nối riêng, tránh tranh chấp pool phía client.
             clients = [
@@ -376,6 +374,9 @@ async def run(levels, rounds, *, pool=None):
             (warmup,), _ = await batch(clients[:1])
             if warmup.outcome != "success":
                 raise RuntimeError(f"Lượt làm nóng thất bại ({warmup.http_status}, {warmup.outcome}).")
+            # Route vẫn có thể trả thành công khi Redis lỗi, nên kiểm tra khóa hạn mức đã được tạo.
+            if fake_redis is None and get_redis().dbsize() != 1:
+                raise RuntimeError("Lượt làm nóng chưa tạo khóa hạn mức Redis.")
             for concurrency in levels:
                 samples = {
                     "history_load_schedule_ms": [], "history_load_worker_ms": [],
@@ -396,7 +397,7 @@ async def run(levels, rounds, *, pool=None):
     return summaries
 
 
-def run_postgres(levels, rounds):
+def run_postgres(levels, rounds, fake_redis):
     from alembic import command
     from alembic.config import Config
 
@@ -407,7 +408,7 @@ def run_postgres(levels, rounds):
         # Khởi tạo bảng như lifespan thật rồi chạy các migration sẵn có.
         Base.metadata.create_all(engine)
         command.upgrade(Config(Path(__file__).resolve().parents[1] / "backend/alembic.ini"), "head")
-        return asyncio.run(run(levels, rounds, pool=engine.pool))
+        return asyncio.run(run(levels, rounds, fake_redis, pool=engine.pool))
     finally:
         engine.dispose()
 
@@ -417,11 +418,13 @@ def main():
     parser.add_argument("--concurrency", type=int, choices=range(1, 101), metavar="1..100", nargs="+")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--postgres-bin", type=Path, help="Thư mục chứa initdb và pg_ctl.")
+    parser.add_argument("--redis-server", type=Path, help="Đường dẫn đến tệp thực thi redis-server.")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("Cần số đợt dương.")
 
     levels = args.concurrency or (1, 50, 100)
+    redis_version = None
     with TemporaryDirectory(prefix="puq-chat-smoke-") as scratch, ExitStack() as stack:
         database_url = f"sqlite:///{scratch}/unused.sqlite"
         if args.postgres_bin is not None:
@@ -429,6 +432,12 @@ def main():
 
             url = stack.enter_context(temporary_postgres(args.postgres_bin, Path(scratch) / "postgres"))
             database_url = url.render_as_string(hide_password=False)
+
+        redis_socket = Path(scratch) / "unused.sock"
+        if args.redis_server is not None:
+            from scripts.temporary_redis import temporary_redis
+
+            redis_socket = stack.enter_context(temporary_redis(args.redis_server))
 
         # Cô lập cấu hình trước khi import route, kể cả khi có .env hoặc biến môi trường cục bộ.
         with (
@@ -440,22 +449,37 @@ def main():
             }),
             patch.dict("os.environ", {
                 "DATABASE_URL": database_url,
-                "REDIS_URL": f"unix://{scratch}/unused.sock",
+                "REDIS_URL": f"unix://{quote(str(redis_socket))}",
                 "JWT_SECRET": token_urlsafe(48),
             }, clear=True),
+            ExitStack() as clients,
         ):
-            if args.postgres_bin is not None:
-                summaries = run_postgres(levels, args.rounds)
+            fake_redis = None
+            if args.redis_server is None:
+                from fakeredis import FakeRedis
+
+                fake_redis = clients.enter_context(FakeRedis(decode_responses=True))
             else:
-                summaries = asyncio.run(run(levels, args.rounds))
+                from backend.app.db.redis import get_redis
+
+                redis = clients.enter_context(get_redis())
+                redis_version = redis.info("server")["redis_version"]
+
+            if args.postgres_bin is not None:
+                summaries = run_postgres(levels, args.rounds, fake_redis)
+            else:
+                summaries = asyncio.run(run(levels, args.rounds, fake_redis))
 
     print(json.dumps({
         "database": "postgres" if args.postgres_bin is not None else "mock",
+        "redis": "redis-server" if args.redis_server is not None else "fake",
+        "redis_transport": "unix" if args.redis_server is not None else "in-process",
+        "redis_server_version": redis_version,
         "rounds": args.rounds,
         "request_timeout_seconds": REQUEST_TIMEOUT,
         "simulated_delays_ms": {
             "db_operation": DB_MS if args.postgres_bin is None else None,
-            "redis_operation": REDIS_MS,
+            "redis_operation": REDIS_MS if args.redis_server is None else None,
             "model_first_token": MODEL_MS, "model_next_token": TOKEN_GAP_MS,
         },
         "results": summaries,

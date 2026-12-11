@@ -149,8 +149,8 @@ có hạn 10 giây.
 
 Uvicorn mở một cổng tạm trên `127.0.0.1` và chạy route thật với xác thực JWT,
 kiểm tra phiên, hạn mức chat, logic đọc/lưu hội thoại và đóng khung SSE thật.
-Cả hai chế độ dùng FakeRedis chạy Lua trong tiến trình với độ trễ 5 ms mỗi
-thao tác. Luồng sinh trả lời phát hai token cố định sau 75 ms và thêm 25 ms.
+Mặc định dùng FakeRedis chạy Lua trong tiến trình với độ trễ 5 ms mỗi thao tác.
+Luồng sinh trả lời phát hai token cố định sau 75 ms và thêm 25 ms.
 Semantic cache, tracing, lifespan của ứng dụng chính, Redis từ xa, LangGraph,
 truy hồi và nhà cung cấp mô hình nằm ngoài phép đo.
 
@@ -170,6 +170,14 @@ khởi tạo schema của ứng dụng, chạy Alembic lên `head` và dùng poo
 backend (5 kết nối, tối đa 10 kết nối bổ sung, bật kiểm tra trước khi dùng).
 Mỗi lượt bắt đầu với hội thoại mới. Việc tạo tài khoản, phiên và lượt làm nóng
 nằm ngoài thời gian đo. Các con số mô tả tải cục bộ với các fixture trên.
+
+Để so sánh FakeRedis và Redis thật, giữ `--postgres-bin` ở cả hai lượt chạy
+và thêm `--redis-server /usr/bin/redis-server` ở lượt Redis thật. Đổi thứ tự
+hai chế độ khi lặp lại phép đo. Lệnh tự khởi động và dọn Redis tạm. Redis chỉ
+nghe trên Unix socket riêng và tắt ghi dữ liệu xuống đĩa.
+Chế độ này dùng client Redis của backend cho kiểm tra thu hồi JWT và Lua hạn
+mức chat. JSON ghi chế độ Redis, giao thức kết nối và phiên bản Redis thật.
+`simulated_delays_ms.redis_operation` là `null` khi dùng Redis thật.
 
 JSON tổng hợp mã HTTP, kết quả SSE, tổng thời gian các đợt đã đo và số lượt
 thành công mỗi giây. p50/p95 của token đầu tiên chỉ tính lượt đã nhận token có
