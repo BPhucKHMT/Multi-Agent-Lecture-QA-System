@@ -1,19 +1,10 @@
 import type { RagResponse } from "../../types/rag";
 import { buildCitationItems } from "./citation";
-import { closeUnfinishedFence, findStudyNoteMarkers, isolateMathReferences } from "./markdown";
+import { closeUnfinishedBlock, findStudyNoteMarkers, isolateMathReferences } from "./markdown";
 import { normalizeSourceUrl } from "./sourceUrl";
 
 function markdownLabel(text: string): string {
   return text.replace(/\s+/g, " ").replace(/[\\[\]`*_~!<>&|#$]/g, "\\$&");
-}
-
-function isSupportedStudyNoteSource(source: string): boolean {
-  const url = source.trim();
-  if (url.startsWith("//")) return Boolean(normalizeSourceUrl(`https:${url}`));
-
-  const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(url);
-  const hasHostPort = /^(?:localhost|[\w-]+(?:\.[\w-]+)+):\d+(?:[/?#]|$)/i.test(url);
-  return Boolean(normalizeSourceUrl(!hasScheme || hasHostPort ? `https://${url}` : url));
 }
 
 export function buildStudyNotes(content: string, response: RagResponse): string {
@@ -37,14 +28,15 @@ export function buildStudyNotes(content: string, response: RagResponse): string 
   const sources: string[] = [];
   const markers = findStudyNoteMarkers(content);
   for (const { index, marker, title, start_timestamp, video_url } of buildCitationItems(markers.join(" "), response)) {
-    if (video_url && isSupportedStudyNoteSource(response.video_url[index])) {
+    if (video_url && normalizeSourceUrl(response.video_url[index])) {
       const label = [`${marker} ${title || "Video bài giảng"}`, start_timestamp].filter(Boolean).join(" · ");
-      sources.push(`- [${markdownLabel(label)}](<${video_url}>)`);
+      const destination = video_url.replace(/&/g, "&amp;");
+      sources.push(`- [${markdownLabel(label)}](<${destination}>)`);
     }
   }
 
   if (sources.length) sections.push(`## Nguồn tham khảo\n\n${sources.join("\n")}\n`);
-  return sections.map((section, index) => index < sections.length - 1 ? closeUnfinishedFence(section) : section).join("\n\n");
+  return sections.map((section, index) => index < sections.length - 1 ? closeUnfinishedBlock(section) : section).join("\n\n");
 }
 
 export function downloadStudyNotes(content: string, response: RagResponse): void {

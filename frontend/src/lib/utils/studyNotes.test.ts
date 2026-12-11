@@ -50,16 +50,51 @@ describe("buildStudyNotes", () => {
     expect(buildStudyNotes(content, response)).toContain(`${content}\n\n## Nguồn tham khảo`);
   });
 
-  it("keeps the answer when cited URLs are unsupported, malformed or missing", () => {
-    const content = "Xem [0], [1], [2], [3], [4] và [5].";
+  it.each(["answer", "step", "verification"])("keeps later sections outside an unfinished pre block in the %s", (section) => {
+    const pre = '<PRE class="example">\nx = 2';
+    const content = section === "answer" ? `Xem [0].\n\n${pre}` : "Xem [0].";
     const notes = buildStudyNotes(content, {
       ...response,
-      video_url: ["javascript:123", "ftp://example.test", "https:///lecture", "https://bad host", "", "example.test:8443/bai-giang"],
+      type: "math",
+      math_data: {
+        goal: "Giải phương trình",
+        steps: [
+          { title: "Biến đổi", content: section === "step" ? pre : "Chuyển vế" },
+          { title: "Kết quả", content: "$x = 2$" },
+        ],
+        verification: { status: "success", details: section === "verification" ? pre : "Đúng" },
+      },
+    });
+    const html = renderToStaticMarkup(createElement(ReactMarkdown, null, notes));
+
+    expect(notes.startsWith(content)).toBe(true);
+    expect(html).toContain("<h2>Mục tiêu giải quyết</h2>");
+    expect(html).toContain("<h3>Bước 2 · Kết quả</h3>");
+    expect(html).toContain("<h2>Đã kiểm chứng bằng Sympy</h2>");
+    expect(html).toContain("<h2>Nguồn tham khảo</h2>");
+  });
+
+  it("includes only validated explicit HTTP(S) sources", () => {
+    const content = "Xem [0], [1], [2], [3], [4], [5], [6] và [7].";
+    const notes = buildStudyNotes(content, {
+      ...response,
+      video_url: ["javascript:123", "ftp://example.test", "https:///lecture", "https://bad host", "", "example.test:8443/bai-giang", "//example.test/lecture", "https://example.test:8443/bai-giang"],
     });
 
     expect(notes).toBe(
-      content + "\n\n## Nguồn tham khảo\n\n- [\\[5\\] Video bài giảng](<https://example.test:8443/bai-giang>)\n",
+      content + "\n\n## Nguồn tham khảo\n\n- [\\[7\\] Video bài giảng](<https://example.test:8443/bai-giang>)\n",
     );
+  });
+
+  it("preserves literal character reference text in exported lecture destinations", () => {
+    const notes = buildStudyNotes("Xem [0].", {
+      ...response,
+      video_url: ["https://example.test/lecture?topic=A&copy;"],
+      start_timestamp: ["00:00:00"],
+    });
+    const html = renderToStaticMarkup(createElement(ReactMarkdown, null, notes));
+
+    expect(html).toContain('href="https://example.test/lecture?topic=A&amp;copy;"');
   });
 
   it("preserves the timestamped lecture link in quiz Markdown", () => {
@@ -130,20 +165,21 @@ describe("buildStudyNotes", () => {
       math_data: {
         goal: "Tính diện tích",
         steps: [
-          { title: "Công thức", content: "[Bổ đề][NGUON]\n\n[nguon]: https://example.test/lemma" },
+          { title: "Công thức", content: "[Bổ đề][NGUON]\n\n[nguon]: https://example.test/lemma?topic=A&amp;copy;" },
           { title: "Kết quả", content: "![Hình][nguon] và [nguon][].\n\n[nguon]: https://example.test/diagram" },
         ],
-        verification: { status: "success", details: "[nguon] và [answer-only]\n\n[nguon]: https://example.test/check" },
+        verification: { status: "success", details: "[nguon] và [answer-only]. [Video](https://example.test/inline?topic=A&amp;copy;)\n\n[nguon]: https://example.test/check" },
       },
     });
     const html = renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, notes));
 
     expect(notes.startsWith(`${content}\n\n`)).toBe(true);
     expect(html).toContain('<a href="https://example.test/answer">Nhập môn</a>');
-    expect(html).toContain('<a href="https://example.test/lemma">Bổ đề</a>');
+    expect(html).toContain('<a href="https://example.test/lemma?topic=A&amp;copy;">Bổ đề</a>');
     expect(html).toContain('<img src="https://example.test/diagram" alt="Hình"/>');
     expect(html).toContain('<a href="https://example.test/diagram">nguon</a>');
     expect(html).toContain('<a href="https://example.test/check">nguon</a> và [answer-only]');
+    expect(html).toContain('<a href="https://example.test/inline?topic=A&amp;copy;">Video</a>');
   });
 
   it("keeps a Math goal literal and preserves field Markdown without definitions", () => {

@@ -5,7 +5,9 @@ import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 
-const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify);
+const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify, {
+  unsafe: [{ character: "&", after: "[#A-Za-z]", inConstruct: ["destinationLiteral", "destinationRaw"] }],
+});
 
 export function findStudyNoteMarkers(text: string): string[] {
   const markers: string[] = [];
@@ -64,9 +66,10 @@ export function isolateMathReferences(answer: string, fields: string[]): string[
   });
 }
 
-export function closeUnfinishedFence(text: string): string {
+export function closeUnfinishedBlock(text: string): string {
   const { children } = markdown.parse(`${text}\n\n#`);
   const lastBlock = children[children.length - 1];
+  if (lastBlock?.type === "html" && /^<pre(?=[\s>]|$)/i.test(lastBlock.value)) return `${text}\n</pre>`;
   if (lastBlock?.type !== "code" && lastBlock?.type !== "math") return text;
 
   const start = lastBlock.position?.start.offset;
