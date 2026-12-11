@@ -58,4 +58,20 @@ describe("tiến độ làm lại câu sai", () => {
     });
     expect(getQuizProgress([], {}, {}).isCompleted).toBe(false);
   });
+
+  it.each(["C", "Đúng "])("không chấm hoặc mở lại câu có đáp án ngoài lựa chọn (%j)", (answerKey) => {
+    const question = {
+      ...questions[0],
+      options: ["Đúng", " Đúng ", "Sai"],
+      correct_answer: answerKey,
+    };
+    for (const choice of question.options) {
+      expect(getQuizProgress([question], { 0: choice }, {})).toEqual({
+        gradableCount: 0,
+        isCompleted: true,
+        missedQuestionIndexes: [],
+        score: 0,
+      });
+    }
+  });
 });

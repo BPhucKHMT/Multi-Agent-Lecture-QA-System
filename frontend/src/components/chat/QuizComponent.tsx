@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, Info, ExternalLink, RotateCcw } from "lucide-react";
 import type { QuizQuestion } from "../../types/rag";
 import { stripDirectionalOverrides } from "../../lib/utils/visibleText";
-import { getQuizProgress, retryMissedAnswers } from "./quizProgress";
+import { getGradableAnswer, getQuizProgress, retryMissedAnswers } from "./quizProgress";
 
 interface QuizComponentProps {
   questions: QuizQuestion[];
@@ -15,10 +15,11 @@ function getAnswerFeedback(question: QuizQuestion, selectedAnswer?: string) {
   if (question.question_type === "short_answer") {
     return "Đã ghi nhận câu trả lời. Câu trả lời ngắn không được tự chấm.";
   }
-  if (!question.correct_answer) return "Đã ghi nhận lựa chọn.";
-  return selectedAnswer === question.correct_answer
+  const correctAnswer = getGradableAnswer(question);
+  if (!correctAnswer) return "Đã ghi nhận lựa chọn.";
+  return selectedAnswer === correctAnswer
     ? "Chính xác!"
-    : `Chưa đúng. Đáp án là: ${stripDirectionalOverrides(question.correct_answer)}`;
+    : `Chưa đúng. Đáp án là: ${stripDirectionalOverrides(correctAnswer)}`;
 }
 
 export default function QuizComponent({ questions }: QuizComponentProps) {
@@ -99,25 +100,13 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
       <div className="space-y-8">
         {questions.map((q, qIndex) => {
           const questionType = q.question_type ?? "multiple_choice";
-          const hasAnswer = Boolean(q.correct_answer);
-          const displayAnswer = stripDirectionalOverrides(q.correct_answer ?? "");
+          const correctAnswer = getGradableAnswer(q);
           const selectedAnswer = answers[qIndex];
-          const isCorrect = hasAnswer && selectedAnswer === q.correct_answer;
+          const isCorrect = correctAnswer !== undefined && selectedAnswer === correctAnswer;
           const isRevealed = questionType === "short_answer"
             ? Boolean(revealedAnswers[qIndex])
             : Boolean(selectedAnswer);
           const isWaitingForRetry = !isRevealed && retryQuestionIndexes.includes(qIndex);
-          const sourceLink = q.video_url && (
-            <a
-              href={q.video_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/60 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm transition hover:bg-white hover:text-teal-600"
-            >
-              <ExternalLink className="h-3 w-3 text-teal-600" />
-              {q.video_title || "Xem bài giảng"}{q.timestamp && ` tại ${q.timestamp}`}
-            </a>
-          );
 
           return (
             <div key={qIndex} className="group relative">
@@ -163,12 +152,12 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {(q.options ?? []).map((option, oIndex) => {
                     const isOptionSelected = selectedAnswer === option;
-                    const isOptionCorrect = hasAnswer && option === q.correct_answer;
+                    const isOptionCorrect = option === correctAnswer;
                     let stateStyle = "border-slate-200 bg-white hover:border-teal-300 hover:bg-teal-50/30";
                     if (selectedAnswer) {
                       if (isOptionCorrect) {
                         stateStyle = "border-emerald-300 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-300";
-                      } else if (isOptionSelected && hasAnswer) {
+                      } else if (isOptionSelected && correctAnswer) {
                         stateStyle = "border-rose-300 bg-rose-50 text-rose-900 ring-1 ring-rose-300";
                       } else if (isOptionSelected) {
                         stateStyle = "border-blue-300 bg-blue-50 text-blue-900 ring-1 ring-blue-300";
@@ -190,8 +179,8 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                         }`}
                       >
                         <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-[10px]">
-                          {hasAnswer && selectedAnswer && isOptionCorrect ? <CheckCircle2 className="h-3.5 w-3.5" /> :
-                           hasAnswer && selectedAnswer && isOptionSelected ? <XCircle className="h-3.5 w-3.5" /> :
+                          {selectedAnswer && isOptionCorrect ? <CheckCircle2 className="h-3.5 w-3.5" /> :
+                           selectedAnswer && isOptionSelected && correctAnswer ? <XCircle className="h-3.5 w-3.5" /> :
                            String.fromCharCode(65 + oIndex)}
                         </div>
                         <span className="flex-1 leading-snug">{stripDirectionalOverrides(option)}</span>
@@ -201,7 +190,6 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                 </div>
               )}
 
-              {isWaitingForRetry && sourceLink && <div className="mt-3">{sourceLink}</div>}
               <AnimatePresence key={isWaitingForRetry ? "retry" : "feedback"}>
                 {isRevealed && (
                   <motion.div
@@ -211,9 +199,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                     className="overflow-hidden"
                   >
                     <div className={`mt-3 rounded-xl border p-3.5 ${
-                      hasAnswer && questionType !== "short_answer"
-                        ? isCorrect ? "border-emerald-100 bg-emerald-50/30" : "border-blue-100 bg-blue-50/30"
-                        : "border-blue-100 bg-blue-50/30"
+                      isCorrect ? "border-emerald-100 bg-emerald-50/30" : "border-blue-100 bg-blue-50/30"
                     }`}>
                       <div className="flex items-start gap-2.5">
                         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
@@ -225,13 +211,13 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               </p>
                               {q.correct_answer && (
                                 <p className="text-[13px] leading-relaxed text-slate-700">
-                                  Đáp án tham khảo: {displayAnswer}
+                                  Đáp án tham khảo: {stripDirectionalOverrides(q.correct_answer)}
                                 </p>
                               )}
                             </>
                           ) : (
                             <p className={`text-[12.5px] font-bold ${
-                              hasAnswer && isCorrect ? "text-emerald-800" : "text-blue-800"
+                              isCorrect ? "text-emerald-800" : "text-blue-800"
                             }`}>
                               {getAnswerFeedback(q, selectedAnswer)}
                             </p>
@@ -239,7 +225,17 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                           {q.explanation && (
                             <p className="text-[13px] leading-relaxed text-slate-600">{q.explanation}</p>
                           )}
-                          {sourceLink}
+                          {q.video_url && (
+                            <a
+                              href={q.video_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/60 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm transition hover:bg-white hover:text-teal-600"
+                            >
+                              <ExternalLink className="h-3 w-3 text-teal-600" />
+                              {q.video_title || "Xem bài giảng"}{q.timestamp && ` tại ${q.timestamp}`}
+                            </a>
+                          )}
                         </div>
                       </div>
                     </div>

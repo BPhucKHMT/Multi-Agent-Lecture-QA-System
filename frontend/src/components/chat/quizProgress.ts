@@ -1,5 +1,11 @@
 import type { QuizQuestion } from "../../types/rag";
 
+export function getGradableAnswer(question: QuizQuestion) {
+  if (question.question_type === "short_answer") return;
+  const answer = question.correct_answer;
+  if (answer && question.options.includes(answer)) return answer;
+}
+
 export function getQuizProgress(
   questions: QuizQuestion[],
   answers: Record<number, string>,
@@ -18,10 +24,11 @@ export function getQuizProgress(
 
     const answer = answers[index];
     isCompleted &&= Boolean(answer);
-    if (!question.correct_answer) return;
+    const correctAnswer = getGradableAnswer(question);
+    if (!correctAnswer) return;
 
     gradableCount += 1;
-    if (answer === question.correct_answer) {
+    if (answer === correctAnswer) {
       score += 1;
     } else if (answer) {
       missedQuestionIndexes.push(index);
