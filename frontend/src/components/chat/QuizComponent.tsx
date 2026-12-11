@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, Info, ExternalLink, RotateCcw } from "lucide-react";
 import type { QuizQuestion } from "../../types/rag";
 import { stripDirectionalOverrides } from "../../lib/utils/visibleText";
+import { getGradableAnswer, getQuizProgress, retryMissedAnswers } from "./quizProgress";
 
 interface QuizComponentProps {
   questions: QuizQuestion[];
@@ -14,16 +15,24 @@ function getAnswerFeedback(question: QuizQuestion, selectedAnswer?: string) {
   if (question.question_type === "short_answer") {
     return "Đã ghi nhận câu trả lời. Câu trả lời ngắn không được tự chấm.";
   }
-  if (!question.correct_answer) return "Đã ghi nhận lựa chọn.";
-  return selectedAnswer === question.correct_answer
+  const correctAnswer = getGradableAnswer(question);
+  if (!correctAnswer) return "Đã ghi nhận lựa chọn.";
+  return selectedAnswer === correctAnswer
     ? "Chính xác!"
-    : `Chưa đúng. Đáp án là: ${stripDirectionalOverrides(question.correct_answer)}`;
+    : `Chưa đúng. Đáp án là: ${stripDirectionalOverrides(correctAnswer)}`;
 }
 
 export default function QuizComponent({ questions }: QuizComponentProps) {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [revealedAnswers, setRevealedAnswers] = useState<Record<number, boolean>>({});
   const [lastSubmittedIndex, setLastSubmittedIndex] = useState<number | null>(null);
+  const [retryQuestionIndexes, setRetryQuestionIndexes] = useState<number[]>([]);
+  const firstMissedQuestionRef = useRef<HTMLHeadingElement>(null);
+
+  const { gradableCount, isCompleted, missedQuestionIndexes, score } = getQuizProgress(
+    questions, answers, revealedAnswers,
+  );
+  const canRetryMissed = isCompleted && missedQuestionIndexes.length > 0;
 
   const handleSelect = (qIndex: number, option: string) => {
     if (answers[qIndex]) return;
@@ -45,32 +54,25 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
     setAnswers({});
     setRevealedAnswers({});
     setLastSubmittedIndex(null);
+    setRetryQuestionIndexes([]);
   };
 
-  const gradableQuestions = questions.filter(
-    (question) => question.question_type !== "short_answer" && Boolean(question.correct_answer),
-  );
-  const score = questions.reduce((total, question, questionIndex) => (
-    total + (
-      question.question_type !== "short_answer"
-      && question.correct_answer
-      && answers[questionIndex] === question.correct_answer
-        ? 1
-        : 0
-    )
-  ), 0);
-  const isCompleted = questions.length > 0 && questions.every((question, index) => (
-    question.question_type === "short_answer"
-      ? Boolean(revealedAnswers[index])
-      : Boolean(answers[index])
-  ));
-  const completionSummary = gradableQuestions.length
-    ? `Chính xác ${score}/${gradableQuestions.length} câu trắc nghiệm`
+  const handleRetryMissed = () => {
+    firstMissedQuestionRef.current?.focus();
+    setAnswers(retryMissedAnswers(answers, missedQuestionIndexes));
+    setRetryQuestionIndexes(missedQuestionIndexes);
+    setLastSubmittedIndex(null);
+  };
+
+  const completionSummary = gradableCount
+    ? `Chính xác ${score}/${gradableCount} câu trắc nghiệm`
     : "Đã hoàn thành bộ câu hỏi";
   const lastSubmittedQuestion = lastSubmittedIndex === null ? undefined : questions[lastSubmittedIndex];
   const announcement = lastSubmittedQuestion && lastSubmittedIndex !== null
     ? `Câu ${lastSubmittedIndex + 1}. ${getAnswerFeedback(lastSubmittedQuestion, answers[lastSubmittedIndex])}`
-    : "";
+    : retryQuestionIndexes.length > 0
+      ? `Đã mở lại ${retryQuestionIndexes.length} câu sai.`
+      : "";
 
   return (
     <div className="flex flex-col gap-6 py-2">
@@ -84,7 +86,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
           </div>
           <h3 className="text-[16px] font-bold text-slate-900">Bài kiểm tra kiến thức nhanh</h3>
         </div>
-        {Object.keys(answers).length > 0 && (
+        {(Object.keys(answers).length > 0 || retryQuestionIndexes.length > 0) && (
           <button
             onClick={handleReset}
             className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 transition hover:text-teal-600"
@@ -98,21 +100,27 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
       <div className="space-y-8">
         {questions.map((q, qIndex) => {
           const questionType = q.question_type ?? "multiple_choice";
-          const hasAnswer = Boolean(q.correct_answer);
-          const displayAnswer = stripDirectionalOverrides(q.correct_answer ?? "");
+          const correctAnswer = getGradableAnswer(q);
           const selectedAnswer = answers[qIndex];
-          const isCorrect = hasAnswer && selectedAnswer === q.correct_answer;
+          const isCorrect = correctAnswer !== undefined && selectedAnswer === correctAnswer;
           const isRevealed = questionType === "short_answer"
             ? Boolean(revealedAnswers[qIndex])
             : Boolean(selectedAnswer);
+          const isWaitingForRetry = !isRevealed && retryQuestionIndexes.includes(qIndex);
 
           return (
             <div key={qIndex} className="group relative">
               <div className="mb-4 flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-600">
+                <span aria-hidden="true" className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-600">
                   {qIndex + 1}
                 </span>
-                <p className="text-[17px] font-extrabold text-slate-900 leading-snug tracking-tight">{q.question}</p>
+                <h4
+                  ref={canRetryMissed && qIndex === missedQuestionIndexes[0] ? firstMissedQuestionRef : undefined}
+                  tabIndex={-1}
+                  className={`rounded-sm text-[17px] font-extrabold text-slate-900 leading-snug tracking-tight ${answerFocusClass}`}
+                >
+                  <span className="sr-only">Câu {qIndex + 1}. </span>{q.question}
+                </h4>
               </div>
 
               {questionType === "short_answer" ? (
@@ -144,12 +152,12 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {(q.options ?? []).map((option, oIndex) => {
                     const isOptionSelected = selectedAnswer === option;
-                    const isOptionCorrect = hasAnswer && option === q.correct_answer;
+                    const isOptionCorrect = option === correctAnswer;
                     let stateStyle = "border-slate-200 bg-white hover:border-teal-300 hover:bg-teal-50/30";
                     if (selectedAnswer) {
                       if (isOptionCorrect) {
                         stateStyle = "border-emerald-300 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-300";
-                      } else if (isOptionSelected && hasAnswer) {
+                      } else if (isOptionSelected && correctAnswer) {
                         stateStyle = "border-rose-300 bg-rose-50 text-rose-900 ring-1 ring-rose-300";
                       } else if (isOptionSelected) {
                         stateStyle = "border-blue-300 bg-blue-50 text-blue-900 ring-1 ring-blue-300";
@@ -171,8 +179,8 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                         }`}
                       >
                         <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-[10px]">
-                          {hasAnswer && selectedAnswer && isOptionCorrect ? <CheckCircle2 className="h-3.5 w-3.5" /> :
-                           hasAnswer && selectedAnswer && isOptionSelected ? <XCircle className="h-3.5 w-3.5" /> :
+                          {selectedAnswer && isOptionCorrect ? <CheckCircle2 className="h-3.5 w-3.5" /> :
+                           selectedAnswer && isOptionSelected && correctAnswer ? <XCircle className="h-3.5 w-3.5" /> :
                            String.fromCharCode(65 + oIndex)}
                         </div>
                         <span className="flex-1 leading-snug">{stripDirectionalOverrides(option)}</span>
@@ -182,7 +190,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                 </div>
               )}
 
-              <AnimatePresence>
+              <AnimatePresence key={isWaitingForRetry ? "retry" : "feedback"}>
                 {isRevealed && (
                   <motion.div
                     initial={{ opacity: 0, height: 0 }}
@@ -191,9 +199,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                     className="overflow-hidden"
                   >
                     <div className={`mt-3 rounded-xl border p-3.5 ${
-                      hasAnswer && questionType !== "short_answer"
-                        ? isCorrect ? "border-emerald-100 bg-emerald-50/30" : "border-blue-100 bg-blue-50/30"
-                        : "border-blue-100 bg-blue-50/30"
+                      isCorrect ? "border-emerald-100 bg-emerald-50/30" : "border-blue-100 bg-blue-50/30"
                     }`}>
                       <div className="flex items-start gap-2.5">
                         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
@@ -205,13 +211,13 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                               </p>
                               {q.correct_answer && (
                                 <p className="text-[13px] leading-relaxed text-slate-700">
-                                  Đáp án tham khảo: {displayAnswer}
+                                  Đáp án tham khảo: {stripDirectionalOverrides(q.correct_answer)}
                                 </p>
                               )}
                             </>
                           ) : (
                             <p className={`text-[12.5px] font-bold ${
-                              hasAnswer && isCorrect ? "text-emerald-800" : "text-blue-800"
+                              isCorrect ? "text-emerald-800" : "text-blue-800"
                             }`}>
                               {getAnswerFeedback(q, selectedAnswer)}
                             </p>
@@ -250,18 +256,30 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            className="mt-2 flex items-center justify-between rounded-xl border border-slate-950 bg-slate-900 p-5 text-white shadow-md shadow-slate-900/10"
+            className="mt-2 rounded-xl border border-slate-950 bg-slate-900 p-5 text-white shadow-md shadow-slate-900/10"
           >
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest opacity-70">Kết quả tổng quan</p>
-              <h4 className="text-base font-black">
-                {completionSummary}
-              </h4>
-            </div>
-            {gradableQuestions.length > 0 && (
-              <div className="text-2xl font-black opacity-70">
-                {Math.round((score / gradableQuestions.length) * 100)}%
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest opacity-70">Kết quả tổng quan</p>
+                <h4 className="text-base font-black">
+                  {completionSummary}
+                </h4>
               </div>
+              {gradableCount > 0 && (
+                <div className="text-2xl font-black opacity-70">
+                  {Math.round((score / gradableCount) * 100)}%
+                </div>
+              )}
+            </div>
+            {canRetryMissed && (
+              <button
+                type="button"
+                onClick={handleRetryMissed}
+                className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-teal-100 px-3 py-2 text-sm font-semibold text-teal-950 transition hover:bg-teal-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300 sm:w-auto"
+              >
+                <RotateCcw aria-hidden="true" className="h-4 w-4" />
+                Làm lại câu sai
+              </button>
             )}
           </motion.div>
         )}

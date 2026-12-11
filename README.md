@@ -269,7 +269,7 @@ Create a test account at `/register`. Never commit credentials to this repositor
 - **Multi-Agent Supervisor**: routes requests to tutor, coding, math, quiz, or direct agents.
 - **Math Agent**: uses SymPy for calculation and explains results with LaTeX.
 - **Coding Agent**: generates, executes, and self-corrects code in a sandbox when appropriate.
-- **Quiz Agent**: generates multiple-choice questions from learning content.
+- **Lecture quizzes**: practice questions generated from learning content. If you miss any scored questions, select **Làm lại câu sai** in the completed quiz results to retry just those questions. The quiz keeps your other responses and updates the score after you answer the reopened questions. Only choice questions whose answer key matches a selectable option count toward the score. Select **Làm lại** to restart the whole quiz.
 - **Summary Hub**: search and browse lecture videos, then select one to summarize. On narrow or short screens, scroll the page to reach the catalog’s pagination controls. After selecting a lecture, use **Đến video đang chọn** to jump to its summary controls. After updating a transcript, request the summary again to see the updated version.
 - **Auth + History**: login, sessions, and chat history stored in PostgreSQL.
 - **Redis semantic cache**: exact/semantic response caching to reduce latency and token usage.
