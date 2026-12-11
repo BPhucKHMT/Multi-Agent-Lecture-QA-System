@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { memo, useEffect, useMemo, useState } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import type { Nodes as MdNode, Root as MdRoot } from 'mdast';
+import type { Handle } from 'mdast-util-from-markdown';
+import type {} from 'remark-parse';
+import type { Processor } from 'unified';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
@@ -17,17 +21,21 @@ type MarkdownRendererProps = {
   isStreaming?: boolean;
 };
 
-const CodeBlock = ({ language, value }: { language: string; value: string }) => {
+const CodeBlock = memo(function CodeBlock({ language, value }: { language: string; value: string }) {
   const [copyFeedback, setCopyFeedback] = useState<{
-    phase: 'idle' | 'copying' | 'copied' | 'failed';
-  }>({ phase: 'idle' });
-  const copying = copyFeedback.phase === 'copying';
-  const copied = copyFeedback.phase === 'copied';
-  const copyFailed = copyFeedback.phase === 'failed';
+    phase: 'copying' | 'copied' | 'failed';
+    value?: string;
+  }>();
+  const copying = copyFeedback?.phase === 'copying';
+  if (copyFeedback?.value !== undefined && copyFeedback.value !== value) {
+    setCopyFeedback(copying ? { phase: 'copying' } : undefined);
+  }
+  const copied = copyFeedback?.phase === 'copied';
+  const copyFailed = copyFeedback?.phase === 'failed';
 
   useEffect(() => {
-    if (copyFeedback.phase !== 'copied') return;
-    const timeout = window.setTimeout(() => setCopyFeedback({ phase: 'idle' }), 2000);
+    if (copyFeedback?.phase !== 'copied') return;
+    const timeout = window.setTimeout(() => setCopyFeedback(undefined), 2000);
     return () => window.clearTimeout(timeout);
   }, [copyFeedback]);
 
@@ -36,17 +44,18 @@ const CodeBlock = ({ language, value }: { language: string; value: string }) => 
 
     const clipboard = navigator.clipboard;
     if (!clipboard?.writeText) {
-      setCopyFeedback({ phase: 'failed' });
+      setCopyFeedback({ phase: 'failed', value });
       return;
     }
 
-    setCopyFeedback({ phase: 'copying' });
+    setCopyFeedback({ phase: 'copying', value });
+    let phase: 'copied' | 'failed' = 'copied';
     try {
       await clipboard.writeText(value);
-      setCopyFeedback({ phase: 'copied' });
     } catch {
-      setCopyFeedback({ phase: 'failed' });
+      phase = 'failed';
     }
+    setCopyFeedback((pending) => pending?.value === value ? { phase, value } : undefined);
   };
 
   const isOutput = language === 'output';
@@ -141,9 +150,74 @@ const CodeBlock = ({ language, value }: { language: string; value: string }) => 
       </div>
     </div>
   );
+});
+
+function lastBlock(tree: MdRoot) {
+  let block: MdNode | undefined = tree;
+  while (block && 'children' in block && block.type !== 'paragraph' && block.type !== 'heading') {
+    block = block.children.at(-1);
+  }
+  return block;
+}
+
+function preserveOpenMath(this: Processor) {
+  const closedFences = new WeakSet<MdNode>();
+  const trackFence: Handle = function () {
+    if (this.stack.at(-1)?.type !== 'fragment') return;
+    const node = this.stack.at(-2);
+    if (node?.type === 'code' || node?.type === 'math') closedFences.add(node);
+  };
+  const data = this.data();
+  (data.fromMarkdownExtensions ??= []).push({
+    enter: { mathFlowFence: trackFence, codeFencedFence: trackFence },
+  });
+
+  return (tree: MdRoot) => {
+    const node = lastBlock(tree);
+    if (node?.type !== 'code' && node?.type !== 'math') return;
+    if (!node.position || !tree.position) return;
+    const linesAfter = tree.position.end.line - node.position.end.line;
+    if (linesAfter >= (closedFences.has(node) ? 1 : 2)) return;
+
+    if (node.type === 'code') {
+      if (node.lang?.split(/\s+/, 1)[0] === 'math') node.lang = null;
+    } else {
+      const code = node.data?.hChildren?.[0];
+      if (code?.type === 'element') delete code.properties.className;
+    }
+  };
+}
+
+const markdownComponents: Components = {
+  pre({ node, children, ...props }) {
+    const code = node?.children[0];
+    if (code?.type === 'element' && code.tagName === 'code') {
+      const language = /language-(\w+)/.exec(String(code.properties.className ?? ''))?.[1];
+      const value = code.children[0];
+      if (language && value?.type === 'text') {
+        return <CodeBlock language={language} value={value.value.replace(/\n$/, '')} />;
+      }
+    }
+    return <pre {...props}>{children}</pre>;
+  },
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer">{children}</a>
+  ),
+  img: ({ src, alt }) => (
+    <span className="not-prose my-4 block">
+      <img
+        src={src}
+        alt={alt || 'Biểu đồ'}
+        className="mx-auto max-w-full rounded-xl border border-slate-200 shadow-md"
+      />
+      {alt && (
+        <span className="mt-2 block text-center text-xs text-slate-500">{alt}</span>
+      )}
+    </span>
+  ),
 };
 
-export default function MarkdownRenderer({ 
+export default memo(function MarkdownRenderer({
   content, 
   response, 
   tempContext,
@@ -182,33 +256,6 @@ export default function MarkdownRenderer({
     return result;
   }, [content, response, tempContext]);
 
-  // Vẫn cần danh sách citations cho CitationList hoặc logic khác nếu cần
-  const citations = useMemo(() => {
-    if (response) return buildCitationItems(content, response);
-    if (tempContext && tempContext.length > 0) return buildCitationItemsFromContext(content, tempContext);
-    return [];
-  }, [content, response, tempContext]);
-
-
-  const displayContent = useMemo(() => {
-    if (!isStreaming) return processedContent;
-
-    let fixed = processedContent;
-    const codeBlockMatches = fixed.match(/```/g) || [];
-    if (codeBlockMatches.length % 2 !== 0) {
-      fixed += "\n```";
-    }
-    const mathDelimiterMatches = fixed.match(/(?<!\\)\$/g) || [];
-    if (mathDelimiterMatches.length % 2 !== 0) {
-      fixed += "$";
-    }
-    const boldMatches = fixed.match(/(?<!\\)\*\*/g) || [];
-    if (boldMatches.length % 2 !== 0) {
-       fixed += "**";
-    }
-    return fixed;
-  }, [processedContent, isStreaming]);
-
   return (
     <div className="relative min-w-0 max-w-full overflow-hidden">
       <div className={`prose prose-slate prose-base max-w-none 
@@ -224,81 +271,15 @@ export default function MarkdownRenderer({
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto
       break-words ${className}`}>
       <ReactMarkdown 
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={isStreaming ? [remarkGfm, remarkMath, preserveOpenMath] : [remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
-        components={{
-          code({ className, children, ...props }) {
-            const match = /language-(\w+)/.exec(className || '');
-            const isInline = !className;
-            
-            if (!isInline && match) {
-              return (
-                <CodeBlock 
-                  language={match[1]} 
-                  value={String(children).replace(/\n$/, '')} 
-                />
-              );
-            }
-            
-            return (
-              <code className={className} {...props}>
-                {children}
-              </code>
-            );
-          },
-          a: ({ href, children }) => {
-            const isCitation = href?.startsWith('cite:');
-
-            if (isCitation) {
-              const index = parseInt(href!.split(':')[1], 10);
-              const citation = citations.find(c => c.index === index);
-
-              if (citation && citation.video_url) {
-                return (
-                  <a
-                    href={citation.video_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mx-0.5 inline-flex items-center justify-center rounded-md bg-teal-50 border border-teal-100 px-1.5 py-0.5 text-[12.5px] font-bold text-teal-800 transition-all hover:bg-teal-600 hover:text-white hover:scale-105 active:scale-95 no-underline decoration-transparent"
-                    title={citation.title || "Xem nguồn video"}
-                  >
-                    {children}
-                  </a>
-                );
-              }
-              return (
-                <span className="mx-0.5 inline-flex items-center justify-center rounded-md bg-slate-100 px-1.5 py-0.5 text-[12.5px] font-bold text-slate-400 cursor-not-allowed">
-                  {children}
-                </span>
-              );
-            }
-
-            return (
-              <a href={href} target="_blank" rel="noreferrer">
-                {children}
-              </a>
-            );
-          },
-          img: ({ src, alt }) => (
-            <span className="not-prose my-4 block">
-              <img
-                src={src}
-                alt={alt || 'Biểu đồ'}
-                className="mx-auto max-w-full rounded-xl border border-slate-200 shadow-md"
-              />
-              {alt && (
-                <span className="mt-2 block text-center text-xs text-slate-500">{alt}</span>
-              )}
-            </span>
-          ),
-        }}
+        components={markdownComponents}
       >
-        {displayContent}
+        {processedContent}
       </ReactMarkdown>
-      {isStreaming && <span className="puq-cursor" aria-hidden="true" />}
     </div>
   </div>
   );
-}
+});
 
 

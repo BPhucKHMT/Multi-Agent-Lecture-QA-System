@@ -3,6 +3,7 @@ import MarkdownRenderer from "./MarkdownRenderer";
 import CitationList from "./CitationList";
 import QuizComponent from "./QuizComponent";
 import MathComponent from "./MathComponent";
+import { hasVisibleText } from "../../lib/utils/visibleText";
 import type { ConversationMessage } from "../../store/conversationStore";
 
 type MessageListProps = {
@@ -11,17 +12,19 @@ type MessageListProps = {
   streamingStatus?: string | null;
 };
 
-function MessageLoading({ status }: { status: string }) {
+function MessageLoading({ status, compact = false }: { status: string; compact?: boolean }) {
   return (
     <div className="space-y-3">
-      <p className="flex items-center gap-2 text-sm text-slate-700">
+      <p className={`flex items-center gap-2 text-sm text-slate-700 ${compact ? "leading-7" : ""}`}>
         <LoaderCircle aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-800 motion-safe:animate-spin" />
         {status}
       </p>
-      <div aria-hidden="true" className="max-w-sm space-y-2">
-        <div className="puq-skeleton h-2 w-full" />
-        <div className="puq-skeleton h-2 w-2/3" />
-      </div>
+      {!compact && (
+        <div aria-hidden="true" className="max-w-sm space-y-2">
+          <div className="puq-skeleton h-2 w-full" />
+          <div className="puq-skeleton h-2 w-2/3" />
+        </div>
+      )}
     </div>
   );
 }
@@ -55,18 +58,25 @@ export default function MessageList({ messages, isLoading = false, streamingStat
           );
         }
 
-        const isWaiting = index === messages.length - 1 && isLoading && !message.content && !message.response;
-        if (!message.content.trim() && !message.response && !isWaiting) return null;
+        const hasText = hasVisibleText(message.content);
+        const isWaiting = index === messages.length - 1 && isLoading && !hasText && !message.response;
+        if (!hasText && !message.response && !isWaiting) return null;
+        const isStreaming = message.isStreaming === true;
 
         return (
           <div key={message.id} className="min-w-0 space-y-3">
             <p className="flex items-center gap-2 text-sm font-bold">
               <BookOpen aria-hidden="true" className="h-4 w-4 text-teal-800" />
-              PUQ Chatbot
+              <span className="relative">
+                PUQ Chatbot
+                {isStreaming && !isWaiting && (
+                  <span className="puq-cursor absolute left-full top-0.5" aria-hidden="true" />
+                )}
+              </span>
             </p>
 
             {isWaiting ? (
-              <MessageLoading status={streamingStatus || "Đang tạo câu trả lời…"} />
+              <MessageLoading status={streamingStatus || "Đang tạo câu trả lời…"} compact />
             ) : (
               <>
                 {message.response?.type === "quiz" && message.response.quizzes ? (
@@ -78,7 +88,7 @@ export default function MessageList({ messages, isLoading = false, streamingStat
                     content={message.content}
                     response={message.response}
                     tempContext={message.tempContext}
-                    isStreaming={message.isStreaming === true}
+                    isStreaming={isStreaming}
                   />
                 )}
                 {message.response && <CitationList response={message.response} />}

@@ -12,15 +12,29 @@ describe("assistant Markdown", () => {
     expect(html).not.toContain('class="katex"');
   });
 
-  it("completes a delimiter only for the active reply", () => {
+  it("preserves literal currency while the answer streams and after it completes", () => {
     const partial = renderToStaticMarkup(
       <MessageList messages={[{ ...answer, isStreaming: true }]} />,
     );
     const final = renderToStaticMarkup(<MessageList messages={[answer]} />);
 
-    expect(partial).toContain('class="katex"');
+    expect(partial).toContain("<p>Chi phí là $5.</p>");
+    expect(partial).not.toContain('class="katex"');
     expect(final).toContain("<p>Chi phí là $5.</p>");
     expect(final).not.toContain('class="katex"');
+  });
+
+  it("keeps the loading status through whitespace and shows a caret with the first text", () => {
+    const waiting = renderToStaticMarkup(
+      <MessageList messages={[{ ...answer, content: " \n", isStreaming: true }]} isLoading />,
+    );
+    const partial = renderToStaticMarkup(
+      <MessageList messages={[{ ...answer, isStreaming: true }]} />,
+    );
+
+    expect(waiting).toContain("Đang tạo câu trả lời…");
+    expect(partial).toMatch(/<span class="puq-cursor[^"]*" aria-hidden="true"/);
+    expect(renderToStaticMarkup(<MessageList messages={[answer]} />)).not.toContain("puq-cursor");
   });
 
   it("preserves complete inline math, block math, and fenced code", () => {

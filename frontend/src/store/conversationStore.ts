@@ -3,6 +3,8 @@ import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AUTH_EXPIRED_EVENT } from "../lib/api/client";
 import { streamChat, fetchChatHistory, fetchChatSessions, deleteChatSession, normalizeRagResponse } from "../lib/api/chat";
+import { hasVisibleText } from "../lib/utils/visibleText";
+import { createStreamBuffer } from "./streamBuffer";
 import type { ChatRequest } from "../types/api";
 import type { RagResponse } from "../types/rag";
 
@@ -53,39 +55,6 @@ type FailedPromptState = {
 const ConversationStoreContext = createContext<ConversationStoreValue | null>(null);
 const INTERRUPTED_SESSION_REFRESH_MS = 750;
 
-export function hasVisibleStreamToken(token: string): boolean {
-  return /\S/.test(token);
-}
-
-function splitTypewriterText(text: string, maxChars = 12): string[] {
-  const chunks: string[] = [];
-  let current = "";
-
-  for (const char of text) {
-    current += char;
-    if (current.length >= maxChars && /[\s.,;:!?)]/.test(char)) {
-      chunks.push(current);
-      current = "";
-    }
-  }
-
-  if (current) chunks.push(current);
-  return chunks;
-}
-
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-function toFinalAssistantMessage(message: ConversationMessage, metadata: RagResponse): ConversationMessage {
-  return {
-    ...message,
-    isStreaming: false,
-    response: metadata,
-    content: metadata.text && metadata.text.length > 0 ? metadata.text : message.content,
-  };
-}
-
 function withAssistantContent(
   messages: ConversationMessage[],
   assistantMessageId: string,
@@ -96,16 +65,6 @@ function withAssistantContent(
   const updated = [...messages];
   updated[index] = updater(messages[index]);
   return updated;
-}
-
-async function playTypewriterFallback(
-  text: string,
-  appendContent: (chunk: string) => void,
-): Promise<void> {
-  for (const chunk of splitTypewriterText(text)) {
-    appendContent(chunk);
-    await wait(/[.!?]\s*$/.test(chunk) ? 90 : 34);
-  }
 }
 
 function createMessageId(role: "user" | "assistant"): string {
@@ -330,69 +289,46 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setStreamingStatus("Đang gửi yêu cầu...");
       });
 
+      let hasRevealedText = false;
+      const buffer = createStreamBuffer((text) => {
+        if (requestToken !== requestTokenRef.current) return;
+        if (!hasRevealedText && hasVisibleText(text)) {
+          hasRevealedText = true;
+          setIsLoading(false);
+          setStreamingStatus(null);
+        }
+        setMessages((previous) =>
+          withAssistantContent(previous, assistantMessageId, (message) => ({
+            ...message,
+            content: message.content + text,
+          })),
+        );
+      });
+      controller.signal.addEventListener("abort", buffer.cancel, { once: true });
+
       let interrupted = true;
       try {
-        let isFirstToken = true;
-        let hasReceivedVisibleToken = false;
-
         await streamChat(
           payload,
           (token) => {
-            if (requestToken !== requestTokenRef.current) return;
-            if (isFirstToken && hasVisibleStreamToken(token)) {
-              setIsLoading(false);
-              isFirstToken = false;
-              hasReceivedVisibleToken = true;
-              setStreamingStatus(null);
-            }
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMessageId 
-                  ? { ...msg, content: msg.content + token } 
-                  : msg
-              )
-            );
+            if (requestToken === requestTokenRef.current) buffer.append(token);
           },
           (metadata, serverConvId) => {
             if (requestToken !== requestTokenRef.current) return;
+            // Metadata chứa toàn bộ câu trả lời, bao gồm cả phần chưa hiển thị.
+            buffer.cancel();
             if (serverConvId) setConversationId(serverConvId);
             setIsLoading(false);
             setStreamingStatus(null);
-            const hasBase64 = metadata.text?.includes("data:image/png;base64,");
-            const shouldPlayFallback = Boolean(metadata.text) && !hasReceivedVisibleToken && !hasBase64;
-            if (shouldPlayFallback) {
-              const chunks = splitTypewriterText(metadata.text);
-              const [firstChunk = "", ...remainingChunks] = chunks;
-              setMessages((prev) =>
-                withAssistantContent(prev, assistantMessageId, (msg) => ({
-                  ...msg,
-                  isStreaming: false,
-                  response: undefined,
-                  content: firstChunk,
-                })),
-              );
-
-              void playTypewriterFallback(remainingChunks.join(""), (chunk) => {
-                if (requestToken !== requestTokenRef.current) return;
-                setMessages((prev) =>
-                  withAssistantContent(prev, assistantMessageId, (msg) => ({
-                    ...msg,
-                    content: msg.content + chunk,
-                  })),
-                );
-              }).then(() => {
-                if (requestToken !== requestTokenRef.current) return;
-                setMessages((prev) =>
-                  withAssistantContent(prev, assistantMessageId, (msg) => toFinalAssistantMessage(msg, metadata)),
-                );
-                setChatTurn("complete");
-              });
-            } else {
-              setMessages((prev) =>
-                withAssistantContent(prev, assistantMessageId, (msg) => toFinalAssistantMessage(msg, metadata)),
-              );
-              setChatTurn("complete");
-            }
+            setMessages((previous) =>
+              withAssistantContent(previous, assistantMessageId, (message) => ({
+                ...message,
+                isStreaming: false,
+                response: metadata,
+                content: metadata.text,
+              })),
+            );
+            setChatTurn("complete");
           },
           (docs) => {
             if (requestToken !== requestTokenRef.current) return;
@@ -421,6 +357,8 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setFailedPromptState({ prompt: userPrompt, payload });
         setError(requestError instanceof Error ? requestError.message : "Không thể gửi câu hỏi.");
       } finally {
+        buffer.cancel();
+        controller.signal.removeEventListener("abort", buffer.cancel);
         if (requestToken === requestTokenRef.current) {
           streamControllerRef.current = null;
           inFlightLockRef.current = false;
