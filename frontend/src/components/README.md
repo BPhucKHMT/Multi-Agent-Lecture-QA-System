@@ -1,6 +1,6 @@
 # components — UI Building Blocks
 
-`frontend/src/components/` chứa các component giao diện tái sử dụng cho Chatspace, Sidebar, Markdown rendering và các phần UI chung.
+`frontend/src/components/` chứa các component giao diện tái sử dụng cho Chatspace, Sidebar và Markdown rendering.
 
 ---
 
@@ -15,8 +15,7 @@ Components nên tập trung vào hiển thị và interaction nhỏ. Logic gọi
 ```txt
 components/
 ├── chat/      # Message list, input, markdown/code/math rendering
-├── sidebar/   # Conversation/session navigation
-└── shared/    # UI nhỏ dùng chung
+└── sidebar/   # Conversation/session navigation
 ```
 
 ---
