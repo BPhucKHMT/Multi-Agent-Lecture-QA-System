@@ -1,3 +1,4 @@
+import { normalizeSourceUrl } from "./sourceUrl";
 import { timestampToSeconds } from "./timestamp";
 
 export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
@@ -85,25 +86,19 @@ export type CitationItem = {
 
 function sanitizeCitationUrl(videoUrl: string): string {
   if (!videoUrl) return "";
-  let urlStr = videoUrl.trim();
-  
-  // Handle protocol-relative or missing protocol
-  if (urlStr.startsWith("//")) {
-    urlStr = "https:" + urlStr;
-  } else if (!urlStr.match(/^[a-zA-Z]+:\/\//)) {
-    urlStr = "https://" + urlStr;
+  let url = videoUrl.trim();
+  const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(url);
+  const hasLegacyHostPort = /^(?:localhost|[\w-]+(?:\.[\w-]+)+):\d+(?:[/?#]|$)/i.test(url);
+
+  // Giữ liên kết cũ thiếu giao thức và kiểm tra giao thức được ghi rõ.
+  if (url.startsWith("//")) {
+    url = "https:" + url;
+  } else if (!hasScheme || hasLegacyHostPort) {
+    url = "https://" + url;
   }
 
-  try {
-    const url = new URL(urlStr);
-    // Basic YouTube domain validation if needed, but keep it generic for now
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return "";
-    }
-    return url.toString();
-  } catch {
-    return "";
-  }
+  const safeUrl = normalizeSourceUrl(url);
+  return safeUrl ? new URL(safeUrl).href : "";
 }
 
 export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {
