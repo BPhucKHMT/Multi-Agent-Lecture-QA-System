@@ -68,3 +68,44 @@ it.each([
 
   expect(html).toContain(expected);
 });
+
+it.each([
+  ["Dùng `__init__", "`", "Dùng <code>__init__</code>"],
+  ["Dùng ``a `b", "``", "Dùng <code>a `b</code>"],
+  ["Dùng ``a `b` c", "``", "Dùng <code>a `b` c</code>"],
+  ["**dấu \\* sao", "**", "<strong>dấu * sao</strong>"],
+  ["> Mã\n> **Dùng `__init__", "`**", "<strong>Dùng <code>__init__</code></strong>"],
+])("renders the same inline content before and after closing %s", (partial, closing, expected) => {
+  expect(renderToStaticMarkup(<MarkdownRenderer content={partial} isStreaming />)).toContain(expected);
+  expect(renderToStaticMarkup(<MarkdownRenderer content={partial + closing} />)).toContain(expected);
+});
+
+it.each([
+  "Ký hiệu **\n\n",
+  "Ký hiệu `\r\n\r\n",
+  "> Ký hiệu **\n>\n",
+  "- Ký hiệu `\n  \n",
+  "## Ký hiệu **\n",
+])("keeps literal delimiters in closed blocks in %j", (content) => {
+  expect(renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming />))
+    .toBe(renderToStaticMarkup(<MarkdownRenderer content={content} />));
+});
+
+it.each([
+  ["$$", "$$"],
+  ["```math", "```"],
+  ["~~~math", "~~~"],
+])("waits for a parser-recognized closing fence for %s", (opening, fence) => {
+  const render = (content: string, isStreaming = true) =>
+    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming={isStreaming} />);
+  for (const falseClose of [`    ${fence}`, `> ${fence}`]) {
+    const partial = `${opening}\nx+1\n${falseClose}`;
+    expect(render(partial)).toContain("<pre><code>x+1\n");
+    expect(render(partial + "\n+2")).toContain("<pre><code>x+1\n");
+    expect(render(`${partial}\n${fence}`)).toBe(render(`${partial}\n${fence}`, false));
+  }
+
+  const nested = `- > ${opening}\n  > x+1`;
+  expect(render(nested)).toContain("<pre><code>x+1");
+  expect(render(`${nested}\n  > ${fence}`)).toContain('class="katex-display"');
+});

@@ -3,8 +3,10 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import type { Element, Root } from 'hast';
 import type { Nodes as MdNode, Root as MdRoot, Text as MdText } from 'mdast';
+import type { Handle } from 'mdast-util-from-markdown';
+import { decodeString } from 'micromark-util-decode-string';
+import type { Processor } from 'unified';
 import type { VFile } from 'vfile';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
@@ -146,77 +148,95 @@ const CodeBlock = memo(function CodeBlock({ language, value }: { language: strin
   );
 });
 
-function preserveOpenMath() {
-  return (tree: Root, file: VFile) => {
-    const lines = String(file).split(/\r\n?|\n/);
-    const visit = (parent: Root | Element) => {
-      for (const node of parent.children) {
-        if (node.type !== 'element') continue;
-        const code = node.children[0];
-        if (node.tagName === 'pre' && node.position && code?.type === 'element' &&
-            Array.isArray(code.properties.className) && code.properties.className.includes('language-math')) {
-          const { start, end } = node.position;
-          const opening = /^(\${2,}|`{3,}|~{3,})/.exec(lines[start.line - 1].slice(start.column - 1))?.[0];
-          const closing = /^[\t >]*(\${2,}|`{3,}|~{3,})[\t ]*$/.exec(lines[end.line - 1].slice(0, end.column - 1))?.[1];
-          if (opening && (start.line === end.line || !closing?.startsWith(opening))) {
-            // Chờ dấu đóng để KaTeX không xử lý biểu thức đang viết dở.
-            delete code.properties.className;
-          }
-        }
-        visit(node);
+function preserveOpenMath(this: Processor) {
+  const openFences = new Set<Extract<MdNode, { type: 'code' | 'math' }>>();
+  const trackFence: Handle = function () {
+    const top = this.stack.at(-1);
+    const node = top?.type === 'fragment' ? this.stack.at(-2) : top;
+    if (node?.type !== 'code' && node?.type !== 'math') return;
+    if (node === top) openFences.add(node);
+    else openFences.delete(node);
+  };
+  const data = this.data();
+  (data.fromMarkdownExtensions ??= []).push({
+    enter: { mathFlowFence: trackFence, codeFencedFence: trackFence },
+  });
+
+  return () => {
+    for (const node of openFences) {
+      if (node.type === 'code') {
+        if (node.lang?.split(/\s+/, 1)[0] === 'math') node.lang = null;
+      } else {
+        const code = node.data?.hChildren?.[0];
+        if (code?.type === 'element') delete code.properties.className;
       }
-    };
-    visit(tree);
+    }
+    openFences.clear();
   };
 }
 
 function closeOpenInline() {
   return (tree: MdRoot, file: VFile) => {
     const source = String(file);
-    const literalDelimiterOffset = (value: string, index: number, end: number | undefined) => {
-      if (end === undefined) return;
-      // Phần trước dấu mở có thể chứa ký tự đã được bộ phân tích giải mã.
-      const suffix = value.slice(index);
-      const start = end - suffix.length;
-      if (start < 0 || source.slice(start, end) !== suffix) return;
-
-      let backslashes = 0;
-      while (source[start - backslashes - 1] === '\\') backslashes++;
-      if (backslashes % 2 === 0) return start;
-    };
     let block: MdNode | undefined = tree;
     while (block && 'children' in block && block.type !== 'paragraph' && block.type !== 'heading') {
       block = block.children.at(-1);
     }
     if (block?.type !== 'paragraph' && block?.type !== 'heading') return;
     const children = block.children;
-    const tail = children.at(-1);
-    let codePrefix: MdText | undefined;
-    let codeOffset: number | undefined;
-    if (tail?.type === 'text') {
-      const i = tail.value.lastIndexOf('`');
-      if (i >= 0 && tail.value[i - 1] !== '`') {
-        codeOffset = literalDelimiterOffset(tail.value, i, tail.position?.end.offset);
-        if (codeOffset !== undefined) {
-          if (i > 0) codePrefix = { type: 'text', value: tail.value.slice(0, i) };
-          children.splice(-1, 1,
-            ...(codePrefix ? [codePrefix] : []),
-            { type: 'inlineCode', value: tail.value.slice(i + 1) });
+    const end = children.at(-1)?.position?.end;
+    if (end?.offset === undefined) return;
+    const endOffset = end.offset;
+    const trailing = /^([\t ]*)(?:\r\n?|\n)?$/.exec(source.slice(endOffset));
+    if (!trailing || (block.type === 'heading' && trailing[0] !== trailing[1])) return;
+    const lineStart = endOffset - end.column + 1;
+
+    let bold: { index: number; node: MdText; start: number; end: number } | undefined;
+    scan: for (const [index, node] of children.entries()) {
+      if (node.type !== 'text') continue;
+      const from = node.position?.start.offset;
+      const to = node.position?.end.offset;
+      if (from === undefined || to === undefined || to <= lineStart) continue;
+      const start = Math.max(from, lineStart);
+
+      for (const match of source.slice(start, to).matchAll(/\\[\\`*]|`+|(?<![\p{L}\p{N}*])\*\*/gu)) {
+        const delimiter = match[0];
+        if (delimiter[0] === '\\') continue;
+        const offset = start + match.index;
+        const body = offset + delimiter.length;
+        if (body >= endOffset || (delimiter === '**' && /[\s*]/.test(source[body]))) continue;
+
+        if (delimiter === '**') {
+          bold = { index, node, start: offset, end: to };
+          continue;
         }
+
+        const suffix = decodeString(source.slice(offset, to));
+        if (!node.value.endsWith(suffix)) return;
+        node.value = node.value.slice(0, node.value.length - suffix.length);
+        delete node.position;
+        if (bold?.node === node) bold.end = offset;
+
+        let value = source.slice(body, endOffset + trailing[1].length);
+        if (value.startsWith(' ') && value.endsWith(' ') && /[^ ]/.test(value)) {
+          value = value.slice(1, -1);
+        }
+        children.splice(index, children.length - index,
+          ...(node.value ? [node] : []),
+          { type: 'inlineCode', value });
+        break scan;
       }
     }
-    for (let k = children.length - 1; k >= 0; k--) {
-      const node = children[k];
-      if (node.type !== 'text') continue;
-      const i = [...node.value.matchAll(/(?<![\p{L}\p{N}*])\*\*(?![\s*])/gu)].at(-1)?.index;
-      const end = node === codePrefix ? codeOffset : node.position?.end.offset;
-      if (i === undefined || literalDelimiterOffset(node.value, i, end) === undefined) continue;
-      const after = node.value.slice(i + 2);
-      children.splice(k, children.length - k,
-        ...(i > 0 ? [{ type: 'text' as const, value: node.value.slice(0, i) }] : []),
-        { type: 'strong', children: [...(after ? [{ type: 'text' as const, value: after }] : []), ...children.slice(k + 1)] });
-      return;
-    }
+
+    if (!bold) return;
+    const { index, node, start, end: boldEnd } = bold;
+    const suffix = decodeString(source.slice(start, boldEnd));
+    if (!node.value.endsWith(suffix)) return;
+    const prefix = node.value.slice(0, node.value.length - suffix.length);
+    const after = suffix.slice(2);
+    children.splice(index, children.length - index,
+      ...(prefix ? [{ type: 'text' as const, value: prefix }] : []),
+      { type: 'strong', children: [...(after ? [{ type: 'text' as const, value: after }] : []), ...children.slice(index + 1)] });
   };
 }
 
@@ -303,8 +323,8 @@ export default memo(function MarkdownRenderer({
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto
       break-words ${className}`}>
       <ReactMarkdown 
-        remarkPlugins={isStreaming ? [remarkGfm, remarkMath, closeOpenInline] : [remarkGfm, remarkMath]}
-        rehypePlugins={isStreaming ? [preserveOpenMath, rehypeKatex] : [rehypeKatex]}
+        remarkPlugins={isStreaming ? [remarkGfm, remarkMath, preserveOpenMath, closeOpenInline] : [remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
         components={markdownComponents}
       >
         {processedContent}
