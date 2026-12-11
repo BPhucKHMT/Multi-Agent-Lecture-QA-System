@@ -244,7 +244,7 @@ Bây giờ bạn có thể truy cập giao diện ứng dụng tại: `http://lo
 
 ## Tính năng chính
 
-- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng. Xem [cách thử lại khi phản hồi bị gián đoạn](README.md#key-features).
+- **Chat RAG tiếng Việt**: hỏi đáp từ transcript bài giảng. Xem [cách hiển thị câu trả lời và thử lại khi phản hồi bị gián đoạn](README.md#key-features).
 - **Citation video**: trả link/timestamp nguồn khi có context phù hợp.
 - **Multi-Agent Supervisor**: tự route sang tutor, coding, math, quiz hoặc direct.
 - **Math Agent**: dùng SymPy để tính toán rồi trình bày lại bằng LaTeX.

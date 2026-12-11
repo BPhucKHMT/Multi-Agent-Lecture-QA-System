@@ -264,7 +264,7 @@ Create a test account at `/register`. Never commit credentials to this repositor
 
 ## Key Features
 
-- **Vietnamese RAG chat**: answer questions from lecture transcripts. If a reply is interrupted, select **Thử lại** in the error banner to retry the same question in the current conversation.
+- **Vietnamese RAG chat**: answer questions from lecture transcripts. Streamed replies appear as text arrives. Replies sent in one piece appear in full as soon as they arrive. If a reply is interrupted, select **Thử lại** in the error banner to retry the same question in the current conversation.
 - **Video citations**: return source links/timestamps when relevant context is found.
 - **Multi-Agent Supervisor**: routes requests to tutor, coding, math, quiz, or direct agents.
 - **Math Agent**: uses SymPy for calculation and explains results with LaTeX.

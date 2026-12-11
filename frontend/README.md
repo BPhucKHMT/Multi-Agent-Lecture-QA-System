@@ -68,7 +68,7 @@ frontend/
 │   ├── store/
 │   │   ├── README.md
 │   │   ├── conversationStore.ts    # React Context store cho chat state
-│   │   └── conversationStore.test.ts
+│   │   └── conversationStore.test.tsx
 │   ├── styles/
 │   │   └── globals.css         # Global CSS + Tailwind entry
 │   └── types/
@@ -114,7 +114,7 @@ frontend/
 - KaTeX 0.16 (LaTeX math rendering)
 - Lucide React (icons)
 - React Context + hooks (state management)
-- Vitest (testing)
+- Vitest (dùng happy-dom cho các bài kiểm thử cần DOM)
 
 ---
 
@@ -140,12 +140,14 @@ Gateway Selector
 │   ↓
 │   POST /api/v1/chat/stream (SSE)
 │   ↓
-│   Render token/context/metadata
+│   Hiển thị câu trả lời
 │
 └─ Summary Hub
     ↓
     Video list + summary + jump to chat
 ```
+
+Xem [kiến trúc frontend](ARCHITECTURE.md#1-luồng-dữ-liệu-state-management-flow) để biết cách hiển thị luồng chat.
 
 ---
 

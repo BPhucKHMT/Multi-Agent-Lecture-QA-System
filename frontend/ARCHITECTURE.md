@@ -13,13 +13,15 @@ Dự án quản lý trạng thái hội thoại bằng React Context và hooks t
 graph TD
     UI[React Components] -->|sendPrompt| Store[Conversation Store]
     Store -->|Call API| Backend[FastAPI Backend]
-    Backend -->|Streaming JSON| Store
+    Backend -->|SSE| Parser[Stream Parser]
+    Parser --> Store
     Store -->|Update Messages| UI
     Store -->|Optimistic UI| UI
 ```
 
 ### Các tính năng đặc biệt của Store:
-- **Streaming Real-time**: Sử dụng `TextDecoder` để giải mã stream từ Backend và cập nhật từng token vào tin nhắn Assistant.
+- **Hiển thị luồng chat**: Store gom các token SSE theo thứ tự đến và cập nhật câu trả lời tối đa một lần mỗi khung hình qua `requestAnimationFrame`. Giao diện giữ trạng thái chờ qua các đợt chỉ chứa khoảng trắng hoặc ký tự vô hình. Khi có nội dung, chỉ báo đang trả lời xuất hiện cạnh tên chatbot.
+- **Hoàn tất**: Khi nhận kết quả cuối từ bộ đọc SSE, store hủy đợt cập nhật đang chờ và hiển thị toàn bộ nội dung từ `metadata.response.text`. Store cũng hủy đợt cập nhật đang chờ khi luồng bị hủy hoặc kết thúc do lỗi.
 - **Optimistic UI**: Hiển thị tin nhắn của người dùng ngay lập tức trước khi nhận phản hồi từ server.
 - **Thử lại**: Khi luồng chat bị gián đoạn, store xóa cặp tin nhắn tạm và giữ payload gốc để gửi lại khi người dùng chọn **Thử lại**.
 - **Lịch sử**: Khi khởi tạo workspace, store tải lịch sử của hội thoại có hoạt động gần nhất nếu có. Khi đổi hội thoại, store hủy luồng đang chạy và bỏ qua kết quả lịch sử hoặc stream của yêu cầu cũ. Nếu tải lịch sử thất bại, người dùng cần thử tải lại hoặc tạo hội thoại mới trước khi gửi câu hỏi.
@@ -41,8 +43,8 @@ Frontend được thiết kế để hỗ trợ luồng làm việc của nhiề
 
 ### 🧩 Markdown Renderer
 Thành phần phức tạp nhất trong hệ thống, chịu trách nhiệm render kết quả từ LLM:
-- **Code Sandbox**: Hiển thị code với Syntax Highlighting và nút sao chép nhanh.
-- **Math Engine**: Sử dụng KaTeX để render các công thức toán học phức tạp từ Math Agent.
+- **Khối mã**: Tô màu cú pháp và cho phép sao chép nội dung tại thời điểm bấm. Phản hồi sao chép hết hiệu lực khi mã hiển thị thay đổi.
+- **Công thức**: Dùng KaTeX để hiển thị công thức. Trong lúc nhận câu trả lời, định dạng nội tuyến tuân theo kết quả phân tích Markdown của nội dung hiện có. Khối công thức cuối có thể tạm hiện dưới dạng mã nguồn cho đến khi xác định được ranh giới khối hoặc nhận câu trả lời cuối.
 - **Table Support**: Hỗ trợ bảng biểu Markdown (GFM).
 
 ### 🔍 Citation System
