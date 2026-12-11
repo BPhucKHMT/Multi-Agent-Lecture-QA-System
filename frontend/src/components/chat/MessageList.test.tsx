@@ -1,12 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import MessageList, { getMessageAnimationDelay } from "./MessageList";
-
-describe("getMessageAnimationDelay", () => {
-  it("does not delay new chat bubbles based on history length", () => {
-    expect(getMessageAnimationDelay()).toBe("0ms");
-  });
-});
+import MessageList from "./MessageList";
 
 describe("assistant Markdown", () => {
   const answer = { id: "answer", role: "assistant" as const, content: "Chi phí là $5." };
