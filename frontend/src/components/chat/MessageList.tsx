@@ -1,5 +1,4 @@
-import { User, Sparkles } from "lucide-react";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { BookOpen, LoaderCircle, MessagesSquare } from "lucide-react";
 import MarkdownRenderer from "./MarkdownRenderer";
 import CitationList from "./CitationList";
 import QuizComponent from "./QuizComponent";
@@ -12,101 +11,91 @@ type MessageListProps = {
   streamingStatus?: string | null;
 };
 
-export function getMessageAnimationDelay(): string {
-  return "0ms";
+function MessageLoading({ status, compact = false }: { status: string; compact?: boolean }) {
+  return (
+    <div className="space-y-3">
+      <p className={`flex items-center gap-2 text-sm text-slate-700 ${compact ? "leading-7" : ""}`}>
+        <LoaderCircle aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-800 motion-safe:animate-spin" />
+        {status}
+      </p>
+      {!compact && (
+        <div aria-hidden="true" className="max-w-sm space-y-2">
+          <div className="puq-skeleton h-2 w-full" />
+          <div className="puq-skeleton h-2 w-2/3" />
+        </div>
+      )}
+    </div>
+  );
 }
 
-export default function MessageList({ messages, isLoading = false, streamingStatus = null }: MessageListProps) {
-  const reducedMotion = useReducedMotion();
+export default function MessageList({ messages, isLoading = false, streamingStatus }: MessageListProps) {
+  if (messages.length === 0) {
+    if (isLoading) {
+      return <MessageLoading status={streamingStatus || "Đang tải cuộc hội thoại…"} />;
+    }
 
-  if (messages.length === 0 && !isLoading) {
     return (
-      <div className="flex h-full flex-col items-center justify-center py-12 text-slate-400">
-        <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-3xl bg-slate-100 text-slate-400 border border-slate-200/40 shadow-sm">
-          <Sparkles className="h-8 w-8 text-teal-600" strokeWidth={1.5} />
-        </div>
-        <h3 className="text-[17px] font-bold text-slate-950">Bắt đầu trò chuyện</h3>
-        <p className="mt-2 max-w-[280px] text-center text-[14.5px] leading-relaxed opacity-70">
-          Hãy đặt một câu hỏi để AI phân tích và tìm trích dẫn từ video học tập của bạn.
+      <div className="mx-auto max-w-sm py-10 text-center sm:py-16">
+        <MessagesSquare aria-hidden="true" className="mx-auto mb-4 h-7 w-7 text-teal-800" />
+        <h2 className="text-xl font-bold tracking-tight">Bắt đầu trò chuyện</h2>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          Đặt câu hỏi về bài giảng để nhận câu trả lời kèm trích dẫn từ video.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-6 pb-4">
-      <AnimatePresence initial={false}>
-        {messages.map((message, index) => {
-          const isUser = message.role === "user";
-          const isLatestAssistant = !isUser && index === messages.length - 1;
-          const hasText = message.content.trim() !== "";
-          const isAssistantWaiting = isLatestAssistant && isLoading && !hasText && !message.response;
-          const showAssistantBubble = isUser || hasText || message.response || isAssistantWaiting;
-
-          if (!showAssistantBubble) return null;
-
-          const isStreaming = !isUser && message.isStreaming === true;
-
+    <div className="flex flex-col gap-7 pb-2 sm:gap-9">
+      {messages.map((message, index) => {
+        if (message.role === "user") {
           return (
-            <motion.div
-              key={message.id}
-              initial={reducedMotion ? false : { opacity: 0, y: 15, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={reducedMotion ? undefined : { opacity: 0, y: -10 }}
-              transition={{ type: "spring", stiffness: 400, damping: 28 }}
-              className={`flex w-full min-w-0 gap-4 ${isUser ? "flex-row-reverse" : "flex-row"}`}
-            >
-              <div className={`mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl shadow-sm border transition-all duration-300 ${
-                isUser ? "bg-slate-900 text-white border-slate-950" : "bg-white text-teal-600 border-slate-200/60"
-              }`}>
-                {isUser ? <User className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
-              </div>
-
-              <div className={`group relative min-w-0 min-h-[44px] max-w-[85%] sm:max-w-[75%] px-6 py-3 transition-colors motion-reduce:transition-none flex items-center overflow-hidden ${
-                isUser
-                  ? "w-fit rounded-[1.75rem] rounded-tr-none bg-slate-900 text-white shadow-md shadow-slate-900/5 border border-slate-950"
-                  : `w-full rounded-[1.75rem] rounded-tl-none border ${
-                      isStreaming
-                        ? "border-teal-300 bg-white"
-                        : "border-slate-200/80 bg-white/80"
-                    } text-slate-800 shadow-[0_2px_8px_rgba(15,23,42,0.03)] backdrop-blur-md hover:border-slate-300/80 hover:bg-white hover:shadow-[0_8px_24px_rgba(15,23,42,0.06)]`
-              }`}>
-                {isStreaming && (
-                  <span className="puq-cursor absolute bottom-3 right-3" aria-hidden="true" />
-                )}
-
-                {isUser ? (
-                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] font-medium leading-relaxed tracking-tight">{message.content}</p>
-                ) : (
-                  <div className="flex w-full min-w-0 flex-col gap-3">
-                    {isAssistantWaiting ? (
-                      <p className="text-sm leading-7 text-teal-800">
-                        {streamingStatus || "Đang tạo câu trả lời..."}
-                      </p>
-                    ) : (
-                      <>
-                        {message.response?.type === "quiz" && message.response.quizzes ? (
-                          <QuizComponent questions={message.response.quizzes} />
-                        ) : message.response?.type === "math" && message.response.math_data ? (
-                          <MathComponent data={message.response.math_data} />
-                        ) : (
-                          <MarkdownRenderer
-                            content={message.content}
-                            response={message.response}
-                            tempContext={message.tempContext}
-                            isStreaming={isStreaming}
-                          />
-                        )}
-                        {message.response && <CitationList response={message.response} />}
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </motion.div>
+            <div key={message.id} className="max-w-[90%] self-end rounded-xl bg-slate-100 px-4 py-3 sm:max-w-[75%]">
+              <span className="sr-only">Bạn</span>
+              <p className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{message.content}</p>
+            </div>
           );
-        })}
-      </AnimatePresence>
+        }
+
+        const hasText = Boolean(message.content.trim());
+        const isWaiting = index === messages.length - 1 && isLoading && !hasText && !message.response;
+        if (!hasText && !message.response && !isWaiting) return null;
+        const isStreaming = message.isStreaming === true;
+
+        return (
+          <div key={message.id} className="min-w-0 space-y-3">
+            <p className="flex items-center gap-2 text-sm font-bold">
+              <BookOpen aria-hidden="true" className="h-4 w-4 text-teal-800" />
+              <span className="relative">
+                PUQ Chatbot
+                {isStreaming && !isWaiting && (
+                  <span className="puq-cursor absolute left-full top-0.5" aria-hidden="true" />
+                )}
+              </span>
+            </p>
+
+            {isWaiting ? (
+              <MessageLoading status={streamingStatus || "Đang tạo câu trả lời…"} compact />
+            ) : (
+              <>
+                {message.response?.type === "quiz" && message.response.quizzes ? (
+                  <QuizComponent questions={message.response.quizzes} />
+                ) : message.response?.type === "math" && message.response.math_data ? (
+                  <MathComponent data={message.response.math_data} />
+                ) : (
+                  <MarkdownRenderer
+                    content={message.content}
+                    response={message.response}
+                    tempContext={message.tempContext}
+                    isStreaming={isStreaming}
+                  />
+                )}
+                {message.response && <CitationList response={message.response} />}
+              </>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

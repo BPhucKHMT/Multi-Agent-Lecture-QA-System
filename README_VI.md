@@ -285,10 +285,9 @@ final_project/
 │   ├── src/
 │   │   ├── app/        # App shell, routing, providers
 │   │   │   └── layouts/
-│   │   │       └── MainLayout.tsx
-│   │   ├── components/ # Chat, sidebar, shared UI
+│   │   │       └── AuthLayout.tsx
+│   │   ├── components/ # Chat, sidebar
 │   │   │   ├── chat/   # ChatInput, MessageList, CitationList, MarkdownRenderer
-│   │   │   ├── shared/ # Icons
 │   │   │   └── sidebar/ # ConversationSidebar
 │   │   ├── lib/        # API clients, utilities
 │   │   │   ├── api/    # client, chat (SSE), videos

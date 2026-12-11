@@ -299,7 +299,7 @@ final_project/
 ├── frontend/           # React + Vite UI
 │   ├── src/
 │   │   ├── app/        # App shell, routing, providers
-│   │   ├── components/ # Chat, sidebar, shared UI
+│   │   ├── components/ # Chat, sidebar
 │   │   ├── lib/        # API clients, utilities
 │   │   ├── pages/      # Gateway, Login, Workspace
 │   │   ├── store/      # React Context state management

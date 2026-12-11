@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 
 function WorkspaceLoadError() {
   return (
-    <main className="grid h-full place-items-center p-6">
+    <main className="grid min-h-dvh place-items-center p-6">
       <div className="space-y-3 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">
         <p role="alert">Không thể tải không gian làm việc.</p>
         <div className="flex flex-wrap items-center gap-4">
@@ -28,7 +28,7 @@ export default function WorkspaceRoute() {
   return (
     <Suspense
       fallback={
-        <main className="grid h-full place-items-center p-6 text-sm font-medium text-slate-600">
+        <main className="grid min-h-dvh place-items-center p-6 text-sm font-medium text-slate-600">
           <p role="status">Đang tải không gian làm việc…</p>
         </main>
       }
