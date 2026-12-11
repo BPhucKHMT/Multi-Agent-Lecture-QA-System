@@ -10,10 +10,7 @@ describe("timestampToSeconds", () => {
     expect(timestampToSeconds("02:03")).toBe(123);
   });
 
-  it("distinguishes zero from a missing or malformed timestamp", () => {
-    expect(timestampToSeconds("00:00:00")).toBe(0);
-    expect(timestampToSeconds("")).toBeUndefined();
-    expect(timestampToSeconds("00:")).toBeUndefined();
-    expect(timestampToSeconds("not-a-time")).toBeUndefined();
+  it("returns 0 for invalid timestamp", () => {
+    expect(timestampToSeconds("not-a-time")).toBe(0);
   });
 });

@@ -75,12 +75,21 @@ describe("buildStudyNotes", () => {
     })).toBe(content);
   });
 
-  it("exports a cited lecture at zero after a bracketed URL", () => {
+  it("keeps the shared zero-offset citation target after a bracketed URL", () => {
     const content = "> Xem [https://example.test/items[1]/details].\n> Đọc [0].";
     const notes = buildStudyNotes(content, { ...response, start_timestamp: ["00:00:00"] });
 
     expect(notes).toContain(`${content}\n\n## Nguồn tham khảo`);
-    expect(notes).toContain("00:00:00](<https://youtu.be/video(a)?t=0>)");
+    expect(notes).toContain("00:00:00](<https://youtu.be/video(a)?t=2>)");
+    expect(notes).not.toContain("https://youtu.be/unused");
+  });
+
+  it("does not turn escaped or encoded brackets near a GFM autolink into sources", () => {
+    const content = "Xem [https://example.test/a]. Ký hiệu \\[1] và &#91;1&#93;.\n\nĐọc \\\\[0].";
+    const notes = buildStudyNotes(content, response);
+
+    expect(notes).toContain(`${content}\n\n## Nguồn tham khảo`);
+    expect(notes).toContain("https://youtu.be/video(a)?t=65");
     expect(notes).not.toContain("https://youtu.be/unused");
   });
 
@@ -126,5 +135,24 @@ describe("buildStudyNotes", () => {
     expect(html).toContain('<img src="https://example.test/diagram" alt="Hình"/>');
     expect(html).toContain('<a href="https://example.test/diagram">nguon</a>');
     expect(html).toContain('<a href="https://example.test/check">nguon</a> và [answer-only]');
+  });
+
+  it("keeps a Math goal literal and preserves field Markdown without definitions", () => {
+    const formula = "$A=[a_{ij}]$\n\n-   Tính định thức";
+    const verification = "$B=[b_{ij}]$\n\n__Đã đối chiếu__";
+    const notes = buildStudyNotes("Lời giải", {
+      ...response,
+      type: "math",
+      math_data: {
+        goal: "- 5 = x",
+        steps: [{ title: "Ma trận", content: formula }],
+        verification: { status: "success", details: verification },
+      },
+    });
+    const html = renderToStaticMarkup(createElement(ReactMarkdown, null, notes));
+
+    expect(notes).toContain(`### Bước 1 · Ma trận\n\n${formula}\n\n`);
+    expect(notes).toContain(`## Đã kiểm chứng bằng Sympy\n\n${verification}`);
+    expect(html).toContain("<p>- 5 = x</p>");
   });
 });

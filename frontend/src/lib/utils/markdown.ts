@@ -10,6 +10,7 @@ const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(r
 export function findStudyNoteMarkers(text: string): string[] {
   const markers: string[] = [];
   if (!/\[\d+\]/.test(text)) return markers;
+  const hasEscapesOrEntities = /[\\&]/.test(text);
 
   function visit(node: Nodes) {
     if (node.type === "link" || node.type === "linkReference") return;
@@ -18,7 +19,9 @@ export function findStudyNoteMarkers(text: string): string[] {
 
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    const prose = start === undefined || end === undefined ? node.value : text.slice(start, end);
+    const prose = start !== undefined && end !== undefined
+      ? text.slice(start, end)
+      : hasEscapesOrEntities ? "" : node.value;
     for (const [, marker] of prose.matchAll(/(?<!\\)(?:\\\\)*(\[\d+\])/g)) {
       markers.push(marker);
     }
@@ -28,22 +31,36 @@ export function findStudyNoteMarkers(text: string): string[] {
   return markers;
 }
 
-export function isolateMathReferences(text: string, prefix: string): string {
-  if (!text.includes("[")) return text;
+function hasReferenceDefinitions(node: Nodes): boolean {
+  return node.type === "definition" || node.type === "footnoteDefinition"
+    || ("children" in node && node.children.some(hasReferenceDefinitions));
+}
 
-  const tree = markdown.parse(text);
-  const labels = new Map<string, string>();
-  function visit(node: Nodes) {
-    if ("identifier" in node) {
-      const label = labels.get(node.identifier) ?? `${prefix}-${labels.size + 1}`;
-      labels.set(node.identifier, label);
-      node.identifier = node.label = label;
+export function isolateMathReferences(answer: string, fields: string[]): string[] {
+  const answerHasDefinitions = answer.includes("]:") && hasReferenceDefinitions(markdown.parse(answer));
+  const original = [answer, ...fields].join("\n").toLowerCase();
+  let prefix = "puq-math-";
+  while (original.includes(prefix)) prefix += "-";
+
+  return fields.map((text, index) => {
+    if (!text.includes("[") || (!answerHasDefinitions && !text.includes("]:"))) return text;
+
+    const tree = markdown.parse(text);
+    if (!answerHasDefinitions && !hasReferenceDefinitions(tree)) return text;
+
+    const labels = new Map<string, string>();
+    function visit(node: Nodes) {
+      if ("identifier" in node) {
+        const label = labels.get(node.identifier) ?? `${prefix}${index + 1}-${labels.size + 1}`;
+        labels.set(node.identifier, label);
+        node.identifier = node.label = label;
+      }
+      if ("children" in node) node.children.forEach(visit);
     }
-    if ("children" in node) node.children.forEach(visit);
-  }
 
-  visit(tree);
-  return markdown.stringify(tree).trimEnd();
+    visit(tree);
+    return markdown.stringify(tree).trimEnd();
+  });
 }
 
 export function closeUnfinishedFence(text: string): string {

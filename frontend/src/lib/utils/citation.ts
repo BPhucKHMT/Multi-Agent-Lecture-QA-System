@@ -1,17 +1,21 @@
-import { normalizeSourceUrl } from "./sourceUrl";
 import { timestampToSeconds } from "./timestamp";
 
-function uniqueCitationMarkers(text: string) {
-  const markers = new Map<number, string>();
-  for (const [marker, value] of text.matchAll(/\[(\d+)\]/g)) {
-    const index = Number(value);
-    if (!markers.has(index)) markers.set(index, marker);
-  }
-  return Array.from(markers, ([index, marker]) => ({ index, marker }));
-}
-
 export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
-  return uniqueCitationMarkers(text).map(({ index, marker }) => {
+  const matches = [...text.matchAll(/\[(\d+)\]/g)];
+
+  // Deduplicate by index
+  const uniqueIndices = new Set<number>();
+  const uniqueMatches: { index: number, marker: string }[] = [];
+
+  for (const match of matches) {
+    const index = Number(match[1]);
+    if (!uniqueIndices.has(index)) {
+      uniqueIndices.add(index);
+      uniqueMatches.push({ index, marker: match[0] });
+    }
+  }
+
+  return uniqueMatches.map(({ index, marker }) => {
     const doc = docs[index];
     if (!doc) {
       return {
@@ -28,8 +32,20 @@ export function buildCitationItemsFromContext(text: string, docs: any[]): Citati
     }
     
     const rawVideoUrl = doc.video_url || "";
+    const safeVideoUrl = sanitizeCitationUrl(rawVideoUrl);
     const startTimestamp = doc.start || doc.start_timestamp || "";
-    const safeVideoUrl = citationUrl(rawVideoUrl, startTimestamp);
+    const seconds = timestampToSeconds(startTimestamp);
+    
+    let finalUrl = safeVideoUrl;
+    if (safeVideoUrl && seconds > 0) {
+      try {
+        const urlObj = new URL(safeVideoUrl);
+        urlObj.searchParams.set("t", String(seconds));
+        finalUrl = urlObj.toString();
+      } catch (e) {
+        console.error("Error building citation URL:", e);
+      }
+    }
 
     return {
       index,
@@ -39,7 +55,7 @@ export function buildCitationItemsFromContext(text: string, docs: any[]): Citati
       start_timestamp: startTimestamp,
       end_timestamp: doc.end || doc.end_timestamp || "",
       confidence: "medium",
-      video_url: safeVideoUrl,
+      video_url: finalUrl,
       ...(!rawVideoUrl ? { warning: "missing_url" as const } : !safeVideoUrl ? { warning: "unsafe_url" as const } : {}),
     };
   });
@@ -67,30 +83,45 @@ export type CitationItem = {
   warning?: "out_of_range" | "missing_url" | "unsafe_url";
 };
 
-function citationUrl(videoUrl: string, startTimestamp: string): string {
+function sanitizeCitationUrl(videoUrl: string): string {
   if (!videoUrl) return "";
-  let url = videoUrl.trim();
-  const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(url);
-  const hasLegacyHostPort = /^(?:localhost|[\w-]+(?:\.[\w-]+)+):\d+(?:[/?#]|$)/i.test(url);
-
-  // Giữ liên kết cũ thiếu giao thức và kiểm tra giao thức được ghi rõ.
-  if (url.startsWith("//")) {
-    url = "https:" + url;
-  } else if (!hasScheme || hasLegacyHostPort) {
-    url = "https://" + url;
+  let urlStr = videoUrl.trim();
+  
+  // Handle protocol-relative or missing protocol
+  if (urlStr.startsWith("//")) {
+    urlStr = "https:" + urlStr;
+  } else if (!urlStr.match(/^[a-zA-Z]+:\/\//)) {
+    urlStr = "https://" + urlStr;
   }
 
-  const safeUrl = normalizeSourceUrl(url);
-  if (!safeUrl) return "";
-
-  const video = new URL(safeUrl);
-  const seconds = timestampToSeconds(startTimestamp);
-  if (seconds !== undefined) video.searchParams.set("t", String(seconds));
-  return video.href;
+  try {
+    const url = new URL(urlStr);
+    // Basic YouTube domain validation if needed, but keep it generic for now
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return "";
+    }
+    return url.toString();
+  } catch {
+    return "";
+  }
 }
 
 export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {
-  return uniqueCitationMarkers(text).map(({ index, marker }) => {
+  const matches = [...text.matchAll(/\[(\d+)\]/g)];
+
+  // Deduplicate by index
+  const uniqueIndices = new Set<number>();
+  const uniqueMatches: { index: number, marker: string }[] = [];
+
+  for (const match of matches) {
+    const index = Number(match[1]);
+    if (!uniqueIndices.has(index)) {
+      uniqueIndices.add(index);
+      uniqueMatches.push({ index, marker: match[0] });
+    }
+  }
+
+  return uniqueMatches.map(({ index, marker }) => {
     const rawVideoUrl = metadata.video_url[index] ?? "";
     if (index >= metadata.video_url.length) {
       return {
@@ -105,8 +136,20 @@ export function buildCitationItems(text: string, metadata: CitationMetadata): Ci
         warning: "out_of_range" as const,
       };
     }
+    const safeVideoUrl = sanitizeCitationUrl(rawVideoUrl);
     const startTimestamp = metadata.start_timestamp[index] ?? "";
-    const safeVideoUrl = citationUrl(rawVideoUrl, startTimestamp);
+    const seconds = timestampToSeconds(startTimestamp);
+
+    let finalUrl = safeVideoUrl;
+    if (safeVideoUrl && seconds > 0) {
+      try {
+        const urlObj = new URL(safeVideoUrl);
+        urlObj.searchParams.set("t", String(seconds));
+        finalUrl = urlObj.toString();
+      } catch (e) {
+        console.error("Error building citation URL:", e);
+      }
+    }
 
     return {
       index,
@@ -116,7 +159,7 @@ export function buildCitationItems(text: string, metadata: CitationMetadata): Ci
       start_timestamp: startTimestamp,
       end_timestamp: metadata.end_timestamp[index] ?? "",
       confidence: metadata.confidence[index] ?? "",
-      video_url: safeVideoUrl,
+      video_url: finalUrl,
       ...(!rawVideoUrl ? { warning: "missing_url" as const } : !safeVideoUrl ? { warning: "unsafe_url" as const } : {}),
     };
   });

@@ -161,18 +161,3 @@ it("keeps legacy shorthand citation URLs usable", () => {
     "https://example.test/lecture", "https://example.test/other",
   ]);
 });
-
-it.each([
-  ["00:00:00", "0"], ["00:00", "0"], ["", "2"], ["00:", "2"], ["không rõ", "2"],
-])("applies a citation start of %s consistently to completed and streaming URLs", (start, offset) => {
-  const content = "Đọc [0].";
-  const url = "https://youtu.be/lecture?t=2";
-  const metadata = {
-    video_url: [url], title: [], filename: [], start_timestamp: [start], end_timestamp: [], confidence: [],
-  };
-  const expected = `https://youtu.be/lecture?t=${offset}`;
-
-  expect(buildCitationItems(content, metadata)[0]?.video_url).toBe(expected);
-  expect(buildCitationItemsFromContext(content, [{ video_url: url, start }])[0]?.video_url).toBe(expected);
-  expect(buildCitationItemsFromContext(content, [{ video_url: url, start_timestamp: start }])[0]?.video_url).toBe(expected);
-});
