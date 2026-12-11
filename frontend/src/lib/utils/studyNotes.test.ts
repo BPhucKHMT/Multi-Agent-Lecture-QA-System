@@ -50,8 +50,11 @@ describe("buildStudyNotes", () => {
     expect(buildStudyNotes(content, response)).toContain(`${content}\n\n## Nguồn tham khảo`);
   });
 
-  it.each(["answer", "step", "verification"])("keeps later sections outside an unfinished pre block in the %s", (section) => {
-    const pre = '<PRE class="example">\nx = 2';
+  it.each([
+    ["answer", 0], ["step", 0], ["verification", 0],
+    ["answer", 1], ["step", 2], ["verification", 3],
+  ])("keeps later sections outside an unfinished pre block in the %s with %i leading spaces", (section, indent) => {
+    const pre = `${" ".repeat(indent)}<PRE class="example">\nx = 2`;
     const content = section === "answer" ? `Xem [0].\n\n${pre}` : "Xem [0].";
     const notes = buildStudyNotes(content, {
       ...response,
@@ -68,6 +71,7 @@ describe("buildStudyNotes", () => {
     const html = renderToStaticMarkup(createElement(ReactMarkdown, null, notes));
 
     expect(notes.startsWith(content)).toBe(true);
+    expect(notes).toContain(`${pre}\n</pre>\n\n`);
     expect(html).toContain("<h2>Mục tiêu giải quyết</h2>");
     expect(html).toContain("<h3>Bước 2 · Kết quả</h3>");
     expect(html).toContain("<h2>Đã kiểm chứng bằng Sympy</h2>");

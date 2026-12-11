@@ -69,7 +69,7 @@ export function isolateMathReferences(answer: string, fields: string[]): string[
 export function closeUnfinishedBlock(text: string): string {
   const { children } = markdown.parse(`${text}\n\n#`);
   const lastBlock = children[children.length - 1];
-  if (lastBlock?.type === "html" && /^<pre(?=[\s>]|$)/i.test(lastBlock.value)) return `${text}\n</pre>`;
+  if (lastBlock?.type === "html" && /^ *<pre(?=[\s>]|$)/i.test(lastBlock.value)) return `${text}\n</pre>`;
   if (lastBlock?.type !== "code" && lastBlock?.type !== "math") return text;
 
   const start = lastBlock.position?.start.offset;
