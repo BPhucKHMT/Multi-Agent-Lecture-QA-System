@@ -3,6 +3,7 @@ import MarkdownRenderer from "./MarkdownRenderer";
 import CitationList from "./CitationList";
 import QuizComponent from "./QuizComponent";
 import MathComponent from "./MathComponent";
+import { hasVisibleText } from "../../lib/utils/visibleText";
 import type { ConversationMessage } from "../../store/conversationStore";
 
 type MessageListProps = {
@@ -57,7 +58,7 @@ export default function MessageList({ messages, isLoading = false, streamingStat
           );
         }
 
-        const hasText = Boolean(message.content.trim());
+        const hasText = hasVisibleText(message.content);
         const isWaiting = index === messages.length - 1 && isLoading && !hasText && !message.response;
         if (!hasText && !message.response && !isWaiting) return null;
         const isStreaming = message.isStreaming === true;

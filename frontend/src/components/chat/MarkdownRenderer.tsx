@@ -24,12 +24,14 @@ type MarkdownRendererProps = {
 const CodeBlock = memo(function CodeBlock({ language, value }: { language: string; value: string }) {
   const [copyFeedback, setCopyFeedback] = useState<{
     phase: 'copying' | 'copied' | 'failed';
-    value: string;
+    value?: string;
   }>();
   const copying = copyFeedback?.phase === 'copying';
-  const currentResult = copyFeedback?.value === value ? copyFeedback.phase : undefined;
-  const copied = currentResult === 'copied';
-  const copyFailed = currentResult === 'failed';
+  if (copyFeedback?.value !== undefined && copyFeedback.value !== value) {
+    setCopyFeedback(copying ? { phase: 'copying' } : undefined);
+  }
+  const copied = copyFeedback?.phase === 'copied';
+  const copyFailed = copyFeedback?.phase === 'failed';
 
   useEffect(() => {
     if (copyFeedback?.phase !== 'copied') return;
@@ -47,12 +49,13 @@ const CodeBlock = memo(function CodeBlock({ language, value }: { language: strin
     }
 
     setCopyFeedback({ phase: 'copying', value });
+    let phase: 'copied' | 'failed' = 'copied';
     try {
       await clipboard.writeText(value);
-      setCopyFeedback({ phase: 'copied', value });
     } catch {
-      setCopyFeedback({ phase: 'failed', value });
+      phase = 'failed';
     }
+    setCopyFeedback((pending) => pending?.value === value ? { phase, value } : undefined);
   };
 
   const isOutput = language === 'output';

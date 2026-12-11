@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AUTH_EXPIRED_EVENT } from "../lib/api/client";
 import { streamChat, fetchChatHistory, fetchChatSessions, deleteChatSession, normalizeRagResponse } from "../lib/api/chat";
+import { hasVisibleText } from "../lib/utils/visibleText";
 import { createStreamBuffer } from "./streamBuffer";
 import type { ChatRequest } from "../types/api";
 import type { RagResponse } from "../types/rag";
@@ -53,10 +54,6 @@ type FailedPromptState = {
 
 const ConversationStoreContext = createContext<ConversationStoreValue | null>(null);
 const INTERRUPTED_SESSION_REFRESH_MS = 750;
-
-export function hasVisibleStreamToken(token: string): boolean {
-  return /\S/.test(token);
-}
 
 function withAssistantContent(
   messages: ConversationMessage[],
@@ -295,7 +292,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       let hasRevealedText = false;
       const buffer = createStreamBuffer((text) => {
         if (requestToken !== requestTokenRef.current) return;
-        if (!hasRevealedText && hasVisibleStreamToken(text)) {
+        if (!hasRevealedText && hasVisibleText(text)) {
           hasRevealedText = true;
           setIsLoading(false);
           setStreamingStatus(null);
