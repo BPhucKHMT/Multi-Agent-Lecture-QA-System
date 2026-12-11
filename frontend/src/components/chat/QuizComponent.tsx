@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, Info, ExternalLink, RotateCcw } from "lucide-react";
 import type { QuizQuestion } from "../../types/rag";
 import { stripDirectionalOverrides } from "../../lib/utils/visibleText";
+import { getQuizProgress, retryMissedAnswers } from "./quizProgress";
 
 interface QuizComponentProps {
   questions: QuizQuestion[];
@@ -24,6 +25,13 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [revealedAnswers, setRevealedAnswers] = useState<Record<number, boolean>>({});
   const [lastSubmittedIndex, setLastSubmittedIndex] = useState<number | null>(null);
+  const [retryQuestionIndexes, setRetryQuestionIndexes] = useState<number[]>([]);
+  const firstMissedQuestionRef = useRef<HTMLHeadingElement>(null);
+
+  const { gradableCount, isCompleted, missedQuestionIndexes, score } = getQuizProgress(
+    questions, answers, revealedAnswers,
+  );
+  const canRetryMissed = isCompleted && missedQuestionIndexes.length > 0;
 
   const handleSelect = (qIndex: number, option: string) => {
     if (answers[qIndex]) return;
@@ -45,32 +53,25 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
     setAnswers({});
     setRevealedAnswers({});
     setLastSubmittedIndex(null);
+    setRetryQuestionIndexes([]);
   };
 
-  const gradableQuestions = questions.filter(
-    (question) => question.question_type !== "short_answer" && Boolean(question.correct_answer),
-  );
-  const score = questions.reduce((total, question, questionIndex) => (
-    total + (
-      question.question_type !== "short_answer"
-      && question.correct_answer
-      && answers[questionIndex] === question.correct_answer
-        ? 1
-        : 0
-    )
-  ), 0);
-  const isCompleted = questions.length > 0 && questions.every((question, index) => (
-    question.question_type === "short_answer"
-      ? Boolean(revealedAnswers[index])
-      : Boolean(answers[index])
-  ));
-  const completionSummary = gradableQuestions.length
-    ? `Chính xác ${score}/${gradableQuestions.length} câu trắc nghiệm`
+  const handleRetryMissed = () => {
+    firstMissedQuestionRef.current?.focus();
+    setAnswers(retryMissedAnswers(answers, missedQuestionIndexes));
+    setRetryQuestionIndexes(missedQuestionIndexes);
+    setLastSubmittedIndex(null);
+  };
+
+  const completionSummary = gradableCount
+    ? `Chính xác ${score}/${gradableCount} câu trắc nghiệm`
     : "Đã hoàn thành bộ câu hỏi";
   const lastSubmittedQuestion = lastSubmittedIndex === null ? undefined : questions[lastSubmittedIndex];
   const announcement = lastSubmittedQuestion && lastSubmittedIndex !== null
     ? `Câu ${lastSubmittedIndex + 1}. ${getAnswerFeedback(lastSubmittedQuestion, answers[lastSubmittedIndex])}`
-    : "";
+    : retryQuestionIndexes.length > 0
+      ? `Đã mở lại ${retryQuestionIndexes.length} câu sai.`
+      : "";
 
   return (
     <div className="flex flex-col gap-6 py-2">
@@ -84,7 +85,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
           </div>
           <h3 className="text-[16px] font-bold text-slate-900">Bài kiểm tra kiến thức nhanh</h3>
         </div>
-        {Object.keys(answers).length > 0 && (
+        {(Object.keys(answers).length > 0 || retryQuestionIndexes.length > 0) && (
           <button
             onClick={handleReset}
             className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 transition hover:text-teal-600"
@@ -105,14 +106,32 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
           const isRevealed = questionType === "short_answer"
             ? Boolean(revealedAnswers[qIndex])
             : Boolean(selectedAnswer);
+          const isWaitingForRetry = !isRevealed && retryQuestionIndexes.includes(qIndex);
+          const sourceLink = q.video_url && (
+            <a
+              href={q.video_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/60 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm transition hover:bg-white hover:text-teal-600"
+            >
+              <ExternalLink className="h-3 w-3 text-teal-600" />
+              {q.video_title || "Xem bài giảng"}{q.timestamp && ` tại ${q.timestamp}`}
+            </a>
+          );
 
           return (
             <div key={qIndex} className="group relative">
               <div className="mb-4 flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-600">
+                <span aria-hidden="true" className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-600">
                   {qIndex + 1}
                 </span>
-                <p className="text-[17px] font-extrabold text-slate-900 leading-snug tracking-tight">{q.question}</p>
+                <h4
+                  ref={canRetryMissed && qIndex === missedQuestionIndexes[0] ? firstMissedQuestionRef : undefined}
+                  tabIndex={-1}
+                  className={`rounded-sm text-[17px] font-extrabold text-slate-900 leading-snug tracking-tight ${answerFocusClass}`}
+                >
+                  <span className="sr-only">Câu {qIndex + 1}. </span>{q.question}
+                </h4>
               </div>
 
               {questionType === "short_answer" ? (
@@ -182,7 +201,8 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                 </div>
               )}
 
-              <AnimatePresence>
+              {isWaitingForRetry && sourceLink && <div className="mt-3">{sourceLink}</div>}
+              <AnimatePresence key={isWaitingForRetry ? "retry" : "feedback"}>
                 {isRevealed && (
                   <motion.div
                     initial={{ opacity: 0, height: 0 }}
@@ -219,17 +239,7 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
                           {q.explanation && (
                             <p className="text-[13px] leading-relaxed text-slate-600">{q.explanation}</p>
                           )}
-                          {q.video_url && (
-                            <a
-                              href={q.video_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/60 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm transition hover:bg-white hover:text-teal-600"
-                            >
-                              <ExternalLink className="h-3 w-3 text-teal-600" />
-                              {q.video_title || "Xem bài giảng"}{q.timestamp && ` tại ${q.timestamp}`}
-                            </a>
-                          )}
+                          {sourceLink}
                         </div>
                       </div>
                     </div>
@@ -250,18 +260,30 @@ export default function QuizComponent({ questions }: QuizComponentProps) {
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            className="mt-2 flex items-center justify-between rounded-xl border border-slate-950 bg-slate-900 p-5 text-white shadow-md shadow-slate-900/10"
+            className="mt-2 rounded-xl border border-slate-950 bg-slate-900 p-5 text-white shadow-md shadow-slate-900/10"
           >
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest opacity-70">Kết quả tổng quan</p>
-              <h4 className="text-base font-black">
-                {completionSummary}
-              </h4>
-            </div>
-            {gradableQuestions.length > 0 && (
-              <div className="text-2xl font-black opacity-70">
-                {Math.round((score / gradableQuestions.length) * 100)}%
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest opacity-70">Kết quả tổng quan</p>
+                <h4 className="text-base font-black">
+                  {completionSummary}
+                </h4>
               </div>
+              {gradableCount > 0 && (
+                <div className="text-2xl font-black opacity-70">
+                  {Math.round((score / gradableCount) * 100)}%
+                </div>
+              )}
+            </div>
+            {canRetryMissed && (
+              <button
+                type="button"
+                onClick={handleRetryMissed}
+                className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-teal-100 px-3 py-2 text-sm font-semibold text-teal-950 transition hover:bg-teal-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300 sm:w-auto"
+              >
+                <RotateCcw aria-hidden="true" className="h-4 w-4" />
+                Làm lại câu sai
+              </button>
             )}
           </motion.div>
         )}
