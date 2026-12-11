@@ -1,8 +1,9 @@
-import { BookOpen, LoaderCircle, MessagesSquare } from "lucide-react";
+import { BookOpen, Download, LoaderCircle, MessagesSquare } from "lucide-react";
 import MarkdownRenderer from "./MarkdownRenderer";
 import CitationList from "./CitationList";
 import QuizComponent from "./QuizComponent";
 import MathComponent from "./MathComponent";
+import { downloadStudyNotes } from "../../lib/utils/studyNotes";
 import { hasVisibleText } from "../../lib/utils/visibleText";
 import type { ConversationMessage } from "../../store/conversationStore";
 
@@ -63,6 +64,10 @@ export default function MessageList({ messages, isLoading = false, streamingStat
         if (!hasText && !message.response && !isWaiting) return null;
         const isStreaming = message.isStreaming === true;
 
+        const notesResponse = isStreaming || !hasText || message.response?.type === "error"
+          ? undefined
+          : message.response;
+
         return (
           <div key={message.id} className="min-w-0 space-y-3">
             <p className="flex items-center gap-2 text-sm font-bold">
@@ -92,6 +97,16 @@ export default function MessageList({ messages, isLoading = false, streamingStat
                   />
                 )}
                 {message.response && <CitationList response={message.response} />}
+                {notesResponse && (
+                  <button
+                    type="button"
+                    className="puq-button touch-manipulation"
+                    onClick={() => downloadStudyNotes(message.content, notesResponse)}
+                  >
+                    <Download aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    Tải ghi chú
+                  </button>
+                )}
               </>
             )}
           </div>
