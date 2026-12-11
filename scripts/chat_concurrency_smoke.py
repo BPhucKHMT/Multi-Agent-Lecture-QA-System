@@ -1,32 +1,37 @@
-"""Đo TTFT của các lượt SSE đồng thời qua ASGI, không cần dịch vụ bên ngoài."""
+"""Đo tải chat SSE trên ứng dụng FastAPI thử nghiệm chỉ nghe loopback."""
 
 import argparse
 import asyncio
+from collections import Counter
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import json
 from math import ceil
 from secrets import token_urlsafe
+import socket
+from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from fastapi import FastAPI
 import httpx
-
-from backend.app.core.config import settings
-from backend.app.core.security import create_access_token
-
-# URL này chỉ dùng để khởi tạo engine. Các request dùng session giả.
-with patch.object(settings, "DATABASE_URL", "postgresql:///chat_smoke"):
-    from backend.app import deps
-    from backend.app.api.v1.endpoints import chat
+import uvicorn
+from fastapi import FastAPI
 
 
+CHAT_PATH = "/api/v1/chat/stream"
+QUESTION = "Câu hỏi thử nghiệm"
+ANSWER_PARTS = ("Câu trả lời", " thử nghiệm")
+ANSWER = "".join(ANSWER_PARTS)
 DB_MS = 10
 REDIS_MS = 5
 MODEL_MS = 75
-ANSWER = "Câu trả lời thử nghiệm"
+TOKEN_GAP_MS = 25
+REQUEST_TIMEOUT = 10
+SERVER_TIMEOUT = 5
 
 
 def after_delay(ms, value=None):
@@ -34,18 +39,31 @@ def after_delay(ms, value=None):
     return value
 
 
-def build_app(user, session):
+def build_app(users, sessions, redis):
+    from backend.app import deps
+    from backend.app.api.v1.endpoints import chat
+
+    records = {deps.User: users, deps.UserSession: sessions}
+
     def new_db():
-        # Mỗi request dùng một session, với độ trễ riêng cho từng lần I/O.
+        # Phiên giả riêng cho từng request, với bảng tài khoản và phiên chỉ đọc.
         db = Mock()
-        rows = {deps.User: user, deps.UserSession: session}
 
         def query(model):
             result = Mock()
             result.filter.return_value = result
             result.order_by.return_value = result
             result.limit.return_value = result
-            result.first.side_effect = lambda: after_delay(DB_MS, rows[model])
+            result.with_for_update.return_value = result
+            if model in records:
+                def lookup(expression):
+                    row = records[model].get(expression.right.value)
+                    result.first.side_effect = lambda: after_delay(DB_MS, row)
+                    return result
+
+                result.filter.side_effect = lookup
+            else:
+                result.first.side_effect = lambda: after_delay(DB_MS)
             result.all.side_effect = lambda: after_delay(DB_MS, [])
             return result
 
@@ -53,96 +71,277 @@ def build_app(user, session):
         db.rollback.side_effect = db.commit.side_effect = lambda: after_delay(DB_MS)
         yield db
 
-    redis = SimpleNamespace(
-        exists=lambda _key: after_delay(REDIS_MS, 0),
-        eval=lambda *_args: after_delay(REDIS_MS, 1),
+    def redis_call(operation, *args):
+        after_delay(REDIS_MS)
+        return operation(*args)
+
+    text_redis = SimpleNamespace(
+        exists=partial(redis_call, redis.exists),
+        eval=partial(redis_call, redis.eval),
     )
     app = FastAPI()
     app.include_router(chat.router, prefix="/api/v1")
     app.dependency_overrides.update({
         deps.get_db: new_db,
-        deps.get_redis_dep: lambda: redis,
+        deps.get_redis_dep: lambda: text_redis,
         chat.get_redis_binary: lambda: None,
     })
     return app
 
 
 async def model_events(_state, **_kwargs):
-    await asyncio.sleep(MODEL_MS / 1000)
-    yield {"event": "on_chat_model_stream", "tags": ["final_answer"], "data": {"chunk": ANSWER}}
+    yield {"event": "on_chain_start", "metadata": {"langgraph_node": "supervisor"}}
+    for delay, part in zip((MODEL_MS, TOKEN_GAP_MS), ANSWER_PARTS):
+        await asyncio.sleep(delay / 1000)
+        yield {"event": "on_chat_model_stream", "tags": ["final_answer"], "data": {"chunk": part}}
     yield {
         "event": "on_chain_end", "metadata": {"langgraph_node": "direct"},
         "data": {"output": {"response": {"type": "direct", "text": ANSWER}}},
     }
 
 
-async def measure_stream(app, token):
-    first_ms = None
-
-    async def timed_app(scope, receive, send):
-        async def timed_send(message):
-            nonlocal first_ms
-            body = message.get("body", b"")
-            # ASGITransport gom toàn bộ body, nên đo ở thời điểm ASGI gửi token.
-            if first_ms is None and body.startswith(b'data: {'):
-                event = json.loads(body[6:])
-                if event["type"] == "token" and event["content"].strip():
-                    first_ms = (perf_counter() - started) * 1000
-            await send(message)
-
-        await app(scope, receive, timed_send)
-
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=timed_app), base_url="http://test") as client:
-        started = perf_counter()
-        response = await client.post(
-            "/api/v1/chat/stream",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"conversation_id": str(uuid4()), "turn_id": str(uuid4()), "user_message": "Câu hỏi thử nghiệm"},
-        )
-        done_ms = (perf_counter() - started) * 1000
-    response.raise_for_status()
-    frames = [line[6:] for line in response.text.splitlines() if line.startswith("data: ")]
-    if (first_ms is None or len(frames) < 3 or frames[-1] != "[DONE]"
-            or json.loads(frames[-2]).get("response", {}).get("text") != ANSWER):
-        raise RuntimeError("Luồng SSE không hoàn tất.")
-    return {"ttft_ms": round(first_ms, 2), "done_ms": round(done_ms, 2)}
+@dataclass
+class StreamResult:
+    http_status: int | None = None
+    outcome: str = "invalid_sse"
+    first_text_ms: float | None = None
+    completion_ms: float | None = None
 
 
-async def run(concurrency, rounds):
-    user = SimpleNamespace(id=uuid4(), email="smoke@example.invalid", is_active=True)
-    session = SimpleNamespace(user_id=user.id, revoked_at=None, expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
-    app = build_app(user, session)
-    service = chat.chat_service
-    with (
-        patch.object(settings, "JWT_SECRET", token_urlsafe(48)),
-        patch.object(settings, "JWT_ALGORITHM", "HS256"),
-        patch.object(service, "workflow", SimpleNamespace(astream_events=model_events)),
-        patch.object(service, "get_langfuse_client", return_value=None),
-    ):
-        token = create_access_token(user.email, sid=uuid4())
-        await asyncio.gather(*(measure_stream(app, token) for _ in range(concurrency)))
-        batches = []
-        for _ in range(rounds):
-            batches.append(await asyncio.gather(*(measure_stream(app, token) for _ in range(concurrency))))
-    samples = [sample for batch in batches for sample in batch]
-    rank = ceil(len(samples) * 0.95) - 1
+async def read_sse(response, result, started, conversation_id):
+    data_lines = []
+    tokens = []
+    metadata = False
+    server_error = False
+    done = False
+
+    async for line in response.aiter_lines():
+        if line.startswith(":"):
+            continue
+        if line:
+            if not line.startswith("data:"):
+                return "invalid_sse"
+            data_lines.append(line[5:].removeprefix(" "))
+            continue
+        if not data_lines:
+            continue
+
+        data = "\n".join(data_lines)
+        data_lines.clear()
+        if done:
+            return "invalid_sse"
+        if data == "[DONE]":
+            done = True
+            continue
+        if metadata or server_error:
+            return "invalid_sse"
+
+        event = json.loads(data)
+        if not isinstance(event, dict):
+            return "invalid_sse"
+        kind = event.get("type")
+        if kind == "token":
+            content = event.get("content")
+            if not isinstance(content, str):
+                return "invalid_sse"
+            if result.first_text_ms is None and content.strip():
+                result.first_text_ms = (perf_counter() - started) * 1000
+            tokens.append(content)
+        elif kind == "metadata":
+            answer = event.get("response")
+            if (
+                event.get("conversation_id") != conversation_id
+                or not isinstance(answer, dict)
+                or answer.get("type") != "direct"
+                or answer.get("text") != ANSWER
+            ):
+                return "invalid_sse"
+            metadata = True
+        elif kind == "error":
+            server_error = True
+        elif kind not in {"status", "context"}:
+            return "invalid_sse"
+
+    if server_error:
+        return "sse_error"
+    if data_lines or not (metadata and done):
+        return "incomplete_sse"
+    if "".join(tokens) != ANSWER:
+        return "invalid_sse"
+    return "success"
+
+
+async def measure_stream(client, token, conversation_id, turn_id):
+    result = StreamResult()
+    started = perf_counter()
+    try:
+        async with asyncio.timeout(REQUEST_TIMEOUT), client.stream(
+            "POST",
+            CHAT_PATH,
+            headers={"Authorization": f"Bearer {token}"} if token else {},
+            json={"conversation_id": conversation_id, "turn_id": turn_id, "user_message": QUESTION},
+        ) as response:
+            result.http_status = response.status_code
+            content_type = response.headers.get("content-type", "").partition(";")[0]
+            if not response.is_success:
+                result.outcome = "http_error"
+            elif content_type.lower() == "text/event-stream":
+                result.outcome = await read_sse(response, result, started, conversation_id)
+        if result.outcome == "success":
+            result.completion_ms = (perf_counter() - started) * 1000
+    except (TimeoutError, httpx.TimeoutException):
+        result.outcome = "timeout"
+    except httpx.RequestError:
+        result.outcome = "transport_error"
+    except json.JSONDecodeError:
+        result.outcome = "invalid_sse"
+    return result
+
+
+def percentiles(samples):
+    samples = sorted(samples)
+
+    def rank(fraction):
+        return round(samples[ceil(len(samples) * fraction) - 1], 2) if samples else None
+
+    return {"samples": len(samples), "p50": rank(0.5), "p95": rank(0.95)}
+
+
+def summarize(results, elapsed):
+    outcomes = Counter(result.outcome for result in results)
+    http_status = Counter(result.http_status for result in results if result.http_status is not None)
     return {
-        "concurrency": concurrency, "db_ms": DB_MS, "redis_ms": REDIS_MS, "model_ms": MODEL_MS,
-        "ttft_p95_ms": sorted(sample["ttft_ms"] for sample in samples)[rank],
-        "done_p95_ms": sorted(sample["done_ms"] for sample in samples)[rank],
-        "batches": batches,
+        "requests": len(results),
+        "http_status": dict(sorted(http_status.items())),
+        "no_http_response": len(results) - sum(http_status.values()),
+        "outcomes": dict(sorted(outcomes.items())),
+        "elapsed_seconds": round(elapsed, 3),
+        "successful_per_second": round(outcomes["success"] / elapsed, 2),
+        "first_text_ms": percentiles(
+            result.first_text_ms for result in results if result.first_text_ms is not None
+        ),
+        "completion_ms": percentiles(
+            result.completion_ms for result in results if result.completion_ms is not None
+        ),
     }
+
+
+@asynccontextmanager
+async def serve_loopback(app):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(
+            app, http="h11", lifespan="off", access_log=False, log_level="warning",
+            timeout_graceful_shutdown=3,
+        ))
+        runner = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(SERVER_TIMEOUT):
+                while not server.started:
+                    if runner.done():
+                        await runner
+                        raise RuntimeError("Máy chủ loopback đã dừng khi khởi động.")
+                    await asyncio.sleep(0.01)
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(runner, timeout=SERVER_TIMEOUT)
+
+
+async def run(levels, rounds):
+    from fakeredis import FakeRedis
+
+    from backend.app.api.v1.endpoints import chat
+    from backend.app.core.security import create_access_token
+
+    users, sessions = {}, {}
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    async def batch(clients):
+        requests = []
+        for client in clients:
+            email = f"{uuid4()}@example.invalid"
+            user = SimpleNamespace(id=uuid4(), email=email, is_active=True)
+            sid = str(uuid4())
+            users[email] = user
+            sessions[sid] = SimpleNamespace(user_id=user.id, revoked_at=None, expires_at=expires_at)
+            token = create_access_token(email, sid=sid)
+            requests.append(measure_stream(client, token, str(uuid4()), str(uuid4())))
+
+        started = perf_counter()
+        results = await asyncio.gather(*requests)
+        return results, perf_counter() - started
+
+    summaries = []
+    with (
+        FakeRedis(decode_responses=True) as redis,
+        patch.object(chat.chat_service, "get_langfuse_client", return_value=None),
+    ):
+        app = build_app(users, sessions, redis)
+        async with serve_loopback(app) as origin, AsyncExitStack() as stack:
+            # Mỗi vị trí tải dùng một kết nối riêng, tránh tranh chấp pool phía client.
+            clients = [
+                await stack.enter_async_context(httpx.AsyncClient(
+                    base_url=origin, trust_env=False, timeout=REQUEST_TIMEOUT,
+                    limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
+                ))
+                for _ in range(max(levels))
+            ]
+            # Kiểm tra auth và làm nóng một lượt trước khi đo.
+            denied = await measure_stream(clients[0], None, "auth-check", "auth-check")
+            if denied.http_status != 401:
+                raise RuntimeError(f"Kiểm tra xác thực không trả HTTP 401 ({denied.http_status}, {denied.outcome}).")
+            (warmup,), _ = await batch(clients[:1])
+            if warmup.outcome != "success":
+                raise RuntimeError(f"Lượt làm nóng thất bại ({warmup.http_status}, {warmup.outcome}).")
+            for concurrency in levels:
+                results = []
+                elapsed = 0.0
+                for _ in range(rounds):
+                    batch_results, batch_elapsed = await batch(clients[:concurrency])
+                    results.extend(batch_results)
+                    elapsed += batch_elapsed
+                summaries.append({"concurrency": concurrency, **summarize(results, elapsed)})
+    return summaries
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--concurrency", type=int, default=10)
-    parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--concurrency", type=int, choices=range(1, 101), metavar="1..100", nargs="+")
+    parser.add_argument("--rounds", type=int, default=3)
     args = parser.parse_args()
-    if min(args.concurrency, args.rounds) < 1:
-        parser.error("Cần số luồng và số đợt dương.")
-    print(json.dumps(asyncio.run(run(args.concurrency, args.rounds)), indent=2))
+    if args.rounds < 1:
+        parser.error("Cần số đợt dương.")
+
+    # Cô lập cấu hình trước khi import route, kể cả khi có .env hoặc biến môi trường cục bộ.
+    with (
+        TemporaryDirectory(prefix="puq-chat-smoke-") as scratch,
+        patch("dotenv.main.DotEnv.dict", return_value={}),
+        patch.dict("sys.modules", {
+            "src.rag_core.lang_graph_rag": SimpleNamespace(
+                workflow=SimpleNamespace(astream_events=model_events)
+            ),
+        }),
+        patch.dict("os.environ", {
+            "DATABASE_URL": f"sqlite:///{scratch}/unused.sqlite",
+            "REDIS_URL": f"unix://{scratch}/unused.sock",
+            "JWT_SECRET": token_urlsafe(48),
+        }, clear=True),
+    ):
+        summaries = asyncio.run(run(args.concurrency or (1, 50, 100), args.rounds))
+
+    print(json.dumps({
+        "rounds": args.rounds,
+        "request_timeout_seconds": REQUEST_TIMEOUT,
+        "simulated_delays_ms": {
+            "db_operation": DB_MS, "redis_operation": REDIS_MS,
+            "model_first_token": MODEL_MS, "model_next_token": TOKEN_GAP_MS,
+        },
+        "results": summaries,
+    }, indent=2))
+    return int(any(row["outcomes"].get("success") != row["requests"] for row in summaries))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
