@@ -32,3 +32,24 @@ it("renders unfinished display math as source until the math fence closes", () =
   expect(render(partial)).not.toContain('class="katex-display"');
   expect(render(partial + "\n> $$")).toContain('class="katex-display"');
 });
+
+it("keeps bold and inline code stable while their closing delimiter is still streaming", () => {
+  const render = (content: string, isStreaming = true) =>
+    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming={isStreaming} />);
+  const strip = (html: string) => html.replace(/<[^>]+>/g, "");
+
+  const boldPartial = render("Kết luận: **Định lý");
+  expect(boldPartial).toContain("<strong>Định lý</strong>");
+  expect(strip(boldPartial)).not.toContain("**");
+  expect(render("Kết luận: **Định lý Lagrange**")).toContain("<strong>Định lý Lagrange</strong>");
+
+  const codePartial = render("Gọi `np.mean(**x");
+  expect(codePartial).toContain("<code>np.mean(**x</code>");
+  expect(render("Gọi `np.mean(**x)`")).toContain("<code>np.mean(**x)</code>");
+
+  const fenced = render("```python\nprint(2 ** 3, `a`)\n**b");
+  expect(strip(fenced)).toContain("**b");
+  expect(fenced).not.toContain("<strong>");
+  expect(render("Tính 2 ** 3")).toContain("2 ** 3");
+  expect(render("Hoàn tất: **Định lý", false)).toContain("**Định lý");
+});

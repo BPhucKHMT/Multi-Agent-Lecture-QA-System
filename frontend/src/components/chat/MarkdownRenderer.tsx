@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import type { Element, Root } from 'hast';
+import type { Nodes as MdNode, Root as MdRoot } from 'mdast';
 import type { VFile } from 'vfile';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
@@ -169,6 +170,37 @@ function preserveOpenMath() {
   };
 }
 
+function closeOpenInline() {
+  return (tree: MdRoot) => {
+    let block: MdNode | undefined = tree;
+    while (block && 'children' in block && block.type !== 'paragraph' && block.type !== 'heading') {
+      block = block.children.at(-1);
+    }
+    if (block?.type !== 'paragraph' && block?.type !== 'heading') return;
+    const children = block.children;
+    const tail = children.at(-1);
+    if (tail?.type === 'text') {
+      const i = tail.value.lastIndexOf('`');
+      if (i >= 0 && tail.value[i - 1] !== '`') {
+        children.splice(-1, 1,
+          ...(i > 0 ? [{ type: 'text' as const, value: tail.value.slice(0, i) }] : []),
+          { type: 'inlineCode', value: tail.value.slice(i + 1) });
+      }
+    }
+    for (let k = children.length - 1; k >= 0; k--) {
+      const node = children[k];
+      if (node.type !== 'text') continue;
+      const i = [...node.value.matchAll(/\*\*(?=\S|$)/g)].at(-1)?.index;
+      if (i === undefined) continue;
+      const after = node.value.slice(i + 2);
+      children.splice(k, children.length - k,
+        ...(i > 0 ? [{ type: 'text' as const, value: node.value.slice(0, i) }] : []),
+        { type: 'strong', children: [...(after ? [{ type: 'text' as const, value: after }] : []), ...children.slice(k + 1)] });
+      return;
+    }
+  };
+}
+
 const markdownComponents: Components = {
   pre({ node, children, ...props }) {
     const code = node?.children[0];
@@ -252,7 +284,7 @@ export default memo(function MarkdownRenderer({
       prose-table:block prose-table:max-w-full prose-table:overflow-x-auto
       break-words ${className}`}>
       <ReactMarkdown 
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={isStreaming ? [remarkGfm, remarkMath, closeOpenInline] : [remarkGfm, remarkMath]}
         rehypePlugins={isStreaming ? [preserveOpenMath, rehypeKatex] : [rehypeKatex]}
         components={markdownComponents}
       >
