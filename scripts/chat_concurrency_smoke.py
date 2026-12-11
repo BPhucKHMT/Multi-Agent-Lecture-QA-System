@@ -2,15 +2,17 @@
 
 import argparse
 import asyncio
-from collections import Counter
-from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from functools import partial
 import json
-from math import ceil
-from secrets import token_urlsafe
 import socket
+from collections import Counter
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from math import ceil
+from pathlib import Path
+from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 from types import SimpleNamespace
@@ -20,7 +22,6 @@ from uuid import uuid4
 import httpx
 import uvicorn
 from fastapi import FastAPI
-
 
 CHAT_PATH = "/api/v1/chat/stream"
 QUESTION = "Câu hỏi thử nghiệm"
@@ -32,6 +33,7 @@ MODEL_MS = 75
 TOKEN_GAP_MS = 25
 REQUEST_TIMEOUT = 10
 SERVER_TIMEOUT = 5
+DB_SAMPLES = ContextVar("chat_db_samples", default=None)
 
 
 def after_delay(ms, value=None):
@@ -39,7 +41,7 @@ def after_delay(ms, value=None):
     return value
 
 
-def build_app(users, sessions, redis):
+def build_app(users, sessions, redis, *, mock_db):
     from backend.app import deps
     from backend.app.api.v1.endpoints import chat
 
@@ -82,10 +84,11 @@ def build_app(users, sessions, redis):
     app = FastAPI()
     app.include_router(chat.router, prefix="/api/v1")
     app.dependency_overrides.update({
-        deps.get_db: new_db,
         deps.get_redis_dep: lambda: text_redis,
         chat.get_redis_binary: lambda: None,
     })
+    if mock_db:
+        app.dependency_overrides[deps.get_db] = new_db
     return app
 
 
@@ -226,6 +229,66 @@ def summarize(results, elapsed):
     }
 
 
+@contextmanager
+def measure_db_stages(service, pool):
+    run_db = service._run_db
+    stages = {
+        service._load_stream_turn: "history_load",
+        service._save_completed_turn: "history_save",
+    }
+
+    async def timed_run_db(operation, *args):
+        samples = DB_SAMPLES.get()
+        stage = stages.get(operation)
+        if samples is None or stage is None:
+            return await run_db(operation, *args)
+
+        scheduled = perf_counter()
+
+        def timed_operation(*args):
+            started = perf_counter()
+            samples[f"{stage}_schedule_ms"].append((started - scheduled) * 1000)
+            try:
+                return operation(*args)
+            finally:
+                samples[f"{stage}_worker_ms"].append((perf_counter() - started) * 1000)
+
+        return await run_db(timed_operation, *args)
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(service, "_run_db", timed_run_db))
+        if pool is not None:
+            connect = pool.connect
+
+            def timed_checkout():
+                samples = DB_SAMPLES.get()
+                if samples is None:
+                    return connect()
+                started = perf_counter()
+                try:
+                    return connect()
+                finally:
+                    samples["pool_checkout_ms"].append((perf_counter() - started) * 1000)
+
+            stack.enter_context(patch.object(pool, "connect", timed_checkout))
+        yield
+
+
+def seed_postgres(identities, expires_at):
+    from backend.app.db.session import SessionLocal
+    from backend.app.models.user import User, UserSession
+
+    with SessionLocal.begin() as db:
+        db.add_all([
+            UserSession(
+                id=sid, device_id="chat-smoke", refresh_token_hash="0" * 64,
+                token_family_id=sid, expires_at=expires_at,
+                user=User(id=user_id, email=email, username=user_id.hex, password_hash="unused"),
+            )
+            for email, user_id, sid in identities
+        ])
+
+
 @asynccontextmanager
 async def serve_loopback(app):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -249,37 +312,55 @@ async def serve_loopback(app):
             await asyncio.wait_for(runner, timeout=SERVER_TIMEOUT)
 
 
-async def run(levels, rounds):
+async def run(levels, rounds, *, pool=None):
     from fakeredis import FakeRedis
 
     from backend.app.api.v1.endpoints import chat
     from backend.app.core.security import create_access_token
 
     users, sessions = {}, {}
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
+    samples = None
 
     async def batch(clients):
+        identities = []
         requests = []
         for client in clients:
             email = f"{uuid4()}@example.invalid"
-            user = SimpleNamespace(id=uuid4(), email=email, is_active=True)
-            sid = str(uuid4())
-            users[email] = user
-            sessions[sid] = SimpleNamespace(user_id=user.id, revoked_at=None, expires_at=expires_at)
-            token = create_access_token(email, sid=sid)
-            requests.append(measure_stream(client, token, str(uuid4()), str(uuid4())))
+            user_id, sid = uuid4(), uuid4()
+            identities.append((email, user_id, sid))
+            token = create_access_token(email, sid=str(sid))
+            requests.append((client, token, str(uuid4()), str(uuid4())))
+
+        if pool is not None:
+            await asyncio.to_thread(seed_postgres, identities, expires_at)
+        else:
+            for email, user_id, sid in identities:
+                users[email] = SimpleNamespace(id=user_id, email=email, is_active=True)
+                sessions[str(sid)] = SimpleNamespace(
+                    user_id=user_id, revoked_at=None, expires_at=expires_at,
+                )
 
         started = perf_counter()
-        results = await asyncio.gather(*requests)
+        results = await asyncio.gather(*(measure_stream(*request) for request in requests))
         return results, perf_counter() - started
+
+    # Gắn mẫu với request ở đầu ASGI để worker trả muộn vẫn thuộc mức tải ban đầu.
+    async def measured_app(scope, receive, send):
+        marker = DB_SAMPLES.set(samples)
+        try:
+            await app(scope, receive, send)
+        finally:
+            DB_SAMPLES.reset(marker)
 
     summaries = []
     with (
         FakeRedis(decode_responses=True) as redis,
         patch.object(chat.chat_service, "get_langfuse_client", return_value=None),
+        measure_db_stages(chat.chat_service, pool),
     ):
-        app = build_app(users, sessions, redis)
-        async with serve_loopback(app) as origin, AsyncExitStack() as stack:
+        app = build_app(users, sessions, redis, mock_db=pool is None)
+        async with serve_loopback(measured_app) as origin, AsyncExitStack() as stack:
             # Mỗi vị trí tải dùng một kết nối riêng, tránh tranh chấp pool phía client.
             clients = [
                 await stack.enter_async_context(httpx.AsyncClient(
@@ -296,46 +377,85 @@ async def run(levels, rounds):
             if warmup.outcome != "success":
                 raise RuntimeError(f"Lượt làm nóng thất bại ({warmup.http_status}, {warmup.outcome}).")
             for concurrency in levels:
+                samples = {
+                    "history_load_schedule_ms": [], "history_load_worker_ms": [],
+                    "history_save_schedule_ms": [], "history_save_worker_ms": [],
+                }
+                if pool is not None:
+                    samples["pool_checkout_ms"] = []
                 results = []
                 elapsed = 0.0
                 for _ in range(rounds):
                     batch_results, batch_elapsed = await batch(clients[:concurrency])
                     results.extend(batch_results)
                     elapsed += batch_elapsed
-                summaries.append({"concurrency": concurrency, **summarize(results, elapsed)})
+                summaries.append({
+                    "concurrency": concurrency, **summarize(results, elapsed),
+                    **{name: percentiles(values) for name, values in samples.items()},
+                })
     return summaries
+
+
+def run_postgres(levels, rounds):
+    from alembic import command
+    from alembic.config import Config
+
+    from backend.app.db.session import engine
+    from backend.app.models.user import Base
+
+    try:
+        # Khởi tạo bảng như lifespan thật rồi chạy các migration sẵn có.
+        Base.metadata.create_all(engine)
+        command.upgrade(Config(Path(__file__).resolve().parents[1] / "backend/alembic.ini"), "head")
+        return asyncio.run(run(levels, rounds, pool=engine.pool))
+    finally:
+        engine.dispose()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--concurrency", type=int, choices=range(1, 101), metavar="1..100", nargs="+")
     parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--postgres-bin", type=Path, help="Thư mục chứa initdb và pg_ctl.")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("Cần số đợt dương.")
 
-    # Cô lập cấu hình trước khi import route, kể cả khi có .env hoặc biến môi trường cục bộ.
-    with (
-        TemporaryDirectory(prefix="puq-chat-smoke-") as scratch,
-        patch("dotenv.main.DotEnv.dict", return_value={}),
-        patch.dict("sys.modules", {
-            "src.rag_core.lang_graph_rag": SimpleNamespace(
-                workflow=SimpleNamespace(astream_events=model_events)
-            ),
-        }),
-        patch.dict("os.environ", {
-            "DATABASE_URL": f"sqlite:///{scratch}/unused.sqlite",
-            "REDIS_URL": f"unix://{scratch}/unused.sock",
-            "JWT_SECRET": token_urlsafe(48),
-        }, clear=True),
-    ):
-        summaries = asyncio.run(run(args.concurrency or (1, 50, 100), args.rounds))
+    levels = args.concurrency or (1, 50, 100)
+    with TemporaryDirectory(prefix="puq-chat-smoke-") as scratch, ExitStack() as stack:
+        database_url = f"sqlite:///{scratch}/unused.sqlite"
+        if args.postgres_bin is not None:
+            from scripts.temporary_postgres import temporary_postgres
+
+            url = stack.enter_context(temporary_postgres(args.postgres_bin, Path(scratch) / "postgres"))
+            database_url = url.render_as_string(hide_password=False)
+
+        # Cô lập cấu hình trước khi import route, kể cả khi có .env hoặc biến môi trường cục bộ.
+        with (
+            patch("dotenv.main.DotEnv.dict", return_value={}),
+            patch.dict("sys.modules", {
+                "src.rag_core.lang_graph_rag": SimpleNamespace(
+                    workflow=SimpleNamespace(astream_events=model_events)
+                ),
+            }),
+            patch.dict("os.environ", {
+                "DATABASE_URL": database_url,
+                "REDIS_URL": f"unix://{scratch}/unused.sock",
+                "JWT_SECRET": token_urlsafe(48),
+            }, clear=True),
+        ):
+            if args.postgres_bin is not None:
+                summaries = run_postgres(levels, args.rounds)
+            else:
+                summaries = asyncio.run(run(levels, args.rounds))
 
     print(json.dumps({
+        "database": "postgres" if args.postgres_bin is not None else "mock",
         "rounds": args.rounds,
         "request_timeout_seconds": REQUEST_TIMEOUT,
         "simulated_delays_ms": {
-            "db_operation": DB_MS, "redis_operation": REDIS_MS,
+            "db_operation": DB_MS if args.postgres_bin is None else None,
+            "redis_operation": REDIS_MS,
             "model_first_token": MODEL_MS, "model_next_token": TOKEN_GAP_MS,
         },
         "results": summaries,

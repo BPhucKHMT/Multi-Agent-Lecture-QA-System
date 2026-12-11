@@ -149,17 +149,36 @@ có hạn 10 giây.
 
 Uvicorn mở một cổng tạm trên `127.0.0.1` và chạy route thật với xác thực JWT,
 kiểm tra phiên, hạn mức chat, logic đọc/lưu hội thoại và đóng khung SSE thật.
-Các thao tác DB dùng session giả với lịch sử rỗng. Kiểm tra thu hồi token và hạn
-mức dùng FakeRedis chạy Lua trong tiến trình. Luồng sự kiện sinh câu trả lời dùng
-dữ liệu cố định với độ trễ mô phỏng. Semantic cache, tracing, lifespan của ứng
-dụng chính, PostgreSQL, Redis từ xa, LangGraph, truy hồi và nhà cung cấp mô hình
-nằm ngoài phép đo. Kết quả mô tả tải của đường xử lý HTTP/SSE cục bộ với các
-độ trễ đó. Năng lực phục vụ thực tế cần được đo với các phụ thuộc triển khai.
+Cả hai chế độ dùng FakeRedis chạy Lua trong tiến trình với độ trễ 5 ms mỗi
+thao tác. Luồng sinh trả lời phát hai token cố định sau 75 ms và thêm 25 ms.
+Semantic cache, tracing, lifespan của ứng dụng chính, Redis từ xa, LangGraph,
+truy hồi và nhà cung cấp mô hình nằm ngoài phép đo.
+
+Trên Linux, chạy hai lệnh sau bằng tài khoản thường để so sánh ở cùng mức tải.
+`--postgres-bin` trỏ đến thư mục chứa `initdb`, `pg_ctl` và `postgres`. Với
+gói giải nén thủ công, đặt `LD_LIBRARY_PATH` trỏ đến các thư viện đã giải nén.
+
+```bash
+python -m scripts.chat_concurrency_smoke --concurrency 50 100 --rounds 3
+python -m scripts.chat_concurrency_smoke --concurrency 50 100 --rounds 3 \
+  --postgres-bin /usr/lib/postgresql/14/bin
+```
+
+Chế độ mặc định dùng session giả với lịch sử rỗng và độ trễ 10 ms cho mỗi
+thao tác mô phỏng. Chế độ PostgreSQL tạo và dọn một cụm tạm dùng cổng loopback,
+khởi tạo schema của ứng dụng, chạy Alembic lên `head` và dùng pool thật của
+backend (5 kết nối, tối đa 10 kết nối bổ sung, bật kiểm tra trước khi dùng).
+Mỗi lượt bắt đầu với hội thoại mới. Việc tạo tài khoản, phiên và lượt làm nóng
+nằm ngoài thời gian đo. Các con số mô tả tải cục bộ với các fixture trên.
 
 JSON tổng hợp mã HTTP, kết quả SSE, tổng thời gian các đợt đã đo và số lượt
 thành công mỗi giây. p50/p95 của token đầu tiên chỉ tính lượt đã nhận token có
 nội dung. p50/p95 hoàn tất chỉ tính lượt có câu trả lời hợp lệ, metadata đúng hội
 thoại, `[DONE]` và kết thúc HTTP body. Lệnh trả mã khác 0 nếu có lượt thất bại.
+`history_*_schedule_ms` đo từ lúc gọi hàm chuyển công việc sang worker đến khi
+worker bắt đầu. `history_*_worker_ms` đo thời gian thực thi đọc hoặc lưu lịch sử.
+`pool_checkout_ms` có trong chế độ PostgreSQL và đo thời gian lấy kết nối qua
+SQLAlchemy, gồm thời gian chờ pool, kiểm tra kết nối và mở kết nối mới khi cần.
 
 ---
 
