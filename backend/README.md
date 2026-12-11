@@ -43,7 +43,8 @@ backend/
 │   │   └── cache/
 │   │       ├── __init__.py
 │   │       ├── README.md
-│   │       └── semantic.py   # Semantic cache logic (Redis)
+│   │       ├── semantic.py   # Semantic cache logic (Redis)
+│   │       └── shared_answer.py  # Shared first-turn answer cache (Redis)
 │   ├── db/
 │   │   ├── __init__.py
 │   │   ├── README.md
@@ -131,7 +132,9 @@ Tiêu đề và `created_at` lấy từ tin nhắn đầu tiên của mỗi hộ
 người dùng hiện tại không có hội thoại đó. Câu hỏi và câu trả lời của hội thoại
 đã xóa có thể vẫn nằm trong bộ nhớ đệm ngữ nghĩa Redis riêng của tài khoản đến
 khi mục cache hết hạn theo TTL cấu hình (mặc định 24 giờ). Người dùng khác không
-thể truy cập các mục cache này.
+thể truy cập các mục cache này. Câu trả lời của lượt đầu có thể vẫn nằm trong
+[cache dùng chung](app/core/cache/README.md#cache-câu-trả-lời-dùng-chung) và được
+trả cho người dùng khác hỏi cùng câu hỏi; cache này không lưu câu hỏi hay danh tính.
 
 ---
 

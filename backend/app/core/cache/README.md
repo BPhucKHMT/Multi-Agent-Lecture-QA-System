@@ -16,7 +16,8 @@
 
 ```txt
 cache/
-└── semantic.py   # Exact hash + vector search + guard/filter
+├── semantic.py       # Exact hash + vector search + guard/filter
+└── shared_answer.py  # Cache dùng chung cho lượt đầu theo phiên bản corpus
 ```
 
 ---
@@ -35,6 +36,19 @@ nhị phân. Xem [mã đọc và ghi hash](semantic.py) để biết các trư�
 
 Tra cứu exact đọc chính hash được lập chỉ mục cho KNN. Cả hai dùng chung thời
 hạn `SEMANTIC_CACHE_TTL_SECONDS`, tính từ lần ghi gần nhất.
+
+---
+
+## Cache câu trả lời dùng chung
+
+`SHARED_ANSWER_CACHE_ENABLED` (mặc định `false`; Docker Compose đặt `true`) cho
+phép mọi người dùng dùng chung câu trả lời của lượt đầu không có lịch sử. Khóa
+`shared_answer:v1:{sha256([revision, normalized_question])}` có TTL 24 giờ.
+`revision` lấy từ các tệp chunks mà tiến trình API đã nạp khi tạo retriever, nên
+tệp trên đĩa đổi mà API chưa nạp lại thì không có câu trả lời nào được ghi dưới
+phiên bản mới. Chỉ câu trả lời RAG của tutor có nguồn bài giảng và qua bộ lọc
+chất lượng mới được ghi. Cache này được tra trước semantic cache; xem
+[mã nguồn](shared_answer.py).
 
 ---
 
