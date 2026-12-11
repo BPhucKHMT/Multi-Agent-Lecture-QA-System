@@ -250,6 +250,7 @@ Bây giờ bạn có thể truy cập giao diện ứng dụng tại: `http://lo
 - **Math Agent**: dùng SymPy để tính toán rồi trình bày lại bằng LaTeX.
 - **Coding Agent**: sinh, chạy và tự sửa code trong sandbox khi phù hợp.
 - **Quiz bài giảng**: xem [cách làm lại câu sai](README.md#key-features).
+- [Tải ghi chú từ câu trả lời trong Chatspace](README.md#key-features).
 - **Summary Hub**: xem danh sách video và tóm tắt nội dung.
 - **Auth + History**: đăng nhập, lưu session và lịch sử chat trong PostgreSQL.
 - **Redis semantic cache**: cache exact/semantic response để giảm latency và token.
