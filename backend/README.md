@@ -133,6 +133,34 @@ người dùng hiện tại không có hội thoại đó. Câu hỏi và câu t
 khi mục cache hết hạn theo TTL cấu hình (mặc định 24 giờ). Người dùng khác không
 thể truy cập các mục cache này.
 
+### Đo tải chat SSE cục bộ
+
+Từ thư mục gốc, dùng môi trường Python 3.12 đã cài dependencies backend.
+
+```bash
+python -m pip install -r requirements.test.txt
+python -m scripts.chat_concurrency_smoke
+```
+
+Lệnh chạy ba đợt cho mỗi mức 1, 50 và 100 request đồng thời. Mỗi request dùng
+một tài khoản, JWT, phiên đăng nhập và hội thoại riêng. Mỗi vị trí đồng thời có
+client HTTP riêng. Có thể thử nhanh với `--concurrency 1 --rounds 1`. Mỗi request
+có hạn 10 giây.
+
+Uvicorn mở một cổng tạm trên `127.0.0.1` và chạy route thật với xác thực JWT,
+kiểm tra phiên, hạn mức chat, logic đọc/lưu hội thoại và đóng khung SSE thật.
+Các thao tác DB dùng session giả với lịch sử rỗng. Kiểm tra thu hồi token và hạn
+mức dùng FakeRedis chạy Lua trong tiến trình. Luồng sự kiện sinh câu trả lời dùng
+dữ liệu cố định với độ trễ mô phỏng. Semantic cache, tracing, lifespan của ứng
+dụng chính, PostgreSQL, Redis từ xa, LangGraph, truy hồi và nhà cung cấp mô hình
+nằm ngoài phép đo. Kết quả mô tả tải của đường xử lý HTTP/SSE cục bộ với các
+độ trễ đó. Năng lực phục vụ thực tế cần được đo với các phụ thuộc triển khai.
+
+JSON tổng hợp mã HTTP, kết quả SSE, tổng thời gian các đợt đã đo và số lượt
+thành công mỗi giây. p50/p95 của token đầu tiên chỉ tính lượt đã nhận token có
+nội dung. p50/p95 hoàn tất chỉ tính lượt có câu trả lời hợp lệ, metadata đúng hội
+thoại, `[DONE]` và kết thúc HTTP body. Lệnh trả mã khác 0 nếu có lượt thất bại.
+
 ---
 
 ## Chạy backend
