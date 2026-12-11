@@ -23,15 +23,17 @@ type MarkdownRendererProps = {
 
 const CodeBlock = memo(function CodeBlock({ language, value }: { language: string; value: string }) {
   const [copyFeedback, setCopyFeedback] = useState<{
-    phase: 'idle' | 'copying' | 'copied' | 'failed';
-  }>({ phase: 'idle' });
-  const copying = copyFeedback.phase === 'copying';
-  const copied = copyFeedback.phase === 'copied';
-  const copyFailed = copyFeedback.phase === 'failed';
+    phase: 'copying' | 'copied' | 'failed';
+    value: string;
+  }>();
+  const copying = copyFeedback?.phase === 'copying';
+  const currentResult = copyFeedback?.value === value ? copyFeedback.phase : undefined;
+  const copied = currentResult === 'copied';
+  const copyFailed = currentResult === 'failed';
 
   useEffect(() => {
-    if (copyFeedback.phase !== 'copied') return;
-    const timeout = window.setTimeout(() => setCopyFeedback({ phase: 'idle' }), 2000);
+    if (copyFeedback?.phase !== 'copied') return;
+    const timeout = window.setTimeout(() => setCopyFeedback(undefined), 2000);
     return () => window.clearTimeout(timeout);
   }, [copyFeedback]);
 
@@ -40,16 +42,16 @@ const CodeBlock = memo(function CodeBlock({ language, value }: { language: strin
 
     const clipboard = navigator.clipboard;
     if (!clipboard?.writeText) {
-      setCopyFeedback({ phase: 'failed' });
+      setCopyFeedback({ phase: 'failed', value });
       return;
     }
 
-    setCopyFeedback({ phase: 'copying' });
+    setCopyFeedback({ phase: 'copying', value });
     try {
       await clipboard.writeText(value);
-      setCopyFeedback({ phase: 'copied' });
+      setCopyFeedback({ phase: 'copied', value });
     } catch {
-      setCopyFeedback({ phase: 'failed' });
+      setCopyFeedback({ phase: 'failed', value });
     }
   };
 
