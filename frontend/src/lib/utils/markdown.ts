@@ -12,6 +12,7 @@ const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(r
 export function findStudyNoteMarkers(text: string): string[] {
   const markers: string[] = [];
   if (!/\[\d+\]/.test(text)) return markers;
+  const source = text.replace(/^\uFEFF/, "");
   const hasMarkerEscapes = /\\(?:\[|\])|&(?:bsol|lbrack|lsqb|rbrack|rsqb);/.test(text)
     || /&#(?:0{0,5}(?:4[89]|5[0-7]|9[1-3])|[xX]0{0,4}(?:3\d|5[B-Db-d]));/.test(text);
 
@@ -23,7 +24,7 @@ export function findStudyNoteMarkers(text: string): string[] {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     const prose = start !== undefined && end !== undefined
-      ? text.slice(start, end)
+      ? source.slice(start, end)
       : hasMarkerEscapes ? "" : node.value;
     for (const [, marker] of prose.matchAll(/(?<!\\)(?:\\\\)*(\[\d+\])/g)) {
       markers.push(marker);
@@ -73,6 +74,7 @@ export function closeUnfinishedBlock(text: string): string {
   if (lastBlock?.type !== "code" && lastBlock?.type !== "math") return text;
 
   const start = lastBlock.position?.start.offset;
-  const fence = start === undefined ? undefined : /^(?:`{3,}|~{3,}|\${2,})/.exec(text.slice(start))?.[0];
+  const source = text.replace(/^\uFEFF/, "");
+  const fence = start === undefined ? undefined : /^(?:`{3,}|~{3,}|\${2,})/.exec(source.slice(start))?.[0];
   return fence ? `${text}\n${fence}` : text;
 }

@@ -28,6 +28,14 @@ describe("buildStudyNotes", () => {
     );
   });
 
+  it("keeps the leading BOM and exports a citation at the end of the answer", () => {
+    const content = "\uFEFFXem [0]";
+    const notes = buildStudyNotes(content, response);
+
+    expect(notes.startsWith(content)).toBe(true);
+    expect(notes).toContain("## Nguồn tham khảo\n\n- [\\[0\\]");
+  });
+
   it.each(["Chào bạn!", "```python\nrows[0]\n```", "`rows[0]`", "Chỉ có [2]."])("exports %s without an empty references section", (content) => {
     expect(buildStudyNotes(content, { ...response, type: "coding" })).toBe(content);
   });
@@ -48,6 +56,21 @@ describe("buildStudyNotes", () => {
     const content = "Xem [0].\n\n```python\nrows[1]\n````";
 
     expect(buildStudyNotes(content, response)).toContain(`${content}\n\n## Nguồn tham khảo`);
+  });
+
+  it("closes an unfinished fence after a leading BOM before adding Math sections", () => {
+    const content = "\uFEFF```python\nrows[0]";
+    const notes = buildStudyNotes(content, {
+      ...response,
+      type: "math",
+      math_data: {
+        goal: "Giải phương trình",
+        steps: [],
+        verification: { status: "success", details: "Đúng" },
+      },
+    });
+
+    expect(notes.startsWith(content + "\n```\n\n## Mục tiêu giải quyết")).toBe(true);
   });
 
   it.each([
