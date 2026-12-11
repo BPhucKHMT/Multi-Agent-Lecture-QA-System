@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import type { Element, Root } from 'hast';
-import type { Nodes as MdNode, Root as MdRoot } from 'mdast';
+import type { Nodes as MdNode, Root as MdRoot, Text as MdText } from 'mdast';
 import type { VFile } from 'vfile';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
@@ -173,8 +173,17 @@ function preserveOpenMath() {
 function closeOpenInline() {
   return (tree: MdRoot, file: VFile) => {
     const source = String(file);
-    const literal = (node: MdNode) =>
-      node.type === 'text' && source.slice(node.position?.start.offset, node.position?.end.offset) === node.value;
+    const literalDelimiterOffset = (value: string, index: number, end: number | undefined) => {
+      if (end === undefined) return;
+      // Phần trước dấu mở có thể chứa ký tự đã được bộ phân tích giải mã.
+      const suffix = value.slice(index);
+      const start = end - suffix.length;
+      if (start < 0 || source.slice(start, end) !== suffix) return;
+
+      let backslashes = 0;
+      while (source[start - backslashes - 1] === '\\') backslashes++;
+      if (backslashes % 2 === 0) return start;
+    };
     let block: MdNode | undefined = tree;
     while (block && 'children' in block && block.type !== 'paragraph' && block.type !== 'heading') {
       block = block.children.at(-1);
@@ -182,19 +191,26 @@ function closeOpenInline() {
     if (block?.type !== 'paragraph' && block?.type !== 'heading') return;
     const children = block.children;
     const tail = children.at(-1);
-    if (tail?.type === 'text' && literal(tail)) {
+    let codePrefix: MdText | undefined;
+    let codeOffset: number | undefined;
+    if (tail?.type === 'text') {
       const i = tail.value.lastIndexOf('`');
       if (i >= 0 && tail.value[i - 1] !== '`') {
-        children.splice(-1, 1,
-          ...(i > 0 ? [{ type: 'text' as const, value: tail.value.slice(0, i) }] : []),
-          { type: 'inlineCode', value: tail.value.slice(i + 1) });
+        codeOffset = literalDelimiterOffset(tail.value, i, tail.position?.end.offset);
+        if (codeOffset !== undefined) {
+          if (i > 0) codePrefix = { type: 'text', value: tail.value.slice(0, i) };
+          children.splice(-1, 1,
+            ...(codePrefix ? [codePrefix] : []),
+            { type: 'inlineCode', value: tail.value.slice(i + 1) });
+        }
       }
     }
     for (let k = children.length - 1; k >= 0; k--) {
       const node = children[k];
-      if (node.type !== 'text' || !literal(node)) continue;
+      if (node.type !== 'text') continue;
       const i = [...node.value.matchAll(/(?<![\p{L}\p{N}*])\*\*(?![\s*])/gu)].at(-1)?.index;
-      if (i === undefined) continue;
+      const end = node === codePrefix ? codeOffset : node.position?.end.offset;
+      if (i === undefined || literalDelimiterOffset(node.value, i, end) === undefined) continue;
       const after = node.value.slice(i + 2);
       children.splice(k, children.length - k,
         ...(i > 0 ? [{ type: 'text' as const, value: node.value.slice(0, i) }] : []),

@@ -58,3 +58,13 @@ it("keeps bold and inline code stable while their closing delimiter is still str
   }
   expect(render("Ta có x**2 và **đúng")).toContain("x**2 và <strong>đúng</strong>");
 });
+
+it.each([
+  ["Kết luận: **Dùng `np", "<strong>Dùng <code>np</code></strong>"],
+  ["Giá 5\\$ và **Định lý", "Giá 5$ và <strong>Định lý</strong>"],
+  ["A &amp; **B", "A &amp; <strong>B</strong>"],
+])("keeps an opening delimiter stable in %s", (content, expected) => {
+  const html = renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming />);
+
+  expect(html).toContain(expected);
+});
