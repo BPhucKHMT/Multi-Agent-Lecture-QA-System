@@ -292,7 +292,7 @@ final_project/
 │   │   │   └── sidebar/ # ConversationSidebar
 │   │   ├── lib/        # API clients, utilities
 │   │   │   ├── api/    # client, chat (SSE), videos
-│   │   │   └── utils/  # citation, timestamp formatting
+│   │   │   └── utils/
 │   │   ├── pages/      # Gateway, Login, Register, Workspace
 │   │   ├── store/      # React Context state management
 │   │   ├── styles/     # Global CSS/Tailwind
