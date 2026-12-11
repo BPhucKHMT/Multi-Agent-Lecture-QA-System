@@ -30,7 +30,7 @@ it("renders unfinished display math as source until the math fence closes", () =
   expect(render(partial)).toContain(String.raw`\frac{1}{x}</code>`);
   expect(render(partial)).toContain('class="katex"');
   expect(render(partial)).not.toContain('class="katex-display"');
-  expect(render(partial + "\n> $$")).toContain('class="katex-display"');
+  expect(render(partial + "\n> $$\n")).toContain('class="katex-display"');
 });
 
 it("keeps bold and inline code stable while their closing delimiter is still streaming", () => {
@@ -69,15 +69,49 @@ it.each([
   expect(html).toContain(expected);
 });
 
+it("keeps pending bold and code stable across a paragraph line break", () => {
+  const render = (content: string) =>
+    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming />);
+
+  expect(render("**Bước 1")).toContain("<strong>Bước 1</strong>");
+  expect(render("**Bước 1\nlàm tiếp")).toContain("<strong>Bước 1\nlàm tiếp</strong>");
+  expect(render("**Bước 1\nlàm tiếp**")).toContain("<strong>Bước 1\nlàm tiếp</strong>");
+  expect(render("Gọi `np")).toContain("<code>np</code>");
+  expect(render("Gọi `np\n.mean()")).toContain("<code>np .mean()</code>");
+  expect(render("Gọi `np\n.mean()`")).toContain("<code>np .mean()</code>");
+});
+
+it.each(["metadata", "context"])("keeps a parsed citation from %s beside a literal backtick", (source) => {
+  const text = "Ký hiệu ` được gọi là backtick.";
+  const url = "https://example.test/video";
+  const props = source === "metadata"
+    ? { response: normalizeRagResponse({ type: "rag", text, video_url: [url] }) }
+    : { tempContext: [{ video_url: url }] };
+  const render = (content: string) =>
+    renderToStaticMarkup(<MarkdownRenderer content={content} {...props} isStreaming />);
+
+  expect(render(text)).toContain(text);
+  expect(render(text + " Nguồn [0].")).toContain(
+    text + ' Nguồn <a href="https://example.test/video" target="_blank" rel="noreferrer">[0]</a>.',
+  );
+});
+
 it.each([
-  ["Dùng `__init__", "`", "Dùng <code>__init__</code>"],
   ["Dùng ``a `b", "``", "Dùng <code>a `b</code>"],
-  ["Dùng ``a `b` c", "``", "Dùng <code>a `b` c</code>"],
   ["**dấu \\* sao", "**", "<strong>dấu * sao</strong>"],
-  ["> Mã\n> **Dùng `__init__", "`**", "<strong>Dùng <code>__init__</code></strong>"],
 ])("renders the same inline content before and after closing %s", (partial, closing, expected) => {
   expect(renderToStaticMarkup(<MarkdownRenderer content={partial} isStreaming />)).toContain(expected);
   expect(renderToStaticMarkup(<MarkdownRenderer content={partial + closing} />)).toContain(expected);
+});
+
+it.each([
+  ["Dùng `__init__", "`", "Dùng <code>__init__</code>"],
+  ["Dùng ``a `b` c", "``", "Dùng <code>a `b` c</code>"],
+  ["> Mã\n> **Dùng `__init__", "`**", "<strong>Dùng <code>__init__</code></strong>"],
+])("preserves parsed siblings until the delimiter closes in %s", (partial, closing, expected) => {
+  expect(renderToStaticMarkup(<MarkdownRenderer content={partial} isStreaming />))
+    .toBe(renderToStaticMarkup(<MarkdownRenderer content={partial} />));
+  expect(renderToStaticMarkup(<MarkdownRenderer content={partial + closing} isStreaming />)).toContain(expected);
 });
 
 it.each([
@@ -102,10 +136,34 @@ it.each([
     const partial = `${opening}\nx+1\n${falseClose}`;
     expect(render(partial)).toContain("<pre><code>x+1\n");
     expect(render(partial + "\n+2")).toContain("<pre><code>x+1\n");
-    expect(render(`${partial}\n${fence}`)).toBe(render(`${partial}\n${fence}`, false));
+    const complete = `${partial}\n${fence}\n`;
+    expect(render(complete)).toBe(render(complete, false));
   }
 
   const nested = `- > ${opening}\n  > x+1`;
   expect(render(nested)).toContain("<pre><code>x+1");
-  expect(render(`${nested}\n  > ${fence}`)).toContain('class="katex-display"');
+  expect(render(`${nested}\n  > ${fence}\n`)).toContain('class="katex-display"');
+});
+
+it.each([
+  ["$$", "$$"],
+  ["```math", "```"],
+  ["~~~math", "~~~"],
+])("waits for the closing line or container to settle for %s", (opening, fence) => {
+  const render = (content: string, isStreaming = true) =>
+    renderToStaticMarkup(<MarkdownRenderer content={content} isStreaming={isStreaming} />);
+  const pending = opening + "\nx+1\n" + fence;
+  expect(render(pending)).toContain("<pre><code>x+1");
+  expect(render(pending + "+2")).toContain("<pre><code>x+1");
+  expect(render(pending + "\r\n")).toContain('class="katex-display"');
+  expect(render(pending, false)).toContain('class="katex-display"');
+
+  const quoted = "> " + opening + "\n> x+1";
+  expect(render(quoted + "\n")).toContain("<pre><code>x+1");
+  expect(render(quoted + "\n> ")).toContain("<pre><code>x+1");
+  expect(render(quoted + "\n\n")).toContain('class="katex-display"');
+  expect(render(quoted + "\n\nTiếp theo.")).toContain('class="katex-display"');
+  const listed = "- " + opening + "\n  x+1";
+  expect(render(listed + "\n\n")).toContain("<pre><code>x+1");
+  expect(render(listed + "\n- Tiếp theo.")).toContain('class="katex-display"');
 });

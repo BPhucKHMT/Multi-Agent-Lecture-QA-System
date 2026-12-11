@@ -3,9 +3,10 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import type { Nodes as MdNode, Root as MdRoot, Text as MdText } from 'mdast';
+import type { Nodes as MdNode, Root as MdRoot } from 'mdast';
 import type { Handle } from 'mdast-util-from-markdown';
 import { decodeString } from 'micromark-util-decode-string';
+import type {} from 'remark-parse';
 import type { Processor } from 'unified';
 import type { VFile } from 'vfile';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -148,95 +149,77 @@ const CodeBlock = memo(function CodeBlock({ language, value }: { language: strin
   );
 });
 
+function lastBlock(tree: MdRoot) {
+  let block: MdNode | undefined = tree;
+  while (block && 'children' in block && block.type !== 'paragraph' && block.type !== 'heading') {
+    block = block.children.at(-1);
+  }
+  return block;
+}
+
 function preserveOpenMath(this: Processor) {
-  const openFences = new Set<Extract<MdNode, { type: 'code' | 'math' }>>();
+  const closedFences = new WeakSet<MdNode>();
   const trackFence: Handle = function () {
-    const top = this.stack.at(-1);
-    const node = top?.type === 'fragment' ? this.stack.at(-2) : top;
-    if (node?.type !== 'code' && node?.type !== 'math') return;
-    if (node === top) openFences.add(node);
-    else openFences.delete(node);
+    if (this.stack.at(-1)?.type !== 'fragment') return;
+    const node = this.stack.at(-2);
+    if (node?.type === 'code' || node?.type === 'math') closedFences.add(node);
   };
   const data = this.data();
   (data.fromMarkdownExtensions ??= []).push({
     enter: { mathFlowFence: trackFence, codeFencedFence: trackFence },
   });
 
-  return () => {
-    for (const node of openFences) {
-      if (node.type === 'code') {
-        if (node.lang?.split(/\s+/, 1)[0] === 'math') node.lang = null;
-      } else {
-        const code = node.data?.hChildren?.[0];
-        if (code?.type === 'element') delete code.properties.className;
-      }
+  return (tree: MdRoot) => {
+    const node = lastBlock(tree);
+    if (node?.type !== 'code' && node?.type !== 'math') return;
+    if (!node.position || !tree.position) return;
+    const linesAfter = tree.position.end.line - node.position.end.line;
+    if (linesAfter >= (closedFences.has(node) ? 1 : 2)) return;
+
+    if (node.type === 'code') {
+      if (node.lang?.split(/\s+/, 1)[0] === 'math') node.lang = null;
+    } else {
+      const code = node.data?.hChildren?.[0];
+      if (code?.type === 'element') delete code.properties.className;
     }
-    openFences.clear();
   };
 }
 
 function closeOpenInline() {
   return (tree: MdRoot, file: VFile) => {
-    const source = String(file);
-    let block: MdNode | undefined = tree;
-    while (block && 'children' in block && block.type !== 'paragraph' && block.type !== 'heading') {
-      block = block.children.at(-1);
-    }
+    const block = lastBlock(tree);
     if (block?.type !== 'paragraph' && block?.type !== 'heading') return;
     const children = block.children;
-    const end = children.at(-1)?.position?.end;
-    if (end?.offset === undefined) return;
-    const endOffset = end.offset;
-    const trailing = /^([\t ]*)(?:\r\n?|\n)?$/.exec(source.slice(endOffset));
+    const tail = children.at(-1);
+    if (tail?.type !== 'text') return;
+    const start = tail.position?.start.offset;
+    const end = tail.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    const source = String(file);
+    const trailing = /^([\t ]*)(?:\r\n?|\n)?$/.exec(source.slice(end));
     if (!trailing || (block.type === 'heading' && trailing[0] !== trailing[1])) return;
-    const lineStart = endOffset - end.column + 1;
 
-    let bold: { index: number; node: MdText; start: number; end: number } | undefined;
-    scan: for (const [index, node] of children.entries()) {
-      if (node.type !== 'text') continue;
-      const from = node.position?.start.offset;
-      const to = node.position?.end.offset;
-      if (from === undefined || to === undefined || to <= lineStart) continue;
-      const start = Math.max(from, lineStart);
+    const raw = source.slice(start, end);
+    const code = /(?<![\\`])`+(?=[^\s`])/.exec(raw);
+    const strong = /(?<![\\\p{L}\p{N}*])\*\*(?=[^\s*])/u.exec(raw);
+    const bold = strong && (!code || strong.index < code.index) ? strong : null;
+    const opener = bold ?? code;
+    if (!opener) return;
+    const suffix = decodeString(raw.slice(opener.index));
+    if (!tail.value.endsWith(suffix)) return;
 
-      for (const match of source.slice(start, to).matchAll(/\\[\\`*]|`+|(?<![\p{L}\p{N}*])\*\*/gu)) {
-        const delimiter = match[0];
-        if (delimiter[0] === '\\') continue;
-        const offset = start + match.index;
-        const body = offset + delimiter.length;
-        if (body >= endOffset || (delimiter === '**' && /[\s*]/.test(source[body]))) continue;
-
-        if (delimiter === '**') {
-          bold = { index, node, start: offset, end: to };
-          continue;
-        }
-
-        const suffix = decodeString(source.slice(offset, to));
-        if (!node.value.endsWith(suffix)) return;
-        node.value = node.value.slice(0, node.value.length - suffix.length);
-        delete node.position;
-        if (bold?.node === node) bold.end = offset;
-
-        let value = source.slice(body, endOffset + trailing[1].length);
-        if (value.startsWith(' ') && value.endsWith(' ') && /[^ ]/.test(value)) {
-          value = value.slice(1, -1);
-        }
-        children.splice(index, children.length - index,
-          ...(node.value ? [node] : []),
-          { type: 'inlineCode', value });
-        break scan;
-      }
-    }
-
-    if (!bold) return;
-    const { index, node, start, end: boldEnd } = bold;
-    const suffix = decodeString(source.slice(start, boldEnd));
-    if (!node.value.endsWith(suffix)) return;
-    const prefix = node.value.slice(0, node.value.length - suffix.length);
-    const after = suffix.slice(2);
-    children.splice(index, children.length - index,
+    const prefix = tail.value.slice(0, -suffix.length);
+    const boldText = bold && decodeString(raw.slice(bold.index + 2, code?.index));
+    const preview = [
+      ...(boldText ? [{ type: 'text' as const, value: boldText }] : []),
+      ...(code ? [{
+        type: 'inlineCode' as const,
+        value: (raw.slice(code.index + code[0].length) + trailing[1]).replace(/\r\n?|\n/g, ' '),
+      }] : []),
+    ];
+    children.splice(-1, 1,
       ...(prefix ? [{ type: 'text' as const, value: prefix }] : []),
-      { type: 'strong', children: [...(after ? [{ type: 'text' as const, value: after }] : []), ...children.slice(index + 1)] });
+      ...(bold ? [{ type: 'strong' as const, children: preview }] : preview));
   };
 }
 
