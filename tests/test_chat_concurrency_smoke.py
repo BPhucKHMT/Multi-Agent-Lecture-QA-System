@@ -1,10 +1,13 @@
 import asyncio
+import json
+import os
+import subprocess
+import sys
 
 import httpx
 import pytest
 
 from scripts import chat_concurrency_smoke as smoke
-
 
 TOKEN = f'data: {{"type":"token","content":"{smoke.ANSWER}"}}\r\n\r\n'.encode()
 METADATA = (
@@ -77,3 +80,53 @@ def test_request_deadline_applies_after_http_headers(monkeypatch):
 
 def test_percentiles_use_nearest_rank():
     assert smoke.percentiles(list(range(1, 21))) == {"samples": 20, "p50": 10, "p95": 19}
+
+
+def run_benchmark(*args):
+    return subprocess.run(
+        [sys.executable, "-m", "scripts.chat_concurrency_smoke",
+         "--concurrency", "2", "--rounds", "1", *args],
+        check=False, capture_output=True, text=True, timeout=45,
+    )
+
+
+@pytest.mark.parametrize("mode", ["mock", "postgres"])
+def test_loopback_benchmark_reports_database_and_worker_samples(mode, monkeypatch, tmp_path):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("DATABASE_URL", "invalid-benchmark-must-ignore")
+    args = []
+    if mode == "postgres":
+        bin_dir = os.environ.get("PUQ_TEST_POSTGRES_BIN")
+        if not bin_dir:
+            pytest.skip("Cần PUQ_TEST_POSTGRES_BIN để chạy PostgreSQL tạm")
+        args = ["--postgres-bin", bin_dir]
+
+    result = run_benchmark(*args)
+    assert result.returncode == 0, result.stderr
+    assert list(tmp_path.iterdir()) == []
+    report = json.loads(result.stdout)
+    assert report["database"] == mode
+    assert report["simulated_delays_ms"]["db_operation"] == (10 if mode == "mock" else None)
+    row, = report["results"]
+    assert row["http_status"] == {"200": 2}
+    assert row["outcomes"] == {"success": 2}
+    for metric in (
+        "first_text_ms", "completion_ms",
+        "history_load_schedule_ms", "history_load_worker_ms",
+        "history_save_schedule_ms", "history_save_worker_ms",
+    ):
+        assert row[metric]["samples"] == 2
+        assert 0 <= row[metric]["p50"] <= row[metric]["p95"]
+    if mode == "postgres":
+        assert row["pool_checkout_ms"]["samples"] == 8
+    else:
+        assert "pool_checkout_ms" not in row
+
+
+def test_postgres_start_failure_does_not_run_mock(monkeypatch, tmp_path):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    result = run_benchmark("--postgres-bin", str(tmp_path))
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "initdb" in result.stderr
+    assert list(tmp_path.iterdir()) == []
