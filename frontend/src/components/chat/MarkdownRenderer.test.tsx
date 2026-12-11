@@ -52,4 +52,9 @@ it("keeps bold and inline code stable while their closing delimiter is still str
   expect(fenced).not.toContain("<strong>");
   expect(render("Tính 2 ** 3")).toContain("2 ** 3");
   expect(render("Hoàn tất: **Định lý", false)).toContain("**Định lý");
+
+  for (const literalTail of ["Ta có x**2 và **đúng** rồi", "Ta có \\*\\*x", "Ta có ***x", "Ta có \\`x"]) {
+    expect(render(literalTail)).toBe(render(literalTail, false));
+  }
+  expect(render("Ta có x**2 và **đúng")).toContain("x**2 và <strong>đúng</strong>");
 });

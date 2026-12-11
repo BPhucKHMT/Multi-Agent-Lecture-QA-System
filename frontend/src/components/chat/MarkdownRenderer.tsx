@@ -171,7 +171,10 @@ function preserveOpenMath() {
 }
 
 function closeOpenInline() {
-  return (tree: MdRoot) => {
+  return (tree: MdRoot, file: VFile) => {
+    const source = String(file);
+    const literal = (node: MdNode) =>
+      node.type === 'text' && source.slice(node.position?.start.offset, node.position?.end.offset) === node.value;
     let block: MdNode | undefined = tree;
     while (block && 'children' in block && block.type !== 'paragraph' && block.type !== 'heading') {
       block = block.children.at(-1);
@@ -179,7 +182,7 @@ function closeOpenInline() {
     if (block?.type !== 'paragraph' && block?.type !== 'heading') return;
     const children = block.children;
     const tail = children.at(-1);
-    if (tail?.type === 'text') {
+    if (tail?.type === 'text' && literal(tail)) {
       const i = tail.value.lastIndexOf('`');
       if (i >= 0 && tail.value[i - 1] !== '`') {
         children.splice(-1, 1,
@@ -189,8 +192,8 @@ function closeOpenInline() {
     }
     for (let k = children.length - 1; k >= 0; k--) {
       const node = children[k];
-      if (node.type !== 'text') continue;
-      const i = [...node.value.matchAll(/\*\*(?=\S|$)/g)].at(-1)?.index;
+      if (node.type !== 'text' || !literal(node)) continue;
+      const i = [...node.value.matchAll(/(?<![\p{L}\p{N}*])\*\*(?![\s*])/gu)].at(-1)?.index;
       if (i === undefined) continue;
       const after = node.value.slice(i + 2);
       children.splice(k, children.length - k,
