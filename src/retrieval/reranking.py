@@ -1,16 +1,16 @@
-"""Reranker cross-encoder đa backend: OpenVINO INT8 / ONNX Runtime INT8 (CPU) và TensorRT/ONNX CUDA (GPU).
+"""Multi-backend cross-encoder reranker: OpenVINO INT8 / ONNX Runtime INT8 (CPU) and TensorRT/ONNX CUDA (GPU).
 
-Suy luận reranker là bước tốn CPU nhất trong RAG (benchmark 2026-09-28:
+Reranker inference is the most CPU-intensive step in RAG (2026-09-28 benchmark:
 PyTorch CPU ~52s/query, OpenVINO INT8 ~1.9s/query, ONNX INT8 ~0.66s p50).
-Module này thay thế loader PyTorch đơn thuần bằng factory `load_reranker`
-chọn backend theo biến môi trường và tự fallback khi backend lỗi:
+This module provides the `load_reranker` factory that selects a backend from
+environment variables and falls back automatically when a backend fails:
 
 - CPU: OpenVINO INT8 -> ONNX Runtime CPU INT8 -> PyTorch CPU.
-- GPU NVIDIA: TensorRT/ONNX CUDA -> PyTorch CUDA FP16/BF16.
-- Bypass: `reranker_model: none` giữ nguyên hành vi lọc BAD_HINTS cũ.
+- NVIDIA GPU: TensorRT/ONNX CUDA -> PyTorch CUDA FP16/BF16.
+- Bypass: `reranker_model: none` keeps the legacy BAD_HINTS filtering behavior.
 
-Hợp đồng dùng chung: `score_pairs(query, texts) -> list[float]` và
-`rerank(docs, query, top_k)`; metadata không đổi cho caller.
+Shared contract: `score_pairs(query, texts) -> list[float]` and
+`rerank(docs, query, top_k)`; caller metadata is preserved unchanged.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ DEFAULT_MODEL_DIR = Path(
     "artifacts/models/jina-reranker-v2-base-multilingual-9cfeff2"
 )
 DEFAULT_BATCH_SIZE = 8
+# Keep Vietnamese YouTube outro phrases because the lecture transcript corpus remains Vietnamese.
 BAD_HINTS = ("Cảm ơn các bạn đã xem", "đăng ký kênh", "subscribe", "like và share")
 LOWER_BAD_HINTS = tuple(hint.lower() for hint in BAD_HINTS)
 ScoreBatch = Callable[[str, List[str]], List[float]]
@@ -49,8 +50,8 @@ def _read_reranker_model_name() -> str | None:
         pipeline_config = config.get("pipeline", {}) or {}
         model_name = pipeline_config.get("reranker_model")
         return str(model_name) if model_name else None
-    except Exception as error:  # noqa: BLE001 - config tuỳ chọn
-        logger.warning("Không đọc được config.yaml, dùng default reranker: %s", error)
+    except Exception as error:  # noqa: BLE001 - optional config
+        logger.warning("Unable to read config.yaml, using default reranker: %s", error)
         return None
 
 
@@ -76,7 +77,7 @@ def _artifact_paths(model_dir: Path | None = None) -> tuple[Path, Path] | None:
 def _onnx_artifact(model_dir: Path) -> Path:
     artifacts = _artifact_paths(model_dir)
     if artifacts is None:
-        raise FileNotFoundError(f"Thiếu ONNX INT8/tokenizer tại {model_dir}")
+        raise FileNotFoundError(f"Missing ONNX INT8/tokenizer at {model_dir}")
     return artifacts[1]
 
 
@@ -85,15 +86,15 @@ def _resolve_device(device: str | None = None) -> str:
     if requested in {"", "auto"}:
         return "cuda" if torch.cuda.is_available() else "cpu"
     if requested not in {"cpu", "cuda"}:
-        raise ValueError(f"RAG_DEVICE không hợp lệ: {requested}")
+        raise ValueError(f"Invalid RAG_DEVICE: {requested}")
     if requested == "cuda" and not torch.cuda.is_available():
-        logger.warning("CUDA không khả dụng; dùng CPU cho reranker.")
+        logger.warning("CUDA unavailable; using CPU for reranker.")
         return "cpu"
     return requested
 
 
 def resolve_backend(device: str | None = None) -> str:
-    """Chọn backend từ cấu hình, sau đó theo thiết bị runtime."""
+    """Select backend from config, then fall back to runtime device."""
     explicit = os.getenv("RAG_BACKEND", "auto").strip().lower()
     if explicit not in {"", "auto"}:
         return explicit
@@ -182,7 +183,7 @@ def _build_onnx(
         else "CPUExecutionProvider"
     )
     if provider not in ort.get_available_providers():
-        raise RuntimeError(f"ONNX Runtime thiếu provider {provider}")
+        raise RuntimeError(f"ONNX Runtime is missing provider {provider}")
     options = ort.SessionOptions()
     options.intra_op_num_threads = 0
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -269,7 +270,7 @@ def _build_tensorrt(
     max_length: int,
     _device: str | None = None,
 ) -> "CrossEncoderReranker":
-    """ONNX Runtime với TensorRT EP; CUDA EP xử lý subgraph chưa hỗ trợ."""
+    """ONNX Runtime with TensorRT EP; CUDA EP handles unsupported subgraphs."""
     import onnxruntime as ort
 
     available_providers = set(ort.get_available_providers())
@@ -277,7 +278,7 @@ def _build_tensorrt(
     missing = required_providers - available_providers
     if missing:
         raise RuntimeError(
-            f"ONNX Runtime thiếu provider GPU: {', '.join(sorted(missing))}"
+            f"ONNX Runtime is missing GPU providers: {', '.join(sorted(missing))}"
         )
     onnx_path = _onnx_artifact(model_dir)
     cache_path = Path(os.getenv("RAG_TRT_CACHE_DIR", "artifacts/trt-cache"))
@@ -320,7 +321,7 @@ def _build_tensorrt(
     )
 
 class CrossEncoderReranker:
-    """Adapter reranker dùng chung hợp đồng `score_pairs` cho mọi backend."""
+    """Reranker adapter implementing the shared `score_pairs` contract across backends."""
 
     def __init__(
         self,
@@ -330,7 +331,7 @@ class CrossEncoderReranker:
         batch_size: int = DEFAULT_BATCH_SIZE,
     ):
         if batch_size < 1:
-            raise ValueError("batch_size phải lớn hơn 0")
+            raise ValueError("batch_size must be greater than 0")
         self.backend = backend
         self.model_dir = model_dir
         self.model_name = str(model_dir)
@@ -346,14 +347,14 @@ class CrossEncoderReranker:
             batch_scores = self._score_batch(query, batch)
             if len(batch_scores) != len(batch):
                 raise ValueError(
-                    f"Reranker backend {self.backend} trả {len(batch_scores)} "
-                    f"scores cho {len(batch)} documents"
+                    f"Reranker backend {self.backend} returned {len(batch_scores)} "
+                    f"scores for {len(batch)} documents"
                 )
             for score in batch_scores:
                 value = float(score)
                 if not math.isfinite(value):
                     raise ValueError(
-                        f"Reranker backend {self.backend} trả score không hữu hạn"
+                        f"Reranker backend {self.backend} returned a non-finite score"
                     )
                 scores.append(value)
         return scores
@@ -375,7 +376,7 @@ class CrossEncoderReranker:
 
 
 class BypassReranker:
-    """Chế độ tắt reranker: chỉ lọc BAD_HINTS theo thứ tự retrieval ban đầu."""
+    """Reranker bypass mode: filters BAD_HINTS while preserving retrieval order."""
 
     backend = "none"
 
@@ -402,15 +403,15 @@ def load_reranker(
     max_length: int = 256,
     allow_fallback: bool = True,
 ):
-    """Tạo reranker theo backend đã chọn và fallback trong cùng nhóm thiết bị."""
+    """Build a reranker for the selected backend with same-device-family fallback."""
     resolved_model = _resolve_model_name(model_name)
     selected = (backend or resolve_backend(device)).strip().lower()
     if resolved_model == "none" or selected == "none":
         return BypassReranker()
     if selected not in {*CPU_BACKEND_ORDER, *GPU_BACKEND_ORDER}:
-        raise ValueError(f"RAG_BACKEND không hợp lệ: {selected}")
+        raise ValueError(f"Invalid RAG_BACKEND: {selected}")
     if max_length < 1:
-        raise ValueError("max_length phải lớn hơn 0")
+        raise ValueError("max_length must be greater than 0")
 
     runtime_device = _resolve_device(device)
     configured_dir: Path | None = None
@@ -452,7 +453,7 @@ def load_reranker(
             model_source = torch_source
         elif local_model_dir is None:
             artifact_source = configured_dir or resolved_model
-            errors.append(f"{candidate}: thiếu artifacts tại {artifact_source}")
+            errors.append(f"{candidate}: missing artifacts at {artifact_source}")
             continue
         else:
             model_source = local_model_dir
@@ -462,14 +463,14 @@ def load_reranker(
                 max_length,
                 runtime_device,
             )
-            logger.info("Reranker backend=%s đã sẵn sàng.", built.backend)
+            logger.info("Reranker backend=%s is ready.", built.backend)
             return built
-        except Exception as error:  # noqa: BLE001 - fallback có chủ đích
+        except Exception as error:  # noqa: BLE001 - intentional fallback
             errors.append(f"{candidate}: {error}")
             logger.warning(
-                "Backend %s lỗi, thử backend kế tiếp: %s",
+                "Backend %s failed, trying next backend: %s",
                 candidate,
                 error,
             )
 
-    raise RuntimeError(f"Không build được backend nào cho reranker: {errors}")
+    raise RuntimeError(f"Failed to build any reranker backend: {errors}")

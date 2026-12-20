@@ -32,7 +32,7 @@ def register(
     body: RegisterRequest,
     db: Session = Depends(get_db),
 ):
-    """Đăng ký tài khoản mới."""
+    """Register a new account."""
     user = auth_service.register_user(db, body.email, body.username, body.password)
     return user
 
@@ -44,7 +44,7 @@ def login(
     db: Session = Depends(get_db),
     redis_client: redis.Redis = Depends(get_redis),
 ):
-    """Đăng nhập — trả về Access Token và Refresh Token."""
+    """Log in — returns an Access Token and a Refresh Token."""
     access_token, refresh_token = auth_service.login_user(
         db=db,
         redis_client=redis_client,
@@ -63,7 +63,7 @@ def refresh(
     db: Session = Depends(get_db),
     redis_client: redis.Redis = Depends(get_redis),
 ):
-    """Xoay vòng Refresh Token — JWT Rotation với Reuse Detection."""
+    """Rotate Refresh Token — JWT rotation with reuse detection."""
     access_token, refresh_token = auth_service.rotate_refresh_token(
         db=db,
         redis_client=redis_client,
@@ -79,7 +79,7 @@ def logout(
     redis_client: redis.Redis = Depends(get_redis),
     token: str = Depends(oauth2_scheme),
 ):
-    """Đăng xuất — blacklist Access Token hiện tại."""
+    """Log out — blacklist the current Access Token."""
     payload = decode_token(token)
     session_id = payload.get("sid")
     auth_service.logout_user(
@@ -93,5 +93,5 @@ def logout(
 
 @router.get("/me", response_model=UserResponse)
 def me(current_user: User = Depends(get_current_user)):
-    """Lấy thông tin user hiện tại."""
+    """Return the current authenticated user's info."""
     return current_user

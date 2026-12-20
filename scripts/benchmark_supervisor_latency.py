@@ -1,4 +1,4 @@
-"""Đo thời gian phân loại Supervisor bằng Jev và GPT-6 Luna."""
+"""Measure Supervisor classification latency with Jev and GPT-6 Luna."""
 import argparse
 import asyncio
 import os
@@ -12,16 +12,16 @@ from typing import Any, Optional
 
 
 SAMPLE_QUESTIONS = [
-    ("Toán học", "Tính đạo hàm của f(x)=x^3-3x tại x=2.", "MathSolver"),
-    ("Toán học", "Giải phương trình 2x + 7 = 19.", "MathSolver"),
-    ("Lý thuyết AI", "Giải thích Multi-Head Attention trong Transformer bằng ví dụ.", "AskTutor"),
-    ("Lý thuyết AI", "CNN khác RNN thế nào khi xử lý dữ liệu tuần tự?", "AskTutor"),
-    ("Lập trình", "Viết hàm Python tìm kiếm nhị phân trên danh sách tăng dần.", "CodeAssistant"),
-    ("Lập trình", "Sửa lỗi chỉ số trong vòng lặp Python: for i in range(len(items)+1): print(items[i])", "CodeAssistant"),
-    ("Tạo Quiz", "Tạo 3 câu trắc nghiệm về QuickSort, mỗi câu có 4 lựa chọn và đáp án.", "GenerateQuiz"),
-    ("Tạo Quiz", "Tạo 2 câu hỏi đúng/sai về đệ quy, không cần giải thích.", "GenerateQuiz"),
-    ("Chào hỏi", "Xin chào, hôm nay bạn thế nào?", "AskGeneral"),
-    ("Xã giao", "Cảm ơn bạn đã giúp tôi. Chúc bạn buổi tối vui vẻ!", "AskGeneral"),
+    ("Math", "Compute the derivative of f(x)=x^3-3x at x=2.", "MathSolver"),
+    ("Math", "Solve the equation 2x + 7 = 19.", "MathSolver"),
+    ("AI Theory", "Explain Multi-Head Attention in Transformers with an example.", "AskTutor"),
+    ("AI Theory", "How does CNN differ from RNN on sequential data?", "AskTutor"),
+    ("Coding", "Write a Python function for binary search on a sorted list.", "CodeAssistant"),
+    ("Coding", "Fix the index error in this Python loop: for i in range(len(items)+1): print(items[i])", "CodeAssistant"),
+    ("Quiz", "Create 3 multiple-choice questions on QuickSort with 4 options each and answers.", "GenerateQuiz"),
+    ("Quiz", "Create 2 true/false questions about recursion without explanations.", "GenerateQuiz"),
+    ("Greeting", "Hello, how are you today?", "AskGeneral"),
+    ("Small Talk", "Thank you for your help. Have a great evening!", "AskGeneral"),
 ]
 
 RouteDecision = dict[str, Any]
@@ -183,7 +183,7 @@ async def run_benchmark(
                 if model == "Jev" and last_jev_started is not None:
                     delay = jev_interval_seconds - (perf_counter() - last_jev_started)
                     if delay > 0:
-                        print(f"Chờ {delay:.1f}s để giãn cách request Jev.")
+                        print(f"Waiting {delay:.1f}s to space out Jev requests.")
                         await asyncio.sleep(delay)
                 if model == "Jev":
                     last_jev_started = perf_counter()
@@ -196,22 +196,22 @@ async def run_benchmark(
                     classifiers[model],
                 )
                 measurements.append(measurement)
-                expected = f", mong đợi {expected_route}" if expected_route else ""
+                expected = f", expected {expected_route}" if expected_route else ""
                 if measurement.error_type:
                     print(
-                        f"[{category}, lượt {repetition + 1}] {model}: "
-                        f"LỖI {measurement.error_type} "
-                        f"({measurement.elapsed_seconds:.3f} giây){expected}"
+                        f"[{category}, run {repetition + 1}] {model}: "
+                        f"ERROR {measurement.error_type} "
+                        f"({measurement.elapsed_seconds:.3f}s){expected}"
                     )
                 else:
                     match = (
-                        "khớp"
+                        "match"
                         if expected_route is None or measurement.route == expected_route
-                        else "không khớp"
+                        else "mismatch"
                     )
                     print(
-                        f"[{category}, lượt {repetition + 1}] {model}: "
-                        f"{measurement.route} ({measurement.elapsed_seconds:.3f} giây)"
+                        f"[{category}, run {repetition + 1}] {model}: "
+                        f"{measurement.route} ({measurement.elapsed_seconds:.3f}s)"
                         f"{expected}; {match}"
                     )
     return measurements
@@ -222,7 +222,7 @@ def print_summary(
     jev_model: str,
     luna_model: str,
 ) -> None:
-    print("\n=== Thống kê latency phía client (API + mạng + parse route) ===")
+    print("\n=== Client-side latency statistics (API + network + route parse) ===")
     for label in ("Jev", "GPT-6 Luna"):
         model_measurements = [
             item for item in measurements if item.model == label
@@ -231,7 +231,7 @@ def print_summary(
         summary = summarize_latencies(samples)
         model_name = jev_model if label == "Jev" else luna_model
         if summary is None:
-            print(f"{label} ({model_name}): không có lần gọi thành công")
+            print(f"{label} ({model_name}): no successful calls")
         else:
             print(
                 f"{label} ({model_name}): "
@@ -245,8 +245,8 @@ def print_summary(
         if expected_count:
             correct, evaluated = route_match_counts(model_measurements)
             print(
-                f"  Route đúng: {correct}/{evaluated} kết quả; "
-                f"gọi thành công {evaluated}/{expected_count}"
+                f"  Correct routes: {correct}/{evaluated} results; "
+                f"successful calls {evaluated}/{expected_count}"
             )
 
     jev_samples = [
@@ -263,50 +263,50 @@ def print_summary(
     delta = paired_mean_delta(jev_samples, luna_samples)
     if delta is None:
         print(
-            "Chênh lệch ghép cặp (GPT-6 Luna − Jev): "
-            f"không có cặp thành công (n=0/{total_pairs})."
+            "Paired delta (GPT-6 Luna − Jev): "
+            f"no successful pairs (n=0/{total_pairs})."
         )
         return
 
     rounded_delta = round(delta, 3)
     if rounded_delta > 0:
-        comparison = "GPT-6 Luna chậm hơn"
+        comparison = "GPT-6 Luna slower"
     elif rounded_delta < 0:
-        comparison = "GPT-6 Luna nhanh hơn"
+        comparison = "GPT-6 Luna faster"
     else:
-        comparison = "thời gian trung bình gần bằng nhau"
+        comparison = "nearly equal average latency"
     print(
-        f"Chênh lệch ghép cặp (GPT-6 Luna − Jev): "
-        f"{delta:+.3f} giây ({comparison}; n={paired_count}/{total_pairs} cặp)."
+        f"Paired delta (GPT-6 Luna − Jev): "
+        f"{delta:+.3f}s ({comparison}; n={paired_count}/{total_pairs} pairs)."
     )
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="So sánh thời gian classify của Supervisor dùng Jev và GPT-6 Luna."
+        description="Compare Supervisor classification latency between Jev and GPT-6 Luna."
     )
     parser.add_argument(
         "--runs",
         type=int,
         default=1,
-        help="Số lượt chạy mỗi câu hỏi (mặc định: 1).",
+        help="Number of runs per question (default: 1).",
     )
     parser.add_argument(
         "--jev-interval-seconds",
         type=float,
         default=15.0,
-        help="Khoảng tối thiểu giữa các request Jev; thời gian chờ không tính vào latency.",
+        help="Minimum interval between Jev requests; wait time is excluded from latency.",
     )
     parser.add_argument(
         "query",
         nargs="*",
-        help="Câu hỏi tùy chọn; bỏ trống để chạy mười câu mẫu.",
+        help="Optional query; leave empty to run the ten sample questions.",
     )
     args = parser.parse_args(argv)
     if args.runs < 1:
-        parser.error("--runs phải lớn hơn hoặc bằng 1")
+        parser.error("--runs must be >= 1")
     if args.jev_interval_seconds < 0:
-        parser.error("--jev-interval-seconds không được âm")
+        parser.error("--jev-interval-seconds must be non-negative")
     return args
 
 
@@ -323,7 +323,7 @@ async def main(args: argparse.Namespace) -> int:
         if not os.getenv(name, "").strip()
     ]
     if missing_keys:
-        print("Thiếu cấu hình API key: " + ", ".join(missing_keys))
+        print("Missing API key configuration: " + ", ".join(missing_keys))
         return 2
 
     from src.generation.jev_router import (
@@ -345,19 +345,19 @@ async def main(args: argparse.Namespace) -> int:
         return await classify_luna(query, supervisor_prompt, supervisor_llm)
 
     query_text = " ".join(args.query).strip()
-    questions = [("Tùy chọn", query_text, None)] if query_text else SAMPLE_QUESTIONS
+    questions = [("Custom", query_text, None)] if query_text else SAMPLE_QUESTIONS
     if not query_text and args.query:
-        print("Câu hỏi truyền vào đang trống; dùng mười câu mẫu.")
+        print("Provided query is empty; using the ten sample questions.")
 
     jev_model = JEV_MODEL
     luna_model = os.getenv(
         "OPENAI_SUPERVISOR_MODEL",
         os.getenv("OPENAI_MODEL", "gpt-6-luna"),
     ).strip()
-    print(f"Mô hình Jev: {jev_model}")
-    print(f"Mô hình Luna: {luna_model or 'gpt-6-luna'}")
-    print(f"Số câu: {len(questions)}; số lượt/câu: {args.runs}\n")
-    print(f"Khoảng giữa các request Jev: {args.jev_interval_seconds:.1f}s (ngoài thời gian đo)\n")
+    print(f"Jev model: {jev_model}")
+    print(f"Luna model: {luna_model or 'gpt-6-luna'}")
+    print(f"Questions: {len(questions)}; runs/question: {args.runs}\n")
+    print(f"Jev request interval: {args.jev_interval_seconds:.1f}s (excluded from timing)\n")
 
     open_jev_http_client()
     try:

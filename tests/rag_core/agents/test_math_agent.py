@@ -26,13 +26,13 @@ class _FakeLLM:
 
 
 def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
-    generated_text = "Bài giải được tạo từ kết quả kiểm chứng."
+    generated_text = "Solution generated from verification output."
     generated_data = {
         "text": generated_text,
-        "goal": "Tính diện tích hình tròn",
+        "goal": "Compute the area of a circle",
         "steps": [
-            {"title": "Công thức", "content": r"\pi r^2"},
-            {"title": "Kết luận", "content": "Diện tích là $25$."},
+            {"title": "Formula", "content": r"\pi r^2"},
+            {"title": "Conclusion", "content": "The area is $25$."},
         ],
     }
     model_output = f"```json\n{json.dumps(generated_data, ensure_ascii=False)}\n```"
@@ -41,7 +41,7 @@ def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
     result = asyncio.run(
         math_agent.generate_derivation(
             {
-                "query": "Tính diện tích hình tròn",
+                "query": "Compute the area of a circle",
                 "is_success": True,
                 "math_result": "area = 25\nradius = 5",
             }
@@ -52,10 +52,10 @@ def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
     assert response["text"] == generated_text
     assert response["type"] == "math"
     assert response["math_data"] == {
-        "goal": "Tính diện tích hình tròn",
+        "goal": "Compute the area of a circle",
         "steps": [
-            {"title": "Công thức", "content": r"$$\pi r^2$$"},
-            {"title": "Kết luận", "content": "Diện tích là $25$."},
+            {"title": "Formula", "content": r"$$\pi r^2$$"},
+            {"title": "Conclusion", "content": "The area is $25$."},
         ],
         "verification": {
             "status": "success",
@@ -75,23 +75,23 @@ def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
 
 @pytest.mark.parametrize("model_output", [
     "not valid JSON",
-    '{"text": "Lời giải", "goal": {"invalid": true}, "steps": [{"title": "Bước 1", "content": "Nội dung"}]}',
-    '{"text": "Lời giải", "goal": "Mục tiêu", "steps": [{"title": {"invalid": true}, "content": "Nội dung"}]}',
-    '{"text": "Lời giải", "goal": "Mục tiêu", "steps": [{"title": "Bước 1", "content": {"invalid": true}}]}',
+    '{"text": "Solution", "goal": {"invalid": true}, "steps": [{"title": "Step 1", "content": "Content"}]}',
+    '{"text": "Solution", "goal": "Goal", "steps": [{"title": {"invalid": true}, "content": "Content"}]}',
+    '{"text": "Solution", "goal": "Goal", "steps": [{"title": "Step 1", "content": {"invalid": true}}]}',
 ])
 def test_generate_derivation_rejects_invalid_model_output(monkeypatch, model_output):
     monkeypatch.setattr(math_agent, "get_llm", lambda: _FakeLLM(model_output))
 
     with pytest.raises(ValueError):
-        asyncio.run(math_agent.generate_derivation({"query": "Giải phương trình x + 1 = 2"}))
+        asyncio.run(math_agent.generate_derivation({"query": "Solve equation x + 1 = 2"}))
 
 
 def test_generate_derivation_sanitizes_undefined_verification_result(monkeypatch):
     generated_data = {
-        "text": "Lời giải không phụ thuộc vào kết quả kiểm chứng.",
-        "goal": "Kiểm tra biểu thức",
+        "text": "Solution independent of verification result.",
+        "goal": "Check expression",
         "steps": [
-            {"title": "Phân tích", "content": "Đối chiếu các điều kiện của bài toán."},
+            {"title": "Analysis", "content": "Check the problem constraints."},
         ],
     }
     monkeypatch.setattr(
@@ -103,7 +103,7 @@ def test_generate_derivation_sanitizes_undefined_verification_result(monkeypatch
     result = asyncio.run(
         math_agent.generate_derivation(
             {
-                "query": "Kiểm tra biểu thức",
+                "query": "Check expression",
                 "is_success": False,
                 "math_result": "undefined",
             }
@@ -112,5 +112,5 @@ def test_generate_derivation_sanitizes_undefined_verification_result(monkeypatch
 
     verification = result["response"]["math_data"]["verification"]
     assert verification["status"] == "warning"
-    assert verification["details"] == "Kiểm chứng tự động chưa trả kết quả hợp lệ."
+    assert verification["details"] == "Automated verification did not return a valid result."
     assert "undefined" not in verification["details"].lower()

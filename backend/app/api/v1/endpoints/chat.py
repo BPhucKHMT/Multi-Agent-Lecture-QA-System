@@ -17,14 +17,14 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 @router.post("/stream")
 async def chat_stream(
-    current_user: User = Depends(get_current_user), # Bạn cần login để lấy token
+    current_user: User = Depends(get_current_user), # Login required to obtain a token
     db: Session = Depends(get_db),
     redis_client: redis.Redis = Depends(get_redis_binary),
     body: ChatRequest = Depends(limit_chat_rate),
 ):
     """
-    Endpoint streaming hội thoại AI (SSE).
-    Yêu cầu: Access Token hợp lệ.
+    AI conversation streaming endpoint (SSE).
+    Requires: valid Access Token.
     """
     session_id = body.conversation_id or str(uuid.uuid4())
     
@@ -52,7 +52,7 @@ def get_history(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lấy lịch sử hội thoại của user hiện tại."""
+    """Fetch chat history for the current user."""
     history = chat_service.get_chat_history(db, current_user.id, session_id)
     return history
 
@@ -62,7 +62,7 @@ def get_sessions(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lấy danh sách các phiên hội thoại của user hiện tại."""
+    """List chat sessions for the current user."""
     sessions = chat_service.get_chat_sessions(db, current_user.id)
     return sessions
 
@@ -73,7 +73,7 @@ def delete_session(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Xóa toàn bộ tin nhắn trong một hội thoại của user hiện tại."""
+    """Delete all messages in a conversation for the current user."""
     if not chat_service.delete_chat_session(db, current_user.id, session_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy hội thoại.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

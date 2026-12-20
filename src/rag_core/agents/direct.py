@@ -1,8 +1,8 @@
-"""Direct Agent cho câu hỏi xã giao hoặc câu hỏi không cần truy hồi.
+"""Direct Agent for casual conversation or requests that do not require retrieval.
 
-Agent này là nhánh nhẹ nhất của LangGraph workflow. Nó không gọi retrieval,
-không tạo citation và chỉ dùng LLM để trả lời tự nhiên bằng tiếng Việt cho các
-trường hợp chào hỏi, hỏi khả năng chatbot hoặc tương tác chung.
+This is the lightest branch in the LangGraph workflow. It does not invoke
+retrieval or emit citations; it simply uses the LLM to reply naturally in
+English for greetings, capability questions, or general interactions.
 """
 
 from langchain_core.messages import HumanMessage
@@ -12,81 +12,66 @@ from src.generation.llm_model import get_llm
 from src.rag_core.state import State
 from src.rag_core.utils import _extract_tool_args_from_state
 
-# Từ khóa liên quan đến Giao tiếp (Greeting)
+# Keywords related to casual conversation / greetings
 CHITCHAT_PATTERNS = (
     # ===== GREETING =====
-    "xin chào", "chào", "hello", "hi", "hey", "alo", "ê",
-    "chào bạn", "chào bot", "hey bot", "hi bot",
+    "hello", "hi", "hey",
+    "hey bot", "hi bot", "hello bot",
     "good morning", "good afternoon", "good evening",
     "morning", "yo", "sup", "what's up", "wassup",
-    "chào buổi sáng", "chào buổi chiều", "chào buổi tối",
 
     # ===== FAREWELL =====
-    "tạm biệt", "bye", "goodbye", "see you", "see ya",
-    "hẹn gặp lại", "bai", "bb", "good night",
-    "tôi đi đây", "mình đi nhé", "out đây",
+    "bye", "goodbye", "see you", "see ya",
+    "good night", "gotta go", "talk later",
 
     # ===== THANKS =====
-    "cảm ơn", "thanks", "thank you", "thank u",
+    "thanks", "thank you", "thank u",
     "tks", "ty", "thx",
-    "cảm ơn bạn", "cảm ơn nhiều", "thank you so much",
-    "ok cảm ơn", "thanks bro", "thank you bot",
+    "thank you so much", "thanks bro", "thank you bot",
 
     # ===== IDENTITY =====
-    "bạn là ai", "mày là ai", "who are you",
-    "giới thiệu bản thân", "bạn tên gì",
+    "who are you", "introduce yourself",
+    "what is your name", "what's your name",
     "what are you", "are you human",
-    "bạn là bot à", "ai tạo ra bạn",
+    "are you a bot", "who created you",
 
     # ===== CAPABILITY =====
-    "bạn làm được gì", "you can do what",
-    "help", "giúp tôi", "có thể làm gì",
-    "how can you help", "hướng dẫn",
-    "tôi có thể hỏi gì", "use bạn sao",
+    "what can you do", "help",
+    "how can you help", "guide",
+    "what can i ask", "how do i use you",
 
     # ===== STATUS =====
-    "bạn khỏe không", "how are you", "how are you doing",
-    "ổn không", "today thế nào",
-    "bạn đang làm gì", "what are you doing",
-    "có rảnh không",
+    "how are you", "how are you doing",
+    "how is it going", "what are you doing",
+    "are you free",
 
     # ===== FUN / JOKE =====
-    "kể chuyện cười", "tell me a joke",
-    "joke", "funny", "make me laugh",
-    "giải trí", "chán quá", "bored",
-    "có gì vui không",
+    "tell me a joke", "joke", "funny",
+    "make me laugh", "bored",
 
     # ===== CASUAL / FILLER =====
-    "ừ", "ok", "ừm", "hmm", "huh",
-    "à", "ờ", "uh", "um",
-    "được", "ok luôn", "fine",
-    "k", "ko", "không", "no",
-    "yes", "yeah", "yep",
+    "ok", "okay", "hmm", "huh",
+    "uh", "um", "fine",
+    "k", "no", "yes", "yeah", "yep",
 
     # ===== COMPLIMENT =====
-    "bạn giỏi", "you are smart",
-    "hay quá", "good answer",
-    "nice one", "đỉnh", "xịn",
-    "ok đấy", "tốt", "well done",
+    "you are smart", "good answer",
+    "nice one", "awesome", "great", "well done",
 
     # ===== TOXIC / NEGATIVE =====
-    "ngu", "dốt", "stupid", "idiot",
-    "bot ngu", "mày ngu",
-    "vô dụng", "useless",
-    "trash", "rác",
+    "stupid", "idiot", "useless", "trash",
 
     # ===== META =====
-    "bạn dùng model gì",
+    "what model do you use",
     "are you gpt",
-    "bạn có dùng openai không",
-    "backend là gì",
-    "how you work",
-    "cách bạn hoạt động",
+    "do you use openai",
+    "what is your backend",
+    "how do you work",
 )
 
 
 async def node_direct_answer(state: State):
-    """Sinh response trực tiếp và chuẩn hóa schema không citation."""
+    """Generate a direct response normalized with the empty-citation schema."""
     messages = state.get("messages", [])
     args = _extract_tool_args_from_state(state, "AskGeneral")
     query = args.get("query", "")
@@ -109,7 +94,7 @@ async def node_direct_answer(state: State):
     if not str(query or "").strip():
         return {
             "response": {
-                "text": "Mình chưa nhận được nội dung rõ ràng, bạn thử diễn đạt lại giúp mình nhé.",
+                "text": "I did not receive a clear message. Could you please rephrase?",
                 "video_url": [],
                 "title": [],
                 "filename": [],
@@ -120,18 +105,18 @@ async def node_direct_answer(state: State):
             }
         }
 
-    # Sử dụng LLM để trả lời một cách tự nhiên
+    # Use the LLM to generate a natural reply
     llm_for_chat = get_llm()
     chat_prompt = ChatPromptTemplate.from_template("""
-Bạn là trợ lý học tập UIT thân thiện và nhiệt tình.
-Hãy trả lời câu hỏi tán gẫu hoặc chào hỏi của sinh viên một cách tự nhiên bằng tiếng Việt.
-Học sinh: {query}
+You are a friendly and helpful UIT learning assistant.
+Respond naturally in English to the student's greeting or casual message.
+Student: {query}
 
-Lưu ý:
-- Giọng văn: Gần gũi, chuyên nghiệp, súc tích.
-- Nếu được hỏi bạn có thể làm gì, hãy liệt kê ngắn gọn các khả năng: Giải Toán, Hướng dẫn học qua video, Sửa lỗi lập trình và làm Trắc nghiệm.
+Guidelines:
+- Tone: approachable, professional, concise.
+- If asked what you can do, briefly list your capabilities: solving math problems, tutoring from lecture videos, helping with coding/debugging, and generating practice quizzes.
 """)
-    # Sử dụng ainvoke để hỗ trợ streaming tokens thông qua astream_events
+    # Use ainvoke to support token streaming through astream_events
     response = await llm_for_chat.ainvoke(
         chat_prompt.format(query=query),
         config={"tags": ["final_answer"]}

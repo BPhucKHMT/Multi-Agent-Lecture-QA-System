@@ -1,4 +1,4 @@
-"""Client gửi typed evaluations của Jev qua Experiential Labs."""
+"""Client for sending typed Jev evaluations via Experiential Labs."""
 import logging
 from collections.abc import Mapping
 from os import getenv
@@ -28,7 +28,7 @@ _jev_http_client = None
 
 
 def open_jev_http_client() -> httpx.AsyncClient:
-    """Tạo hoặc trả về HTTP client dùng chung trong một vòng đời ứng dụng."""
+    """Create or return the shared HTTP client for the application lifecycle."""
     global _jev_http_client
     if _jev_http_client is None or _jev_http_client.is_closed:
         _jev_http_client = httpx.AsyncClient(
@@ -39,7 +39,7 @@ def open_jev_http_client() -> httpx.AsyncClient:
 
 
 async def close_jev_http_client() -> None:
-    """Đóng HTTP client dùng chung khi backend dừng."""
+    """Close the shared HTTP client during backend shutdown."""
     global _jev_http_client
     client = _jev_http_client
     _jev_http_client = None
@@ -49,44 +49,44 @@ async def close_jev_http_client() -> None:
 
 QUERY_EXPANSION_CHOICES = {
     "skip": (
-        "Câu hỏi tự đủ nghĩa, nêu rõ chủ đề/khái niệm/công thức và có thể "
-        "truy hồi trực tiếp mà không cần viết lại."
+        "The question is self-contained, names the topic/concept/formula clearly, and can be "
+        "retrieved directly without rewriting."
     ),
     "expand": (
-        "Câu hỏi có đại từ hoặc tham chiếu lịch sử, mơ hồ, đa ý, quá rộng "
-        "hoặc cần từ đồng nghĩa/biến thể để tăng recall."
+        "The question contains pronouns or conversation-history references, is ambiguous, multi-part, "
+        "too broad, or needs synonyms/variants to improve recall."
     ),
 }
 QUIZ_COUNT_CHOICES = {
-    "unspecified": "Không nêu số lượng câu.",
-    "other": "Có yêu cầu số câu ngoài 1–20; giữ nguyên số trong câu hỏi gốc.",
+    "unspecified": "No question count specified.",
+    "other": "Requests a question count outside 1–20; preserve the exact number from the original request.",
     **{
-        str(count): f"Người dùng yêu cầu chính xác {count} câu hỏi."
+        str(count): f"The user requested exactly {count} question(s)."
         for count in range(1, 21)
     },
 }
 QUIZ_DIFFICULTY_CHOICES = {
-    "unspecified": "Không nêu độ khó cụ thể.",
-    "easy": "Dễ.",
-    "medium": "Trung bình.",
-    "hard": "Khó.",
+    "unspecified": "No specific difficulty specified.",
+    "easy": "Easy.",
+    "medium": "Medium.",
+    "hard": "Hard.",
 }
 QUIZ_LANGUAGE_CHOICES = {
-    "unspecified": "Không nêu ngôn ngữ cụ thể.",
-    "vi": "Tiếng Việt.",
-    "en": "Tiếng Anh.",
-    "other": "Người dùng yêu cầu ngôn ngữ khác; đọc tên ngôn ngữ trong câu hỏi gốc.",
+    "unspecified": "No specific language specified.",
+    "vi": "Vietnamese.",
+    "en": "English.",
+    "other": "The user requested another language; read the language name from the original request.",
 }
 QUIZ_TYPE_CHOICES = {
-    "multiple_choice": "Trắc nghiệm nhiều lựa chọn; mặc định nếu không nêu loại.",
-    "true_false": "Đúng/Sai.",
-    "short_answer": "Trả lời ngắn, không có lựa chọn.",
+    "multiple_choice": "Multiple choice; default if no type is specified.",
+    "true_false": "True/False.",
+    "short_answer": "Short answer with no options.",
 }
 QUIZ_OPTION_CHOICES = {
-    "unspecified": "Không nêu số lựa chọn; mặc định 4 cho trắc nghiệm nhiều lựa chọn.",
-    "other": "Có yêu cầu số lựa chọn ngoài 2–20; giữ nguyên số trong câu hỏi gốc.",
+    "unspecified": "No option count specified; default to 4 for multiple choice.",
+    "other": "Requests an option count outside 2–20; preserve the exact number from the original request.",
     **{
-        str(count): f"Mỗi câu trắc nghiệm có chính xác {count} lựa chọn."
+        str(count): f"Each multiple-choice question has exactly {count} options."
         for count in range(2, 21)
     },
 }
@@ -172,7 +172,7 @@ async def route_with_jev(
     history: list[dict[str, str]],
     route_criteria: Mapping[str, str],
 ) -> dict[str, object]:
-    """Yêu cầu Experiential Jev chọn route và trích xuất quiz fields dạng typed."""
+    """Ask Experiential Jev to select a route and extract typed quiz fields."""
     api_key = getenv("EXPERIENTIAL_API_KEY", "").strip()
     if not api_key:
         raise ValueError("EXPERIENTIAL_API_KEY is required")
@@ -183,75 +183,75 @@ async def route_with_jev(
         "route": {
             "type": "choice",
             "instructions": (
-                "Chọn đúng một agent. Câu hỏi giải thích khái niệm học thuật hoặc thuật ngữ "
-                "kỹ thuật như diffusion, transformer, CNN, loss, model, training, AI, attention "
-                "thì chọn AskTutor; yêu cầu tính toán, đạo hàm, tích phân hoặc chứng minh thì "
-                "chọn MathSolver; viết/sửa code thì chọn CodeAssistant; yêu cầu tạo quiz thì "
-                "chọn GenerateQuiz; chỉ chào hỏi hoặc xã giao không học thuật mới chọn AskGeneral. "
-                "Khi phân vân giữa AskTutor và AskGeneral, ưu tiên AskTutor."
+                "Select exactly one agent. Choose AskTutor for academic concepts or technical "
+                "terms such as diffusion, transformer, CNN, loss, model, training, AI, or attention; "
+                "choose MathSolver for calculations, derivatives, integrals, or proofs; choose "
+                "CodeAssistant for writing/debugging code; choose GenerateQuiz for quiz generation; "
+                "choose AskGeneral only for greetings or non-academic small talk. When unsure "
+                "between AskTutor and AskGeneral, prefer AskTutor."
             ),
             "criteria": dict(route_criteria),
         },
         "query_expansion": {
             "type": "choice",
             "instructions": (
-                "Chỉ quyết định nhu cầu mở rộng truy vấn cho AskTutor. Chọn skip cho "
-                "câu hỏi học thuật ngắn nhưng tự đủ nghĩa; chọn expand khi phụ thuộc "
-                "lịch sử, mơ hồ, đa ý hoặc cần biến thể tìm kiếm."
+                "Decide only whether query expansion is needed for AskTutor. Choose skip for "
+                "short, self-contained academic questions; choose expand when the request depends "
+                "on conversation history, is ambiguous, multi-part, or needs search variants."
             ),
             "criteria": QUERY_EXPANSION_CHOICES,
         },
         "num_questions": {
             "type": "choice",
             "instructions": (
-                "Trích số câu quiz. Chọn unspecified nếu không nêu số; chọn other nếu số ngoài "
-                "1–20 để hệ thống dùng đúng số có trong câu hỏi gốc."
+                "Extract the requested number of quiz questions. Choose unspecified if none is given; "
+                "choose other if outside 1–20 so the system uses the exact number from the original request."
             ),
             "criteria": QUIZ_COUNT_CHOICES,
         },
         "difficulty": {
             "type": "choice",
-            "instructions": "Chọn độ khó chỉ khi người dùng nêu rõ; nếu không, chọn unspecified.",
+            "instructions": "Select a difficulty only if the user explicitly specifies one; otherwise choose unspecified.",
             "criteria": QUIZ_DIFFICULTY_CHOICES,
         },
         "language": {
             "type": "choice",
             "instructions": (
-                "Chọn ngôn ngữ nếu người dùng nêu rõ. Chọn other nếu yêu cầu ngôn ngữ không phải "
-                "tiếng Việt hoặc tiếng Anh; không có yêu cầu thì chọn unspecified."
+                "Select a language if explicitly requested by the user. Choose other if the user requests "
+                "a language other than Vietnamese or English; otherwise choose unspecified."
             ),
             "criteria": QUIZ_LANGUAGE_CHOICES,
         },
         "question_type": {
             "type": "choice",
             "instructions": (
-                "Chọn dạng quiz được yêu cầu; nếu không nêu thì mặc định multiple_choice."
+                "Select the requested quiz question type; default to multiple_choice if unspecified."
             ),
             "criteria": QUIZ_TYPE_CHOICES,
         },
         "options_per_question": {
             "type": "choice",
             "instructions": (
-                "Với trắc nghiệm nhiều lựa chọn, trích đúng số lựa chọn 2–20. Chọn other nếu "
-                "người dùng nêu số lớn hơn 20 để dùng số trong câu hỏi gốc; nếu không nêu số, "
-                "chọn unspecified. Không dùng trường này cho đúng/sai hoặc trả lời ngắn."
+                "For multiple-choice questions, extract the exact option count in 2–20. Choose other if "
+                "the user specifies a number above 20 so the system uses the number from the original request; "
+                "otherwise choose unspecified. Do not use this field for true/false or short-answer questions."
             ),
             "criteria": QUIZ_OPTION_CHOICES,
         },
         "omit_answers": {
             "type": "noul",
-            "instructions": "Người dùng có yêu cầu không hiển thị đáp án đúng không?",
+            "instructions": "Did the user ask to hide or omit the correct answers?",
             "criteria": {
-                "true": "Người dùng yêu cầu ẩn hoặc không cung cấp đáp án.",
-                "false": "Người dùng không yêu cầu ẩn đáp án; mặc định có đáp án.",
+                "true": "The user asked to hide or omit the answers.",
+                "false": "The user did not ask to hide answers; include answers by default.",
             },
         },
         "omit_explanations": {
             "type": "noul",
-            "instructions": "Người dùng có yêu cầu không hiển thị phần giải thích không?",
+            "instructions": "Did the user ask to hide or omit explanations?",
             "criteria": {
-                "true": "Người dùng yêu cầu bỏ phần giải thích.",
-                "false": "Người dùng không yêu cầu bỏ giải thích.",
+                "true": "The user asked to omit explanations.",
+                "false": "The user did not ask to omit explanations.",
             },
         },
     }

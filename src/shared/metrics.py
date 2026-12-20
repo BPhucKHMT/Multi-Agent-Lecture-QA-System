@@ -1,4 +1,4 @@
-"""Các metric Prometheus dùng chung cho tiến trình API."""
+"""Shared Prometheus metrics for the API process."""
 
 import logging
 from contextlib import contextmanager
@@ -7,7 +7,7 @@ from time import perf_counter
 from prometheus_client import Counter, Gauge, Histogram
 
 
-# Histogram latency dùng chung có các mốc dài để không cắt cụt request chậm.
+# Shared latency histogram buckets include long upper bounds so slow requests are not truncated.
 _DURATION_BUCKETS = (
     0.05,
     0.1,
@@ -42,71 +42,71 @@ _TTFT_BUCKETS = (
 
 CHAT_REQUESTS = Counter(
     "puq_chat_requests_total",
-    "Lượt chat kết thúc",
+    "Completed chat turns",
     labelnames=("route", "outcome", "cache"),
 )
 CHAT_DURATION = Histogram(
     "puq_chat_duration_seconds",
-    "Thời gian xử lý lượt chat",
+    "Chat turn processing duration",
     labelnames=("route", "outcome", "cache"),
     buckets=_DURATION_BUCKETS,
 )
 CHAT_TTFT = Histogram(
     "puq_chat_ttft_seconds",
-    "Thời gian tới token trả lời đầu",
+    "Time to first visible answer token",
     labelnames=("route", "cache"),
     buckets=_TTFT_BUCKETS,
 )
-CHAT_ACTIVE = Gauge("puq_chat_active", "Luồng chat đang hoạt động")
+CHAT_ACTIVE = Gauge("puq_chat_active", "Active chat streams")
 CHAT_STAGE_DURATION = Histogram(
     "puq_chat_stage_duration_seconds",
-    "Thời gian từng giai đoạn ngoài LangGraph của chat stream",
+    "Duration of chat stream stages outside LangGraph",
     labelnames=("stage", "outcome"),
     buckets=_DURATION_BUCKETS,
 )
 
 JEV_REQUESTS = Counter(
     "puq_jev_requests_total",
-    "Lượt gọi Jev",
+    "Jev call count",
     labelnames=("outcome",),
 )
 JEV_DURATION = Histogram(
     "puq_jev_duration_seconds",
-    "Thời gian gọi Jev",
+    "Jev call duration",
     labelnames=("outcome",),
     buckets=_DURATION_BUCKETS,
 )
 SUPERVISOR_FALLBACKS = Counter(
     "puq_supervisor_fallbacks_total",
-    "Lượt supervisor fallback sang Luna",
+    "Supervisor fallbacks to Luna",
     labelnames=("reason",),
 )
 AGENT_NODE_DURATION = Histogram(
     "puq_agent_node_duration_seconds",
-    "Thời gian xử lý node agent",
+    "Agent node processing duration",
     labelnames=("node", "outcome"),
     buckets=_DURATION_BUCKETS,
 )
 RAG_STAGE_DURATION = Histogram(
     "puq_rag_stage_duration_seconds",
-    "Thời gian xử lý từng bước RAG",
+    "RAG stage processing duration",
     labelnames=("stage", "outcome"),
     buckets=_DURATION_BUCKETS,
 )
 RAG_QUERY_EXPANSION_DECISIONS = Counter(
     "puq_rag_query_expansion_decisions_total",
-    "Quyết định chạy hoặc bỏ query expansion",
+    "Decisions to run or skip query expansion",
     labelnames=("decision",),
 )
 RAG_RERANK_INPUT_DOCUMENTS = Histogram(
     "puq_rag_rerank_input_documents",
-    "Số documents đưa vào reranker mỗi query",
+    "Documents passed into the reranker per query",
     labelnames=("backend",),
     buckets=(10, 16, 24, 32, 40, 48, 60, 80),
 )
 RAG_PREWARM_READY = Gauge(
     "puq_rag_prewarm_ready",
-    "1 khi local retrieval/reranker warm-up hoàn tất",
+    "1 when local retrieval/reranker warm-up has completed",
 )
 
 
@@ -124,13 +124,13 @@ def measure_chat_stage(stage: str):
             )
         except Exception as error:
             logging.getLogger(__name__).warning(
-                "Không thể ghi chat metric (%s)", type(error).__name__
+                "Failed to record chat metric (%s)", type(error).__name__
             )
 
 
 @contextmanager
 def measure_rag_stage(stage: str):
-    """Đo thời gian RAG cho Prometheus, không tạo span Langfuse."""
+    """Measure RAG stage duration for Prometheus without creating a Langfuse span."""
     started = perf_counter()
     outcome = "error"
     try:
@@ -143,7 +143,7 @@ def measure_rag_stage(stage: str):
             )
         except Exception as error:
             logging.getLogger(__name__).warning(
-                "Không thể ghi RAG metric (%s)", type(error).__name__
+                "Failed to record RAG metric (%s)", type(error).__name__
             )
 
 

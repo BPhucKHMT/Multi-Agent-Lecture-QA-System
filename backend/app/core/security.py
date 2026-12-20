@@ -1,4 +1,4 @@
-"""Tiện ích bảo mật — sign/verify JWT, hash password."""
+"""Security utilities — sign/verify JWT, hash passwords."""
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Union
@@ -56,7 +56,7 @@ def create_access_token(
 def create_refresh_token(
     subject: Union[str, Any], sid: str, family_id: str
 ) -> tuple[str, str]:
-    """Trả về (token, jti) để lưu jti vào blacklist sau khi rotate."""
+    """Return (token, jti) so jti can be blacklisted after rotation."""
     jti = str(uuid.uuid4())
     expire = datetime.now(timezone.utc) + timedelta(
         days=settings.REFRESH_TOKEN_EXPIRE_DAYS
@@ -77,12 +77,12 @@ def create_refresh_token(
 
 
 def decode_token(token: str) -> dict:
-    """Giải mã token. Raise JWTError nếu không hợp lệ."""
+    """Decode a token. Raises JWTError if invalid."""
     return jwt.decode(
         token, settings.require_jwt_secret(), algorithms=[settings.JWT_ALGORITHM]
     )
 
 
 def hash_token(token: str) -> str:
-    """Tạo SHA-256 hash của token để lưu vào DB (không lưu raw token)."""
+    """Compute SHA-256 hash of a token for DB storage (never store raw tokens)."""
     return hashlib.sha256(token.encode()).hexdigest()

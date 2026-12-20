@@ -1,26 +1,26 @@
-"""Redis client factory cho backend.
+"""Redis client factory for the backend.
 
-Module này cung cấp hai singleton Redis client có mục đích khác nhau:
-- `get_redis()`: client text (`decode_responses=True`) cho auth, blacklist,
-  rate limit và các key/value string thông thường.
-- `get_redis_binary()`: client bytes (`decode_responses=False`) cho Redis Stack
-  semantic cache vì vector embedding được lưu dạng binary.
+This module provides two singleton Redis clients with distinct purposes:
+- `get_redis()`: text client (`decode_responses=True`) for auth, blacklisting,
+  rate limiting, and general string key/value operations.
+- `get_redis_binary()`: bytes client (`decode_responses=False`) for Redis Stack
+  semantic caching because vector embeddings are stored as binary bytes.
 
-Tách hai client giúp tránh lỗi decode bytes embedding thành UTF-8 khi dùng
-RediSearch vector index.
+Separating the two clients prevents UTF-8 decode errors on binary embedding bytes
+when using the RediSearch vector index.
 """
 
 from typing import Optional
 import redis
 from backend.app.core.config import settings
 
-# Upstash dùng giao thức rediss:// (SSL), redis-py hỗ trợ sẵn
+# Upstash uses rediss:// (SSL), natively supported by redis-py
 _redis_client: Optional[redis.Redis] = None
 _redis_binary_client: Optional[redis.Redis] = None
 
 
 def get_redis() -> redis.Redis:
-    """Trả singleton Redis text client cho các nghiệp vụ key/value thông thường."""
+    """Return the singleton Redis text client for general key/value operations."""
     global _redis_client
     if _redis_client is None:
         _redis_client = redis.from_url(
@@ -33,7 +33,7 @@ def get_redis() -> redis.Redis:
 
 
 def get_redis_binary() -> redis.Redis:
-    """Trả singleton Redis bytes client cho Redis Stack vector cache."""
+    """Return the singleton Redis bytes client for the Redis Stack vector cache."""
     global _redis_binary_client
     if _redis_binary_client is None:
         _redis_binary_client = redis.from_url(
@@ -47,14 +47,14 @@ def get_redis_binary() -> redis.Redis:
 
 # --- Helpers ---
 def blacklist_jti(redis_client: redis.Redis, jti: str, ttl_seconds: int) -> None:
-    """Đưa JWT ID vào blacklist cho đến khi token hết hạn.
+    """Add a JWT ID to the blacklist until the token expires.
 
-    Dùng khi logout hoặc revoke token để access token còn hạn không thể tiếp tục
-    được sử dụng. TTL phải khớp thời gian sống còn lại của token.
+    Used on logout or token revocation so unexpired access tokens cannot continue
+    to be used. TTL must match the token's remaining lifetime.
     """
     redis_client.setex(f"auth:revoked_jti:{jti}", ttl_seconds, "1")
 
 
 def is_jti_blacklisted(redis_client: redis.Redis, jti: str) -> bool:
-    """Kiểm tra JTI có trong blacklist không."""
+    """Check whether a JTI is blacklisted."""
     return redis_client.exists(f"auth:revoked_jti:{jti}") == 1

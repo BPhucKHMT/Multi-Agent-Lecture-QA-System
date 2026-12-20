@@ -1,4 +1,4 @@
-"""Sinh mã Python và giữ ngữ cảnh bài giảng khi trả lời yêu cầu lập trình."""
+"""Generate Python code while preserving lecture context for programming requests."""
 
 import re
 from typing import TypedDict
@@ -20,10 +20,10 @@ class CodingState(TypedDict):
 
 
 def extract_code(text: str) -> str:
-    """Trích xuất code Python từ markdown fence mà LLM trả về.
+    """Extract Python code from the markdown fence returned by the LLM.
 
-    Ưu tiên block có nhãn `python`, `py`, `python3`. Nếu LLM không dùng
-    markdown fence thì trả nguyên văn để downstream vẫn có cơ hội xử lý.
+    Prefers blocks labeled `python`, `py`, or `python3`. If no markdown fence
+    is present, returns the raw text so downstream logic can still handle it.
     """
     fence_pattern = re.compile(r"```[ \t]*([^\r\n`]*)[ \t]*\r?\n?(.*?)```", re.DOTALL)
     matches = list(fence_pattern.finditer(text))
@@ -39,10 +39,10 @@ def extract_code(text: str) -> str:
 
 
 async def generate_code(state: CodingState):
-    """Sinh code Python đầu tiên từ yêu cầu người dùng.
+    """Generate initial Python code for the user's request.
 
-    Nếu câu hỏi có liên quan nội dung bài giảng, agent lấy thêm context để
-    code bám sát thuật ngữ và mẫu trong khóa học.
+    If the request references lecture content, retrieve extra context so the
+    code aligns with course terminology and patterns.
     """
     from src.rag_core.agents.coding_retrieval import (
         retrieve_lecture_context,
@@ -58,14 +58,14 @@ async def generate_code(state: CodingState):
 
     if lecture_context:
         prompt = ChatPromptTemplate.from_template("""
-Bạn là chuyên gia lập trình Python, đang hỗ trợ sinh viên học tập.
+You are a Python programming expert supporting students.
 
-Tham khảo nội dung bài giảng liên quan:
+Relevant lecture context (may be in Vietnamese):
 {context}
 
-Yêu cầu: {query}
-Hãy viết code Python giải quyết yêu cầu trên, bám sát thuật ngữ và cách tiếp cận trong bài giảng nếu có.
-Chỉ trả về code trong block ```python...```. Đảm bảo in ra kết quả (print).
+Request: {query}
+Write Python code that solves the request above, staying faithful to the terminology and approach from the lecture when applicable.
+Return only the code inside a ```python...``` block. Make sure to print the result (`print`).
 """)
         res = await llm.ainvoke(
             prompt.format(query=query, context=lecture_context)
@@ -73,9 +73,9 @@ Chỉ trả về code trong block ```python...```. Đảm bảo in ra kết qu�
 
     else:
         prompt = ChatPromptTemplate.from_template("""
-Bạn là một chuyên gia lập trình Python. Hãy viết code Python để giải quyết yêu cầu sau:
-Yêu cầu: {query}
-Chỉ trả về code Python trong block ```python...```. Đảm bảo in ra kết quả chạy (print).
+You are a Python programming expert. Write Python code to solve the following request:
+Request: {query}
+Return only Python code inside a ```python...``` block. Make sure to print the result (`print`).
 """)
         res = await llm.ainvoke(
             prompt.format(query=query)
@@ -86,12 +86,12 @@ Chỉ trả về code Python trong block ```python...```. Đảm bảo in ra k�
 
 
 async def explain_heavy_code(state: CodingState):
-    """Gọi LLM giải thích từng phần code cho sinh viên."""
+    """Ask the LLM to explain each part of the code for students."""
     llm = get_llm()
     prompt = ChatPromptTemplate.from_template("""
-Giải thích ngắn gọn từng phần chính của đoạn code Python sau bằng tiếng Việt.
-Viết theo góc độ dạy học: tại sao làm vậy, không chỉ là làm gì.
-Không lặp lại code. Chỉ trả về phần giải thích.
+Briefly explain each main part of the following Python snippet in English.
+Write from a teaching perspective: explain why each part is done, not just what it does.
+Do not repeat the code. Return only the explanation.
 
 ```python
 {code}
@@ -102,25 +102,25 @@ Không lặp lại code. Chỉ trả về phần giải thích.
 
 
 def format_response(state: CodingState):
-    """Hiển thị mã, trạng thái kiểm chứng và hướng dẫn huấn luyện nếu có."""
+    """Format the generated code, verification status, and local training instructions if needed."""
     code = state["code"]
     result = execute_python_code(code)
     text = (
-        f"### Code giải quyết yêu cầu của bạn\n\n"
+        f"### Code for your request\n\n"
         f"```python\n{code}\n```\n\n"
         f"⚠️ **{result['stderr']}**\n\n"
     )
     if state["is_heavy"]:
         explanation = state.get("explanation", "")
         if explanation.strip():
-            text += f"### 📖 Giải thích từng phần\n\n{explanation}\n\n"
+            text += f"### 📖 Step-by-step Explanation\n\n{explanation}\n\n"
         text += (
-            "⚠️ **Code huấn luyện này cần chạy ở local.**\n\n"
-            "**Hướng dẫn chạy:**\n"
-            "1. Cài dependencies cần thiết (ví dụ: `pip install tensorflow` hoặc `pip install torch`)\n"
-            "2. Lưu code vào file `solution.py`\n"
-            "3. Chạy bằng lệnh: `python solution.py`\n\n"
-            "**Lưu ý khi train:** Điều chỉnh `epochs` và `batch_size` phù hợp với tài nguyên máy."
+            "⚠️ **This training script needs to be run locally.**\n\n"
+            "**How to run:**\n"
+            "1. Install required dependencies (e.g., `pip install tensorflow` or `pip install torch`)\n"
+            "2. Save the code to `solution.py`\n"
+            "3. Run: `python solution.py`\n\n"
+            "**Training note:** Adjust `epochs` and `batch_size` to fit your machine's resources."
         )
     refs = state.get("references", [])
     return {"response": {
@@ -136,7 +136,7 @@ def format_response(state: CodingState):
 
 
 def build_coding_subgraph():
-    """Sinh mã và giải thích thêm cho ví dụ huấn luyện mô hình."""
+    """Build subgraph that generates code and adds an explanation for model-training examples."""
     graph = StateGraph(CodingState)
     graph.add_node("generate", generate_code)
     graph.add_node("explain_heavy", explain_heavy_code)

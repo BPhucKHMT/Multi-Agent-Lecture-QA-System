@@ -8,7 +8,7 @@ from .llm_utils import correct_ocr_text
 from .utils import atomic_write, keyframe_path, read_keyframe
 
 class OCRProcessor:
-    """OCR keyframes bằng EasyOCR + advanced cleaning."""
+    """OCR keyframes using EasyOCR + text cleaning."""
     
     def __init__(self, output_root: str = "artifacts/data_extraction/OCR/ocr_output_final", use_llm: bool = True):
         self.output_root = Path(output_root)
@@ -19,19 +19,19 @@ class OCRProcessor:
 
     def _load_reader(self):
         if self.reader is None:
-            print(f"🔍 Đang khởi tạo EasyOCR trên {self.device}...")
+            print(f"🔍 Initializing EasyOCR on {self.device}...")
             import easyocr
-            # Mặc định dùng ['vi'] theo snippet thành công của user
+            # Default to ['vi'] for the Vietnamese lecture slides
             self.reader = easyocr.Reader(['vi'], gpu=(self.device == "cuda"))
 
     def clean_ocr_text(self, text: str) -> str:
-        """Dọn dẹp text OCR."""
-        # Loại bỏ các ký tự rác, giữ lại các ký tự Unicode tiếng Việt
+        """Clean OCR text."""
+        # Strip garbage characters while keeping Vietnamese Unicode letters
         text = re.sub(r'[^\w\sÀ-ỹ.,?!:/-]', ' ', text, flags=re.UNICODE)
-        # Loại bỏ nhiều khoảng trắng
+        # Collapse repeated whitespace
         text = re.sub(r'\s+', ' ', text).strip()
         
-        # Rule dọn dẹp cụ thể (UI noise)
+        # Strip Vietnamese university slide watermarks and contact footers
         noise_patterns = [
             r"Trường Đại học Công nghệ Thông tin",
             r"ĐHQG-HCM",
@@ -44,7 +44,7 @@ class OCRProcessor:
         return text.strip()
 
     def process_image(self, img) -> str:
-        """OCR một ảnh."""
+        """Run OCR on one image."""
         self._load_reader()
         results = self.reader.readtext(img)
         texts = [res[1] for res in results if res[2] > 0.4]
@@ -52,7 +52,7 @@ class OCRProcessor:
         cleaned_text = self.clean_ocr_text(full_text)
         
         if self.use_llm and len(cleaned_text) > 5:
-            print(f"   ✨ Đang làm đẹp văn bản OCR bằng LLM...")
+            print(f"   ✨ Cleaning OCR text with LLM...")
             corrected_val = correct_ocr_text(cleaned_text)
             if corrected_val:
                 corrected_str = str(corrected_val).strip()
@@ -84,15 +84,15 @@ class OCRProcessor:
             else:
                 continue
                 
-            print(f"📖 Đang OCR video: {video_id}")
+            print(f"📖 Running OCR for video: {video_id}")
             ocr_data = []
             for frame_idx in sorted(timestamps):
                 img = read_keyframe(keyframe_path(v_folder, frame_idx))
                 if img is None:
-                    print(f"⚠️ Không đọc được keyframe {frame_idx} của video {video_id}.")
+                    print(f"⚠️ Failed to read keyframe {frame_idx} for video {video_id}.")
                     break
                 text = self.process_image(img)
-                if len(text) >= 2: # Giảm ngưỡng tối thiểu để không bỏ lỡ từ ngắn (ví dụ: Vũ Liz)
+                if len(text) >= 2: # Low threshold to keep short labels/names
                     timestamp_sec = timestamps[frame_idx]
                     ocr_data.append({
                         "frame_idx": frame_idx,

@@ -5,15 +5,15 @@ import unicodedata
 from src.rag_core import resource_manager
 
 _LECTURE_SIGNALS = (
-    "bài giảng",
     "lecture",
-    "theo slide",
-    "trích dẫn",
+    "according to the slides",
+    "from the slides",
     "citation",
-    "nguồn",
+    "cite",
+    "source",
     "machine learning",
     "deep learning",
-    "trí tuệ nhân tạo",
+    "artificial intelligence",
 )
 
 _SCORE_KEYS = ("score", "relevance_score", "rerank_score", "cross_encoder_score")
@@ -32,7 +32,7 @@ _NORMALIZED_LECTURE_SIGNALS = tuple(_normalize_for_matching(signal) for signal i
 
 
 def should_use_rag(query: str) -> bool:
-    """Kiểm tra query có tín hiệu cần grounding từ bài giảng/citation hay không."""
+    """Check whether the query signals a need for lecture/citation grounding."""
     if not isinstance(query, str):
         return False
     normalized_query = _normalize_for_matching(query)
@@ -58,8 +58,8 @@ def _extract_score(doc):
 
 async def retrieve_lecture_context(query: str, top_k: int = 3) -> tuple[str, list]:
     """
-    Lấy context từ RAG phục vụ coding.
-    Trả về (text_context, metadata_list).
+    Retrieve RAG context for coding requests.
+    Returns (text_context, metadata_list).
     """
     try:
         retriever = await resource_manager.acquire_resource(resource_manager.get_hybrid_retriever)
@@ -91,7 +91,7 @@ def _retrieve_lecture_context(retriever, reranker, query: str, top_k: int) -> tu
         content = getattr(doc, "page_content", "")
         if isinstance(content, str) and content.strip():
             context_parts.append(content.strip())
-            # Trích xuất metadata cần thiết cho frontend
+            # Extract metadata needed by the frontend
             meta = getattr(doc, "metadata", {}) or {}
             metadata_list.append({
                 "video_url": meta.get("video_url", ""),

@@ -25,7 +25,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Mục tiêu api:9102; 1 là đang UP.",
+      "description": "Target api:9102; 1 means UP.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -91,7 +91,7 @@
           "refId": "A"
         }
       ],
-      "title": "API đang hoạt động",
+      "title": "API status",
       "type": "stat"
     },
     {
@@ -99,7 +99,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Tổng lượt chat theo route trong khoảng thời gian đang chọn.",
+      "description": "Total chat turns by route within the selected time range.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -149,7 +149,7 @@
           "refId": "A"
         }
       ],
-      "title": "Tổng request chat",
+      "title": "Total chat requests",
       "type": "stat"
     },
     {
@@ -157,7 +157,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Tốc độ request là số liệu server; route/outcome là enum cố định.",
+      "description": "Request rate from server metrics; route/outcome are fixed enums.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -203,7 +203,7 @@
           "refId": "A"
         }
       ],
-      "title": "Lưu lượng request theo route/kết quả",
+      "title": "Request rate by route/outcome",
       "type": "timeseries"
     },
     {
@@ -211,7 +211,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Tỷ lệ cache hit/miss; cache disabled không được đưa vào mẫu số.",
+      "description": "Cache hit/miss ratio; disabled cache is excluded from the denominator.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -264,7 +264,7 @@
           "refId": "B"
         }
       ],
-      "title": "Tỷ lệ cache hit/miss",
+      "title": "Cache hit/miss ratio",
       "type": "timeseries"
     },
     {
@@ -272,7 +272,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "TTFT từ lúc server bắt đầu stream tới token answer không rỗng đầu tiên.",
+      "description": "TTFT from when the server starts streaming to the first non-empty answer token.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -333,7 +333,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Duration tính từ lúc generator được consume tới khi hoàn tất hoặc bị hủy.",
+      "description": "Duration from when the generator starts being consumed until completion or cancellation.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -386,7 +386,7 @@
           "refId": "B"
         }
       ],
-      "title": "Độ trễ chat p50/p95",
+      "title": "Chat latency p50/p95",
       "type": "timeseries"
     },
     {
@@ -394,7 +394,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "429 là tỷ lệ POST Jev; fallback là số lần chuyển sang Luna mỗi giây.",
+      "description": "429 is the ratio of Jev POSTs; fallback is the rate of switches to Luna per second.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -479,7 +479,7 @@
           "refId": "C"
         }
       ],
-      "title": "Jev 429 và Luna fallback",
+      "title": "Jev 429 and Luna fallback",
       "type": "timeseries"
     },
     {
@@ -487,7 +487,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Latency p95 của node graph và từng stage RAG; không có nhãn tài liệu.",
+      "description": "p95 latency of graph nodes and each RAG stage; no document labels.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -540,7 +540,7 @@
           "refId": "B"
         }
       ],
-      "title": "Độ trễ agent/RAG p95",
+      "title": "Agent/RAG p95 latency",
       "type": "timeseries"
     },
     {
@@ -548,7 +548,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Có dữ liệu khi node_exporter Linux hoặc windows_exporter native được bật.",
+      "description": "Populated when Linux node_exporter or native windows_exporter is enabled.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -609,7 +609,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Windows dùng commit/limit từ collector native; Docker Desktop không thay thế số liệu host.",
+      "description": "Windows uses commit/limit from the native collector; Docker Desktop does not replace host metrics.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -670,7 +670,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Tổng CPU của các container Docker; cAdvisor chỉ chạy trong profile linux-monitoring.",
+      "description": "Total CPU of Docker containers; cAdvisor runs only in the linux-monitoring profile.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -724,7 +724,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Tỷ lệ working set trên tổng memory limit dương của container.",
+      "description": "Ratio of working set to total positive container memory limits.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -778,7 +778,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "DCGM_FI_DEV_GPU_UTIL là phần trăm theo metric legacy của DCGM exporter; panel trống nếu không có GPU Linux.",
+      "description": "DCGM_FI_DEV_GPU_UTIL is the percentage from the legacy DCGM exporter metric; empty if no Linux GPU is present.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -839,7 +839,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "GPU collector Windows exporter phải được bật native; sử dụng engine 3D để tránh cộng chồng nhiều engine.",
+      "description": "Native Windows exporter GPU collector must be enabled; uses the 3D engine to avoid double-counting engines.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -893,7 +893,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Số bytes dedicated memory của GPU Windows từ windows_exporter native.",
+      "description": "Dedicated memory bytes of Windows GPU from native windows_exporter.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -939,7 +939,7 @@
           "refId": "A"
         }
       ],
-      "title": "Bộ nhớ GPU Windows",
+      "title": "Windows GPU memory",
       "type": "timeseries"
     },
     {
@@ -947,7 +947,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "DCGM_FI_DEV_XID_ERRORS là mã XID gần nhất; không có dữ liệu khi không bật DCGM.",
+      "description": "DCGM_FI_DEV_XID_ERRORS is the latest XID code; no data when DCGM is disabled.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1001,7 +1001,7 @@
           "refId": "A"
         }
       ],
-      "title": "Lỗi GPU DCGM",
+      "title": "DCGM GPU errors",
       "type": "stat"
     },
     {
@@ -1009,7 +1009,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Độ trễ p50 và p95 của các stage chat bên ngoài LangGraph, tính trên cửa sổ 5 phút.",
+      "description": "p50 and p95 latency of chat stages outside LangGraph, computed over a 5-minute window.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1063,7 +1063,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Tốc độ quyết định mở rộng truy vấn.",
+      "description": "Rate of query expansion decisions.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1110,7 +1110,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "Số document trung bình đưa vào reranker.",
+      "description": "Average number of documents passed into the reranker.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1157,7 +1157,7 @@
         "type": "prometheus",
         "uid": "puq-prometheus"
       },
-      "description": "1 khi local retrieval/reranker prewarm hoàn tất.",
+      "description": "1 when local retrieval/reranker prewarm has completed.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1242,7 +1242,7 @@
   },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Tổng quan observability PUQ",
+  "title": "PUQ Observability Overview",
   "uid": "puq-overview",
   "version": 1,
   "weekStart": ""

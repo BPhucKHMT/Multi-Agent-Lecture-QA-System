@@ -1,6 +1,6 @@
-"""Kiểm thử đăng ký song song với một PostgreSQL tạm trên loopback.
+"""Test concurrent user registration against a temporary loopback PostgreSQL.
 
-Chạy với PUQ_TEST_POSTGRES_BIN trỏ đến thư mục chứa initdb và pg_ctl.
+Run with PUQ_TEST_POSTGRES_BIN pointing to the directory containing initdb and pg_ctl.
 """
 
 import os
@@ -30,7 +30,7 @@ ACCOUNT = {
 def postgres_url(tmp_path_factory):
     bin_dir = os.environ.get("PUQ_TEST_POSTGRES_BIN")
     if not bin_dir:
-        pytest.skip("Cần PUQ_TEST_POSTGRES_BIN để chạy PostgreSQL tạm")
+        pytest.skip("PUQ_TEST_POSTGRES_BIN is required to run temporary PostgreSQL")
 
     with temporary_postgres(bin_dir, tmp_path_factory.mktemp("registration-postgres")) as url:
         yield url
@@ -49,7 +49,7 @@ def registration(postgres_url, monkeypatch):
             )
         except psycopg2.OperationalError as exc:
             error_type = type(exc).__name__
-        raise RuntimeError(f"Không thể kết nối PostgreSQL tạm ({error_type})")
+        raise RuntimeError(f"Failed to connect to temporary PostgreSQL ({error_type})")
 
     engine = create_engine(postgres_url, creator=connect)
     User.__table__.create(engine)
@@ -62,7 +62,7 @@ def registration(postgres_url, monkeypatch):
                 yield db
             except HTTPException as exc:
                 if exc.status_code == 409:
-                    # Dùng lại chính session thua tranh chấp trước khi đóng.
+                    # Reuse the losing session before closing it.
                     assert db.scalar(select(func.count()).select_from(User)) == 1
                 raise
 
@@ -78,8 +78,8 @@ def registration(postgres_url, monkeypatch):
 @pytest.mark.parametrize(
     ("field", "detail"),
     [
-        ("email", "Email đã được đăng ký"),
-        ("username", "Username đã được sử dụng"),
+        ("email", "Email is already registered"),
+        ("username", "Username is already taken"),
     ],
 )
 def test_concurrent_registration_conflict(registration, monkeypatch, field, detail):

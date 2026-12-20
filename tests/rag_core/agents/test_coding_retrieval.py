@@ -35,15 +35,15 @@ class _FakeLLM:
 
 
 def test_should_use_rag_true_for_lecture_signal():
-    assert coding_retrieval.should_use_rag("Giải thích theo bài giảng về linear regression") is True
+    assert coding_retrieval.should_use_rag("Explain based on the lecture about linear regression") is True
 
 
 def test_should_use_rag_with_course_name():
-    assert coding_retrieval.should_use_rag("Tóm tắt kiến thức môn machine learning") is True
+    assert coding_retrieval.should_use_rag("Summarize machine learning course concepts") is True
 
 
 def test_should_use_rag_false_for_generic_prompt():
-    assert coding_retrieval.should_use_rag("viết hàm sort mảng tăng dần") is False
+    assert coding_retrieval.should_use_rag("write a function to sort an array ascending") is False
 
 
 def test_should_use_rag_false_for_ai_substring_in_cai_dat():
@@ -61,7 +61,7 @@ def test_retrieve_lecture_context_returns_empty_on_no_docs(monkeypatch):
 
     _stub_retrievers(monkeypatch, _FakeRetriever)
 
-    assert asyncio.run(coding_retrieval.retrieve_lecture_context("query không khớp")) == ("", [])
+    assert asyncio.run(coding_retrieval.retrieve_lecture_context("non-matching query")) == ("", [])
 
 
 def test_retrieve_lecture_context_returns_empty_on_exception(monkeypatch):
@@ -70,7 +70,7 @@ def test_retrieve_lecture_context_returns_empty_on_exception(monkeypatch):
 
     _stub_retrievers(monkeypatch, _raise_error)
 
-    assert asyncio.run(coding_retrieval.retrieve_lecture_context("query bất kỳ")) == ("", [])
+    assert asyncio.run(coding_retrieval.retrieve_lecture_context("any query")) == ("", [])
 
 
 def test_generate_code_propagates_lecture_citations(monkeypatch):
@@ -87,7 +87,7 @@ def test_generate_code_propagates_lecture_citations(monkeypatch):
     class Retriever:
         def invoke(self, _query):
             assert threading.get_ident() != event_loop_thread
-            return [Document(page_content="Nội dung bài giảng", metadata=metadata)]
+            return [Document(page_content="Lecture content", metadata=metadata)]
 
     class Reranker:
         def rerank(self, docs, _query, top_k):
@@ -99,7 +99,7 @@ def test_generate_code_propagates_lecture_citations(monkeypatch):
     _stub_retrievers(monkeypatch, Retriever, Reranker)
 
     result = asyncio.run(
-        coding_agent.generate_code({"query": "Viết code linear regression"})
+        coding_agent.generate_code({"query": "Write linear regression code"})
     )
 
     assert result["code"] == "print('ok')"
@@ -110,7 +110,7 @@ def test_generate_code_returns_no_citations_without_lecture_context(monkeypatch)
     llm = _FakeLLM("```python\nprint('ok')\n```")
 
     async def unexpected_retrieval(_query):
-        raise AssertionError("Không lấy context bài giảng cho yêu cầu lập trình chung")
+        raise AssertionError("Should not retrieve lecture context for a generic coding request")
 
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
     monkeypatch.setattr(coding_retrieval, "should_use_rag", lambda _query: False)
@@ -121,7 +121,7 @@ def test_generate_code_returns_no_citations_without_lecture_context(monkeypatch)
     )
 
     result = asyncio.run(
-        coding_agent.generate_code({"query": "Viết hàm cộng hai số"})
+        coding_agent.generate_code({"query": "Write a function to add two numbers"})
     )
 
     assert result["code"] == "print('ok')"

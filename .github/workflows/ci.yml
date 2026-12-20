@@ -21,7 +21,7 @@ jobs:
       TOKENIZERS_PARALLELISM: "false"
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
-      # Test fallback cũ cần artifacts local ngay cả khi mock backend.
+      # Legacy fallback test requires local artifacts even when mocking the backend.
       PYTEST_ADDOPTS: --deselect=tests/retrieval/test_reranker_backends.py::test_load_reranker_openvino_falls_back_to_onnx
     steps:
       - uses: actions/checkout@v4

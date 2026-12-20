@@ -21,10 +21,10 @@ def test_extract_quiz_json_payload_parses_fenced_json():
 {
   "quizzes": [
     {
-      "question": "CNN là gì?",
+      "question": "What is CNN?",
       "options": ["A", "B", "C", "D"],
       "correct_answer": "A",
-      "explanation": "Giải thích",
+      "explanation": "Explanation",
       "video_url": "https://youtube.com/watch?v=abc",
       "timestamp": "00:10:00"
     }
@@ -34,12 +34,12 @@ def test_extract_quiz_json_payload_parses_fenced_json():
 """
     parsed = quiz._extract_quiz_json_payload(raw)
     assert isinstance(parsed, dict)
-    assert parsed["quizzes"][0]["question"] == "CNN là gì?"
+    assert parsed["quizzes"][0]["question"] == "What is CNN?"
 
 
 def test_extract_quiz_json_payload_parses_prefixed_text():
     raw = (
-        "Đây là kết quả tạo quiz của bạn:\n"
+        "Here is your quiz:\n"
         '{"quizzes":[{"question":"Q","options":["A","B","C","D"],'
         '"correct_answer":"A","explanation":"E","video_url":"u","timestamp":"00:00:01"}]}'
     )
@@ -132,11 +132,11 @@ def test_node_quiz_returns_structured_error_when_parser_and_fallback_fail(monkey
     monkeypatch.setattr(quiz, "ChatPromptTemplate", _FakeChatPromptTemplate)
 
     result = asyncio.run(quiz.node_quiz({
-        "messages": [HumanMessage(content="tạo quiz cnn")]
+        "messages": [HumanMessage(content="create cnn quiz")]
     }))
 
     assert result["response"]["type"] == "error"
-    assert "Lỗi tạo quiz" in result["response"]["text"]
+    assert "Failed to generate quiz" in result["response"]["text"]
 
 
 @pytest.mark.parametrize(
@@ -202,7 +202,7 @@ def test_node_quiz_honors_structured_settings_and_hides_excluded_fields(
     monkeypatch.setattr(quiz, "get_llm", lambda: object())
     monkeypatch.setattr(quiz, "JsonOutputParser", _FakeJsonOutputParser)
     monkeypatch.setattr(quiz, "ChatPromptTemplate", FakePromptTemplate)
-    query = "Tạo 1 câu trả lời ngắn bằng tiếng Anh về CNN cho người mới học."
+    query = "Create 1 hard short-answer question in English about CNN for beginners."
     args = {
         "query": query,
         "topic": "CNN",
@@ -289,9 +289,9 @@ def test_quiz_settings_keep_mcq_default_and_legacy_count_variants(
 @pytest.mark.parametrize(
     ("query", "expected_count"),
     [
-        ("Từ 25 câu hỏi ôn tập CNN, chọn 3 câu làm quiz.", 3),
-        ("Chọn 3 câu làm quiz từ bộ 25 câu hỏi ôn tập CNN.", 3),
-        ("Tạo quiz từ bộ 25 câu hỏi ôn tập CNN.", None),
+        ("From 25 CNN review questions, pick 3 questions for a quiz.", 3),
+        ("Pick 3 questions for a quiz from a bank of 25 CNN review questions.", 3),
+        ("Create a quiz from a bank of 25 CNN review questions.", None),
     ],
 )
 def test_quiz_uses_requested_size_not_source_bank_size(query, expected_count):
@@ -300,10 +300,10 @@ def test_quiz_uses_requested_size_not_source_bank_size(query, expected_count):
 @pytest.mark.parametrize(
     ("query", "generated_count", "generated_options", "expected_error"),
     [
-        ("Tạo 21 câu trắc nghiệm về CNN, mỗi câu có 22 lựa chọn.", 3, 22, "21 câu"),
-        ("Tạo 21 câu trắc nghiệm về CNN, mỗi câu có 22 lựa chọn.", 21, 4, "22 lựa chọn"),
-        ("Tạo 21 câu trắc nghiệm về CNN, mỗi câu có 22 lựa chọn.", 21, 22, None),
-        ("Tạo hai mươi mốt câu trắc nghiệm về CNN, mỗi câu có 22 lựa chọn.", 3, 22, "số câu"),
+        ("Create 21 multiple-choice questions on CNN, each with 22 options.", 3, 22, "21 questions"),
+        ("Create 21 multiple-choice questions on CNN, each with 22 options.", 21, 4, "22 options"),
+        ("Create 21 multiple-choice questions on CNN, each with 22 options.", 21, 22, None),
+        ("Create twenty-one multiple-choice questions on CNN, each with 22 options.", 3, 22, "number of questions"),
     ],
 )
 def test_node_quiz_rejects_wrong_counts_outside_jev_choices(
@@ -312,10 +312,10 @@ def test_node_quiz_rejects_wrong_counts_outside_jev_choices(
     quizzes = [
         {
             "question_type": "multiple_choice",
-            "question": f"Câu {index}?",
+            "question": f"Question {index}?",
             "options": ["A"] + [f"B{option}" for option in range(generated_options - 1)],
             "correct_answer": "A",
-            "explanation": "Giải thích",
+            "explanation": "Explanation",
             "video_url": "https://youtube.com/watch?v=abc",
             "video_title": "CNN",
             "timestamp": "00:00:01",
@@ -352,15 +352,15 @@ def test_node_quiz_rejects_wrong_counts_outside_jev_choices(
 def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypatch, answer):
     _stub_quiz_output(monkeypatch, [{
         "question_type": "multiple_choice",
-        "question": "CNN dùng phép gì?",
+        "question": "What operation does CNN use?",
         "options": [" A.  Convolution ", "B. Poo\u200dling"],
         "correct_answer": answer,
-        "explanation": "Tích chập áp dụng kernel.",
+        "explanation": "Convolution applies a kernel.",
         "video_url": "https://example.test/lecture#notes",
         "video_title": "CNN",
         "timestamp": "00:00:01",
     }])
-    query = "Tạo 1 câu trắc nghiệm về CNN, mỗi câu có 2 lựa chọn."
+    query = "Create 1 multiple-choice question about CNN, each with 2 options."
     response = asyncio.run(quiz.node_quiz({
         "messages": [HumanMessage(content=query)],
         "tool_calls": [{"name": "GenerateQuiz", "args": {
@@ -373,7 +373,7 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
     assert response["quizzes"][0]["correct_answer"] == " A.  Convolution "
     assert response["quizzes"][0]["options"] == [" A.  Convolution ", "B. Poo\u200dling"]
     assert "(https://example.test/lecture?t=1#notes)" in response["text"]
-    assert "**Đáp án tham khảo:**  A.  Convolution " in response["text"]
+    assert "**Reference Answer:**  A.  Convolution " in response["text"]
 
 
 @pytest.mark.parametrize(("fields", "expected"), [
@@ -399,7 +399,7 @@ def test_quiz_normalizes_labeled_correct_answer_for_interactive_grading(monkeypa
     ),
 ])
 def test_quiz_keeps_raw_grading_values_and_normalizes_display_only_fields(fields, expected):
-    normalized = quiz.normalize_quiz_question({"question": "Chọn đáp án", **fields})
+    normalized = quiz.normalize_quiz_question({"question": "Choose an answer", **fields})
     assert {key: normalized[key] for key in expected} == expected
 
 
@@ -407,14 +407,14 @@ def test_generated_quiz_preserves_exact_choice_and_ignores_invisible_optional_te
     answer = "\u202eabc\u202c"
     options = ["abc", answer]
     _stub_quiz_output(monkeypatch, [{
-        "question": "Chọn đáp án",
+        "question": "Choose an answer",
         "options": options,
         "correct_answer": answer,
         "video_url": "https://example.test/lecture",
         "video_title": "\u200d",
         "explanation": "\u200c",
     }])
-    query = "Tạo 1 câu trắc nghiệm, mỗi câu có 2 lựa chọn."
+    query = "Create 1 multiple-choice question, each with 2 options."
     response = asyncio.run(quiz.node_quiz({
         "messages": [HumanMessage(content=query)],
         "tool_calls": [{"name": "GenerateQuiz", "args": {
@@ -428,5 +428,5 @@ def test_generated_quiz_preserves_exact_choice_and_ignores_invisible_optional_te
     assert question["options"] == options
     assert [i for i, option in enumerate(question["options"]) if option == question["correct_answer"]] == [1]
     assert question["video_title"] == question["explanation"] == ""
-    assert "[bài giảng](https://example.test/lecture)" in response["text"]
-    assert "**Giải thích:**" not in response["text"]
+    assert "[lecture](https://example.test/lecture)" in response["text"]
+    assert "**Explanation:**" not in response["text"]

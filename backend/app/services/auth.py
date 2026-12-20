@@ -23,8 +23,8 @@ from fastapi import HTTPException, status
 from jose import JWTError
 
 
-_EMAIL_TAKEN = "Email đã được đăng ký"
-_USERNAME_TAKEN = "Username đã được sử dụng"
+_EMAIL_TAKEN = "Email is already registered"
+_USERNAME_TAKEN = "Username is already taken"
 _REGISTRATION_CONFLICTS = {
     "ix_users_email": _EMAIL_TAKEN,
     "ix_users_username": _USERNAME_TAKEN,
@@ -32,7 +32,7 @@ _REGISTRATION_CONFLICTS = {
 
 
 def register_user(db: Session, email: str, username: str, password: str) -> User:
-    """Tạo tài khoản mới. Raise 409 nếu email/username đã tồn tại."""
+    """Create a new account. Raises 409 if email/username already exists."""
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=_EMAIL_TAKEN
@@ -73,21 +73,21 @@ def login_user(
     ip_address: str = None,
 ) -> tuple[str, str]:
     """
-    Xác thực thông tin đăng nhập, tạo JWT Access + Refresh token.
-    Trả về (access_token, refresh_token).
+    Verify login credentials and issue JWT Access + Refresh tokens.
+    Returns (access_token, refresh_token).
     """
     user = db.query(User).filter(User.email == email).first()
     if not user or not verify_password(password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Email hoặc mật khẩu không đúng",
+            detail="Invalid email or password",
         )
     if not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị vô hiệu hóa"
+            status_code=status.HTTP_403_FORBIDDEN, detail="Account has been deactivated"
         )
 
-    # Tạo session mới với token_family_id mới
+    # Create a new session with a fresh token_family_id
     family_id = uuid.uuid4()
     session_id = uuid.uuid4()
     expire = datetime.now(timezone.utc) + timedelta(
@@ -111,7 +111,7 @@ def login_user(
     )
     db.add(session)
 
-    # Cập nhật last_login_at
+    # Update last_login_at
     user.last_login_at = datetime.now(timezone.utc)
 
     # Audit log
@@ -127,12 +127,12 @@ def rotate_refresh_token(
     old_refresh_token: str,
 ) -> tuple[str, str]:
     """
-    JWT Rotation với Reuse Detection.
-    Trả về (new_access_token, new_refresh_token).
+    JWT Rotation with reuse detection.
+    Returns (new_access_token, new_refresh_token).
     """
     invalid_exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Refresh token không hợp lệ hoặc đã hết hạn",
+        detail="Refresh token is invalid or expired",
     )
     try:
         payload = decode_token(old_refresh_token)
@@ -144,20 +144,20 @@ def rotate_refresh_token(
     except (JWTError, KeyError):
         raise invalid_exc
 
-    # Kiểm tra JTI trong blacklist Redis (đã dùng rồi)
+    # Check JTI in Redis blacklist (already used)
     if is_jti_blacklisted(redis_client, old_jti):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token đã được sử dụng — có thể đang bị tấn công",
+            detail="Token has already been used — possible replay attack",
         )
 
-    # Truy vấn session theo ID
+    # Look up session by ID
     session = db.query(UserSession).filter(UserSession.id == sid).first()
 
-    # Reuse Detection: hash không khớp → token cũ bị dùng lại
+    # Reuse Detection: hash mismatch → old token was reused
     if not session or hash_token(old_refresh_token) != session.refresh_token_hash:
         if session:
-            # Thu hồi toàn bộ token trong cùng family
+            # Revoke all tokens in the same family
             _revoke_family(db, session.token_family_id)
             db.add(
                 AuditLog(
@@ -169,23 +169,23 @@ def rotate_refresh_token(
             db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Phát hiện Refresh Token bị dùng lại — đã đăng xuất khỏi tất cả thiết bị",
+            detail="Refresh token reuse detected — logged out from all devices",
         )
 
-    # Tạo cặp token mới
+    # Issue a new token pair
     new_access_token = create_access_token(email, sid=sid)
     new_refresh_token, _ = create_refresh_token(
         email, sid, str(session.token_family_id)
     )
 
-    # Cập nhật hash trong DB
+    # Update hash in DB
     session.refresh_token_hash = hash_token(new_refresh_token)
     session.expires_at = datetime.now(timezone.utc) + timedelta(
         days=settings.REFRESH_TOKEN_EXPIRE_DAYS
     )
     db.commit()
 
-    # Đưa JTI cũ vào Redis blacklist (TTL = thời gian còn lại của access token)
+    # Add old JTI to Redis blacklist (TTL = remaining access token lifetime)
     ttl = settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
     blacklist_jti(redis_client, old_jti, ttl)
 
@@ -199,7 +199,7 @@ def logout_user(
     user_id: uuid.UUID,
     session_id: uuid.UUID | None = None,
 ) -> None:
-    """Đăng xuất — blacklist access JTI và xóa session."""
+    """Log out — blacklist access JTI and revoke the session."""
     ttl = settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
     blacklist_jti(redis_client, access_jti, ttl)
     if session_id is not None:
@@ -219,7 +219,7 @@ def logout_user(
 
 
 def _revoke_family(db: Session, family_id: uuid.UUID) -> None:
-    """Thu hồi toàn bộ sessions thuộc cùng token_family_id."""
+    """Revoke all sessions belonging to the same token_family_id."""
     now = datetime.now(timezone.utc)
     sessions = (
         db.query(UserSession)

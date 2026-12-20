@@ -68,7 +68,7 @@ class UserSession(Base):
 
 
 class ChatHistory(Base):
-    """Lưu trữ lịch sử hội thoại của user."""
+    """Stores user conversation history."""
     __tablename__ = "chat_history"
     __table_args__ = (
         Index("uq_chat_history_turn_role", "user_id", "session_id", "turn_id", "role", unique=True),
@@ -77,7 +77,7 @@ class ChatHistory(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    session_id: Mapped[str] = mapped_column(String(100), index=True)  # Nhóm các tin nhắn theo conversation
+    session_id: Mapped[str] = mapped_column(String(100), index=True)  # Groups messages by conversation
     turn_id: Mapped[Optional[str]] = mapped_column(String(100))
     role: Mapped[str] = mapped_column(String(20))  # 'user' | 'assistant'
     content: Mapped[str] = mapped_column(Text, nullable=False)

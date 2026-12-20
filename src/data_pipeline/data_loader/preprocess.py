@@ -1,17 +1,17 @@
 """
 File: preprocess.py
-Chức năng:
-- Duyệt qua tất cả transcript trong data/<playlist>/transcripts/
-- Phát hiện file transcript bị lỗi (rỗng, ký tự lạ, hallucination, lặp, language switching, timestamp)
-- Sửa chính tả bằng OpenAI API (GPT)
-- Refetch lại transcript bị lỗi bằng Whisper (thử nhiều model)
-- Lưu TẤT CẢ file đã xử lý vào data/<playlist>/processed_transcripts/
-- GIỮ NGUYÊN file gốc trong transcripts/
+Purpose:
+- Scan all transcripts in data/<playlist>/transcripts/
+- Detect corrupted transcript files (empty, garbled chars, hallucinations, repetition, language switching, timestamp gaps)
+- Proofread spelling via OpenAI API (GPT)
+- Refetch corrupted transcripts with Whisper (trying multiple model sizes)
+- Save processed files into data/<playlist>/processed_transcripts/
+- Preserve original files in transcripts/
 
-Cách dùng:
-    python -m data_loader.preprocess                    # Kiểm tra tất cả
-    python -m data_loader.preprocess --force-refetch    # Refetch file lỗi
-    python -m data_loader.preprocess --playlist <n>  # Chỉ xử lý 1 playlist
+Usage:
+    python -m src.data_pipeline.data_loader.preprocess                    # Validate all
+    python -m src.data_pipeline.data_loader.preprocess --force-refetch    # Refetch corrupted files
+    python -m src.data_pipeline.data_loader.preprocess --playlist <n>     # Process one playlist
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ if sys.stdout.encoding is None or sys.stdout.encoding.lower() != 'utf-8':
     try:
         sys.stdout.reconfigure(encoding='utf-8')
     except AttributeError:
-        # Python < 3.7 không có reconfigure
+        # Python < 3.7 lacks reconfigure
         pass
 
 from .youtube_fetchers import (
@@ -42,7 +42,7 @@ from .llm_utils import correct_transcript_spelling
 from .utils import CAPTION_LINE, is_indexable_caption, write_transcript
 
 # =====================================================================
-# Đường dẫn
+# Paths
 # =====================================================================
 ROOT_DIR = Path(__file__).resolve().parents[3]
 DATA_ROOT = ROOT_DIR / "data"
@@ -52,28 +52,28 @@ load_dotenv()
 
 
 # =====================================================================
-# TranscriptValidator - Phát hiện lỗi (IMPROVED)
+# TranscriptValidator - Corruption detection
 # =====================================================================
 class TranscriptValidator:
-    """Phát hiện transcript bị lỗi - Version nâng cao"""
+    """Detect corrupted or low-quality transcripts."""
 
     @staticmethod
     def is_corrupted(text: str) -> Tuple[bool, str]:
         """
-        Kiểm tra transcript có bị lỗi không
+        Check whether a transcript is corrupted.
         Returns: (is_corrupted: bool, reason: str)
         """
         if not text or len(text.strip()) < 50:
             return True, "empty_or_too_short"
 
-        # Tỷ lệ ký tự lạ
+        # Ratio of unexpected characters
         weird_chars = sum(
             1 for c in text if not c.isalnum() and c not in " .,!?-\n'\"()[]:"
         )
         if len(text) > 0 and weird_chars / len(text) > 0.3:
             return True, "too_many_weird_chars"
 
-        # 1. Phát hiện hallucination của Whisper
+        # 1. Detect Whisper hallucinations (keep Vietnamese outro phrases for the Vietnamese lecture corpus)
         hallucination_patterns = [
             "thank you for watching",
             "subscribe to my channel",
@@ -90,40 +90,36 @@ class TranscriptValidator:
         if repeated_count > 5:
             return True, "whisper_hallucination"
 
-        # 2. Phát hiện lặp lại câu/đoạn (Repetition)
+        # 2. Detect consecutive line repetition
         lines = [line.strip() for line in text.split("\n") if line.strip()]
         if len(lines) > 5:
-            # Kiểm tra câu lặp liên tiếp
             consecutive_repeats = 0
             for i in range(len(lines) - 1):
-                # Lấy phần text (bỏ timestamp)
+                # Strip leading timestamp
                 text1 = re.sub(r"^\d+:\d+:\d+ - \d+:\d+:\d+,\s*", "", lines[i])
                 text2 = re.sub(r"^\d+:\d+:\d+ - \d+:\d+:\d+,\s*", "", lines[i + 1])
 
                 if text1 == text2:
                     consecutive_repeats += 1
-                    if consecutive_repeats >= 3:  # 3 câu giống nhau liên tiếp
+                    if consecutive_repeats >= 3:
                         return True, "excessive_line_repetition"
                 else:
                     consecutive_repeats = 0
 
-        # 3. Phát hiện lặp từ quá nhiều
+        # 3. Detect excessive word repetition
         words = text.split()
         if len(words) > 10:
             unique_ratio = len(set(words)) / len(words)
-            if unique_ratio < 0.1:  # Quá 90% từ lặp lại
+            if unique_ratio < 0.1:
                 return True, "excessive_word_repetition"
 
-        # 4. Phát hiện language switching (chuyển ngôn ngữ đột ngột)
-        # Đếm tỷ lệ chữ Latin vs chữ Việt
+        # 4. Detect unexpected language switching away from Vietnamese source lectures
         latin_chars = sum(1 for c in text if c.isalpha() and ord(c) < 128)
         vietnamese_chars = sum(1 for c in text if c.isalpha() and ord(c) >= 128)
         total_chars = latin_chars + vietnamese_chars
 
         if total_chars > 100:
-            # Nếu >80% là Latin → có thể bị dịch sang tiếng Anh
             if latin_chars / total_chars > 0.8:
-                # Kiểm tra có phải tiếng Anh thật không (có nhiều từ tiếng Anh phổ biến)
                 english_words = [
                     "the",
                     "and",
@@ -140,14 +136,14 @@ class TranscriptValidator:
                 if english_count >= 5:
                     return True, "language_switched_to_english"
 
-        # 5. Kiểm tra timestamp không liên tục
+        # 5. Detect large timestamp discontinuities
         timestamp_pattern = r"(\d+):(\d+):(\d+) - (\d+):(\d+):(\d+)"
         timestamps = re.findall(timestamp_pattern, text)
 
         if len(timestamps) > 2:
             gaps = []
             for i in range(len(timestamps) - 1):
-                # End time của dòng hiện tại
+                # End time of current line
                 h1, m1, s1 = (
                     int(timestamps[i][3]),
                     int(timestamps[i][4]),
@@ -155,7 +151,7 @@ class TranscriptValidator:
                 )
                 end_time1 = h1 * 3600 + m1 * 60 + s1
 
-                # Start time của dòng tiếp theo
+                # Start time of next line
                 h2, m2, s2 = (
                     int(timestamps[i + 1][0]),
                     int(timestamps[i + 1][1]),
@@ -166,7 +162,7 @@ class TranscriptValidator:
                 gap = start_time2 - end_time1
                 gaps.append(gap)
 
-            # Nếu có khoảng cách >60s giữa các dòng → có vấn đề
+            # Flag gaps exceeding 60 seconds
             if any(gap > 60 for gap in gaps):
                 return True, "timestamp_discontinuous"
 
@@ -174,22 +170,22 @@ class TranscriptValidator:
 
 
 # =====================================================================
-# LLMSpellChecker - Sửa chính tả bằng LLM (OpenAI)
+# LLMSpellChecker - LLM spell checking (OpenAI)
 # =====================================================================
 class LLMSpellChecker:
-    """Sửa chính tả bằng OpenAI LLM."""
+    """Spell checker backed by an OpenAI LLM."""
 
     def __init__(self):
-        print("[OK] LLM spell checker (OpenAI) da san sang")
+        print("[OK] LLM spell checker (OpenAI) ready")
 
     def correct_text(self, text: str) -> tuple[str, bool]:
-        """Trả về văn bản và trạng thái sửa thành công mọi batch."""
+        """Return corrected text and whether every batch succeeded."""
         lines = text.split('\n')
-        batch_size = 20  # Sửa 20 dòng một lần
+        batch_size = 20  # Correct 20 lines per batch
         corrected_lines = []
         all_batches_corrected = True
 
-        print(f"   (Batching: {len(lines)} dòng -> {len(lines)//batch_size + 1} đợt)")
+        print(f"   (Batching: {len(lines)} lines -> {len(lines)//batch_size + 1} batch(es))")
 
         def caption_times(batch: str):
             timestamps = []
@@ -212,7 +208,7 @@ class LLMSpellChecker:
             if corrected_batch and original_times and caption_times(corrected_batch) == original_times:
                 corrected_lines.append(corrected_batch)
             else:
-                # Nếu API lỗi, lấy lại bản gốc của batch đó để không mất dữ liệu
+                # Preserve original batch on API error to avoid losing data
                 corrected_lines.append(batch)
                 all_batches_corrected = False
 
@@ -223,7 +219,7 @@ class LLMSpellChecker:
 # TranscriptPreprocessor - Main
 # =====================================================================
 class TranscriptPreprocessor:
-    """Module preprocess chính"""
+    """Main transcript preprocessing module."""
 
     def __init__(self, use_llm: bool = True):
         self.validator = TranscriptValidator()
@@ -236,9 +232,9 @@ class TranscriptPreprocessor:
         self.whisper_fetcher = None
 
     def process_all_playlists(self, force_refetch: bool = False):
-        """Duyệt tất cả playlist trong data/"""
+        """Process all playlists in data/."""
         if not DATA_ROOT.exists():
-            print(f"[WARN] Không tìm thấy thư mục data: {DATA_ROOT}")
+            print(f"[WARN] Data directory not found: {DATA_ROOT}")
             return
 
         for playlist_folder in DATA_ROOT.iterdir():
@@ -253,18 +249,18 @@ class TranscriptPreprocessor:
             self.process_playlist(playlist_folder, force_refetch)
 
     def process_playlist(self, playlist_folder: Path, force_refetch: bool = False):
-        """Xử lý một playlist"""
+        """Process one playlist."""
         transcripts_dir = playlist_folder / "transcripts"
         if not transcripts_dir.exists():
-            print(f"[SKIP] Không có thư mục transcripts, bỏ qua")
+            print(f"[SKIP] No transcripts directory found, skipping")
             return
 
-        # Tạo thư mục processed_transcripts
+        # Create processed_transcripts directory
         processed_dir = playlist_folder / "processed_transcripts"
         processed_dir.mkdir(exist_ok=True)
         print(f"[DIR] Output folder: {processed_dir.resolve()}\n")
 
-        # Load metadata để lấy video titles và index
+        # Load metadata for video titles and indices
         metadata_file = playlist_folder / "metadata.json"
         video_info = {}  # {video_id: {"title": ..., "index": ...}}
         if metadata_file.exists():
@@ -276,7 +272,7 @@ class TranscriptPreprocessor:
                         "index": idx,
                     }
             except Exception as e:
-                print(f"[WARN] Không đọc được metadata: {e}")
+                print(f"[WARN] Unable to read metadata: {e}")
 
         audio_dir = playlist_folder / "audio"
         corrupted_log = playlist_folder / "corrupted_transcripts.json"
@@ -284,10 +280,10 @@ class TranscriptPreprocessor:
 
         txt_files = list(transcripts_dir.glob("*.txt"))
         if not txt_files:
-            print("[SKIP] Không có file transcript nào")
+            print("[SKIP] No transcript files found")
             return
 
-        print(f"[STAT] Tìm thấy {len(txt_files)} transcript\n")
+        print(f"[STAT] Found {len(txt_files)} transcript(s)\n")
 
         processed_count = 0
         skipped_count = 0
@@ -300,27 +296,27 @@ class TranscriptPreprocessor:
             print(f"[SEARCH] Video #{info['index']}: {info['title']}")
             print(f"📄 Source: {txt_file.resolve()}")
 
-            # Đọc transcript gốc
+            # Read original transcript
             try:
                 text = txt_file.read_text(encoding="utf-8")
             except Exception as e:
-                print(f"[ERR] Không đọc được file: {e}")
+                print(f"[ERR] Failed to read file: {e}")
                 skipped_count += 1
                 continue
 
-            # skip nếu đã qua rồi
+            # Skip if already processed
             output_file = processed_dir / f"{video_id}.txt"
 
             if output_file.exists() and not force_refetch:
-                print(f"[SKIP] Đã xử lý trước đó, bỏ qua")
+                print(f"[SKIP] Already processed, skipping")
                 skipped_count += 1
                 continue
 
-            # 1. Kiểm tra lỗi
+            # 1. Validate
             is_corrupted, reason = self.validator.is_corrupted(text)
 
             if is_corrupted:
-                print(f"[ERR] File bị lỗi: {reason}")
+                print(f"[ERR] Corrupted file: {reason}")
                 corrupted_data.append(
                     {
                         "video_id": video_id,
@@ -336,61 +332,60 @@ class TranscriptPreprocessor:
                     refetched_text = self._refetch_transcript(video_id, audio_dir)
 
                     if refetched_text:
-                        # Lưu vào processed
                         write_transcript(output_file, refetched_text)
                         print(f"💾 Saved: {output_file.resolve()}")
                         processed_count += 1
                     else:
-                        print(f"[WARN] Không thể refetch, bỏ qua file này")
+                        print(f"[WARN] Unable to refetch, skipping file")
                         skipped_count += 1
                 else:
-                    print(f"[WARN] Dùng --force-refetch để tự động refetch")
+                    print(f"[WARN] Pass --force-refetch to refetch automatically")
                     skipped_count += 1
                 continue
 
-            # 2. File OK - Sửa chính tả bằng LLM
+            # 2. File OK - Spell-check with LLM
             print(f"[OK] File OK")
             final_text = text
             correction_succeeded = True
 
             if self.spell_checker:
-                print(f"[EDIT] Đang sửa chính tả với LLM...")
+                print(f"[EDIT] Proofreading with LLM...")
                 corrected, correction_succeeded = self.spell_checker.correct_text(text)
 
                 if corrected:
-                    # Validate lại sau khi sửa
+                    # Re-validate after correction
                     is_corrupted_after, reason_after = self.validator.is_corrupted(
                         corrected
                     )
 
                     if is_corrupted_after:
-                        print(f"[WARN] LLM sửa bị lỗi ({reason_after})")
+                        print(f"[WARN] LLM output failed validation ({reason_after})")
                         correction_succeeded = False
                     else:
                         if corrected != text:
-                            print(f"[OK] Đã sửa chính tả")
+                            print(f"[OK] Spelling corrected")
                         else:
-                            print(f"[SKIP] Không cần sửa")
+                            print(f"[SKIP] No changes needed")
                         final_text = corrected
                 else:
-                    print(f"[WARN] LLM lỗi")
+                    print(f"[WARN] LLM error")
                     correction_succeeded = False
             else:
-                print(f"[SKIP] Bỏ qua sửa chính tả (không có OpenAI API key)")
+                print(f"[SKIP] Skipping spell check (no OpenAI API key)")
 
-            # 3. Lưu vào processed_transcripts
+            # 3. Save to processed_transcripts
             if not write_transcript(output_file, final_text, replace_existing=correction_succeeded):
-                print("[SKIP] Giữ bản transcript đã xử lý")
+                print("[SKIP] Keeping existing processed transcript")
                 skipped_count += 1
                 continue
             print(f"💾 Saved: {output_file.resolve()}")
             processed_count += 1
 
-        # Lưu log file lỗi
+        # Save corrupted files log
         if corrupted_data:
             save_json({"corrupted_files": corrupted_data}, corrupted_log)
-            print(f"\n📋 Đã lưu danh sách file lỗi: {corrupted_log.resolve()}")
-            print(f"   Tổng file lỗi: {len(corrupted_data)}")
+            print(f"\n📋 Saved corrupted files report: {corrupted_log.resolve()}")
+            print(f"   Total corrupted files: {len(corrupted_data)}")
 
         # Summary
         print(f"\n{'=' * 70}")
@@ -402,74 +397,65 @@ class TranscriptPreprocessor:
 
     def _refetch_transcript(self, video_id: str, audio_dir: Path) -> Optional[str]:
         """
-        Refetch transcript bằng Whisper
-        Thử nhiều model sizes nếu model hiện tại thất bại
-        Returns: transcript text hoặc None
+        Refetch a transcript with Whisper, trying larger model sizes on failure.
+        Returns: transcript text or None
         """
-        # Model sizes để thử (từ nhỏ đến lớn)
         model_sizes = ["base", "small", "medium", "large"]
 
         try:
-            # Thử từng model size
             for model_size in model_sizes:
-                print(f"   [RETRY] Thử Whisper model '{model_size}'...")
+                print(f"   [RETRY] Trying Whisper model '{model_size}'...")
 
                 try:
-                    # Tạo fetcher mới với model size khác
                     fetcher = TranscriptWhisperFetcher(
                         audio_dir=str(audio_dir), model_size=model_size
                     )
 
-                    # Fetch
                     whisper_data = fetcher.fetch_transcript_from(
                         video_id,
-                        cleanup=False,  # Không xóa audio để thử model khác
+                        cleanup=False,  # Keep audio to retry other model sizes
                         show_segments=False,
                     )
 
                     if not whisper_data or not whisper_data.get("segments"):
-                        print(f"   [WARN] Model '{model_size}' không trả về segments")
+                        print(f"   [WARN] Model '{model_size}' returned no segments")
                         continue
 
-                    # Normalize
                     segments = normalize_whisper_segments(whisper_data["segments"])
                     txt = segments_to_txt_with_timestamp(segments)
 
-                    # Kiểm tra kết quả có bị lỗi không
                     is_corrupted, reason = self.validator.is_corrupted(txt)
 
                     if is_corrupted:
-                        print(f"   [WARN] Model '{model_size}' vẫn bị lỗi: {reason}")
+                        print(f"   [WARN] Model '{model_size}' still failed validation: {reason}")
                         continue
 
-                    # OK - cleanup audio và return
-                    print(f"   [OK] Thành công với model '{model_size}'!")
+                    print(f"   [OK] Succeeded with model '{model_size}'!")
                     self._cleanup_audio(video_id, audio_dir)
                     return txt
 
                 except Exception as e:
-                    print(f"   [ERR] Lỗi với model '{model_size}': {e}")
+                    print(f"   [ERR] Error with model '{model_size}': {e}")
                     continue
 
-            # Nếu tất cả model đều thất bại
-            print(f"   [ERR] Tất cả Whisper models đều thất bại")
+            print(f"   [ERR] All Whisper models failed")
             self._cleanup_audio(video_id, audio_dir)
             return None
 
         except Exception as e:
-            print(f"   [ERR] Lỗi refetch: {e}")
+            print(f"   [ERR] Refetch error: {e}")
             self._cleanup_audio(video_id, audio_dir)
             return None
 
     def _cleanup_audio(self, video_id: str, audio_dir: Path):
-        """Xóa file audio tạm"""
+        """Remove temporary audio file."""
         try:
             audio_file = audio_dir / f"{video_id}.wav"
             if audio_file.exists():
                 audio_file.unlink()
-                print(f"   [CLEAN] Đã xóa audio tạm")
+                print(f"   [CLEAN] Removed temporary audio")
         except Exception as e:
-            print(f"   [WARN] Không xóa được audio: {e}")
+            print(f"   [WARN] Failed to remove audio: {e}")
 
 
 # =====================================================================
@@ -480,49 +466,47 @@ if __name__ == "__main__":
         description="Transcript Preprocessor - Version 2.0",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Ví dụ:
-  # Xử lý tất cả playlist (chỉ validate + sửa chính tả)
-  python -m data_loader.preprocess
+Examples:
+  # Process all playlists (validate + spell check)
+  python -m src.data_pipeline.data_loader.preprocess
   
-  # Xử lý tất cả + refetch file lỗi
-  python -m data_loader.preprocess --force-refetch
+  # Process all + refetch corrupted files
+  python -m src.data_pipeline.data_loader.preprocess --force-refetch
   
-  # Xử lý 1 playlist cụ thể
-  python -m data_loader.preprocess --playlist "cs431-cac-ki-thuat-hoc-sau-va-ung-dung"
+  # Process a single playlist
+  python -m src.data_pipeline.data_loader.preprocess --playlist "cs431-cac-ki-thuat-hoc-sau-va-ung-dung"
         """,
     )
 
     parser.add_argument(
         "--force-refetch",
         action="store_true",
-        help="Tự động refetch transcript bị lỗi bằng Whisper",
+        help="Automatically refetch corrupted transcripts with Whisper",
     )
 
     parser.add_argument(
-        "--playlist", type=str, help="Chỉ xử lý một playlist cụ thể (folder name)"
+        "--playlist", type=str, help="Process only one playlist (folder name)"
     )
 
     parser.add_argument(
         "--api-key",
         type=str,
-        help="OpenAI API key (myAPIKey). Mặc định lấy từ biến môi trường myAPIKey",
+        help="OpenAI API key (myAPIKey). Defaults to the myAPIKey env var",
     )
 
     args = parser.parse_args()
 
-    # Override API key nếu có truyền qua CLI
+    # Override API key if passed on CLI
     if args.api_key:
         os.environ["myAPIKey"] = args.api_key
 
     preprocessor = TranscriptPreprocessor(use_llm=True)
 
     if args.playlist:
-        # Xử lý 1 playlist
         playlist_folder = DATA_ROOT / args.playlist
         if not playlist_folder.exists():
-            print(f"[ERR] Không tìm thấy playlist: {args.playlist}")
+            print(f"[ERR] Playlist not found: {args.playlist}")
         else:
             preprocessor.process_playlist(playlist_folder, args.force_refetch)
     else:
-        # Xử lý tất cả
         preprocessor.process_all_playlists(args.force_refetch)

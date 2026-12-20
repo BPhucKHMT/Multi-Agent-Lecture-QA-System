@@ -86,14 +86,14 @@ def test_jev_supervisor_routes_to_agent_when_available(monkeypatch):
         "messages": [
             HumanMessage(content="previous question"),
             AIMessage(content="previous response"),
-            HumanMessage(content="giải thích self-attention"),
+            HumanMessage(content="explain self-attention"),
         ]
     }))
 
     assert result["tool_calls"] == [{
         "name": "AskTutor",
         "args": {
-            "query": "giải thích self-attention",
+            "query": "explain self-attention",
             "expand_query": False,
         },
     }]
@@ -102,21 +102,21 @@ def test_jev_supervisor_routes_to_agent_when_available(monkeypatch):
 @pytest.mark.parametrize(
     ("jev_answer", "fallback_args", "query", "expected_expand"),
     [
-        pytest.param({"choice": "skip"}, None, "decision tree là gì", False, id="skip"),
-        pytest.param({"choice": "expand"}, None, "nó khác cái trên thế nào", True, id="expand"),
-        pytest.param({}, None, "nó khác cái trên thế nào", True, id="invalid-jev-choice"),
-        pytest.param(None, None, "nó khác cái trên thế nào", True, id="missing-jev-choice"),
+        pytest.param({"choice": "skip"}, None, "what is a decision tree", False, id="skip"),
+        pytest.param({"choice": "expand"}, None, "how does it differ from the above", True, id="expand"),
+        pytest.param({}, None, "how does it differ from the above", True, id="invalid-jev-choice"),
+        pytest.param(None, None, "how does it differ from the above", True, id="missing-jev-choice"),
         pytest.param(
-            None, {"expand_query": False}, "nó khác cái trên thế nào", True, id="fallback-false"
+            None, {"expand_query": False}, "how does it differ from the above", True, id="fallback-false"
         ),
-        pytest.param(None, {}, "nó khác cái trên thế nào", True, id="fallback-missing"),
+        pytest.param(None, {}, "how does it differ from the above", True, id="fallback-missing"),
     ],
 )
 def test_workflow_applies_tutor_expansion_policy(
     monkeypatch, jev_answer, fallback_args, query, expected_expand
 ):
-    prior_question = "Random forest là gì?"
-    prior_answer = "Random forest kết hợp nhiều cây quyết định."
+    prior_question = "What is a random forest?"
+    prior_answer = "A random forest combines multiple decision trees."
     messages = [
         HumanMessage(content=prior_question),
         AIMessage(content=prior_answer),
@@ -147,7 +147,7 @@ def test_workflow_applies_tutor_expansion_policy(
         def get_answer_chain(self):
             def answer(inputs):
                 answer_calls.append(inputs)
-                return AIMessage(content='{"text": "Câu trả lời mẫu."}')
+                return AIMessage(content='{"text": "Sample answer."}')
 
             return RunnableLambda(answer)
 
@@ -275,7 +275,7 @@ def test_nested_coding_subgraph_receives_runnable_config(monkeypatch):
         {
             "tool_calls": [{
                 "name": "CodeAssistant",
-                "args": {"query": "viết hàm sort"},
+                "args": {"query": "write a sort function"},
             }],
         },
         config=config,
@@ -283,7 +283,7 @@ def test_nested_coding_subgraph_receives_runnable_config(monkeypatch):
 
     assert result["response"]["type"] == "coding"
     assert nested.calls == [
-        ({"query": "viết hàm sort"}, {"config": config})
+        ({"query": "write a sort function"}, {"config": config})
     ]
 
 def test_node_supervisor_extracts_tool_call_from_agent_intermediate_steps(monkeypatch):
@@ -295,7 +295,7 @@ def test_node_supervisor_extracts_tool_call_from_agent_intermediate_steps(monkey
     monkeypatch.setattr(lang_graph_rag, "supervisor_llm", fake_llm)
 
     result = asyncio.run(lang_graph_rag.node_supervisor(
-        {"messages": [HumanMessage(content="làm thế nào để học tốt")]}
+        {"messages": [HumanMessage(content="how to study effectively")]}
     ))
 
     assert fake_llm.invoked_with is not None
@@ -332,7 +332,7 @@ def test_workflow_routes_quiz_from_supervisor_agent_tool_step(monkeypatch):
     graph.add_edge("direct", END)
 
     workflow = graph.compile()
-    result = asyncio.run(workflow.ainvoke({"messages": [HumanMessage(content="tạo quiz cnn")]}))
+    result = asyncio.run(workflow.ainvoke({"messages": [HumanMessage(content="create cnn quiz")]}))
     assert result["response"]["type"] == "quiz"
 
 
@@ -341,7 +341,7 @@ def test_workflow_routes_quiz_from_supervisor_agent_tool_step(monkeypatch):
 def test_workflow_routes_math_solver_tool_to_math_node(monkeypatch):
     fake_llm = FakeLLM(tool_calls=[{
         "name": "MathSolver",
-        "args": {"query": "đạo hàm x^2"},
+        "args": {"query": "derivative of x^2"},
         "id": "call-5"
     }])
     monkeypatch.setattr(lang_graph_rag, "supervisor_llm", fake_llm)
@@ -366,7 +366,7 @@ def test_workflow_routes_math_solver_tool_to_math_node(monkeypatch):
     graph.add_edge("direct", END)
 
     workflow = graph.compile()
-    result = asyncio.run(workflow.ainvoke({"messages": [HumanMessage(content="tính đạo hàm x^2")]}))
+    result = asyncio.run(workflow.ainvoke({"messages": [HumanMessage(content="compute derivative of x^2")]}))
     assert result["response"]["type"] == "math"
 
 
@@ -400,7 +400,7 @@ def test_workflow_routes_jev_math_choice_to_math_node(monkeypatch):
     graph.add_edge("direct", END)
 
     workflow = graph.compile()
-    result = asyncio.run(workflow.ainvoke({"messages": [HumanMessage(content="chứng minh bất đẳng thức")]}))
+    result = asyncio.run(workflow.ainvoke({"messages": [HumanMessage(content="prove the inequality")]}))
     assert result["response"]["type"] == "math"
 
 @pytest.mark.parametrize(
@@ -424,24 +424,24 @@ def test_supervisor_routes_every_legacy_tool(tool_name, expected_node):
 def test_node_supervisor_maps_string_tool_input_to_query_arg(monkeypatch):
     fake_llm = FakeLLM(tool_calls=[{
         "name": "CodeAssistant",
-        "args": {"query": "viết hàm sort"},
+        "args": {"query": "write a sort function"},
         "id": "call-6"
     }])
     monkeypatch.setattr(lang_graph_rag, "supervisor_llm", fake_llm)
 
     result = asyncio.run(lang_graph_rag.node_supervisor(
-        {"messages": [HumanMessage(content="giúp mình viết hàm sort")]}
+        {"messages": [HumanMessage(content="help me write a sort function")]}
     ))
 
     assert result["tool_calls"][0]["name"] == "CodeAssistant"
-    assert result["tool_calls"][0]["args"]["query"] == "viết hàm sort"
+    assert result["tool_calls"][0]["args"]["query"] == "write a sort function"
 
 
 def test_node_direct_answer_fallback_to_default_when_last_ai_content_empty():
     result = asyncio.run(lang_graph_rag.node_direct_answer(
         {
             "messages": [
-                HumanMessage(content="Giải thích giúp mình về CNN"),
+                HumanMessage(content="Please explain CNN"),
                 AIMessage(content=""),
             ]
         }
@@ -449,7 +449,7 @@ def test_node_direct_answer_fallback_to_default_when_last_ai_content_empty():
 
     assert (
         result["response"]["text"]
-        == "Mình chưa nhận được nội dung rõ ràng, bạn thử diễn đạt lại giúp mình nhé."
+        == "I did not receive a clear message. Could you please rephrase?"
     )
     assert result["response"]["type"] == "direct"
 
@@ -461,20 +461,20 @@ def test_node_direct_answer_fallback_to_default_when_no_message_content():
 
     assert (
         result["response"]["text"]
-        == "Mình chưa nhận được nội dung rõ ràng, bạn thử diễn đạt lại giúp mình nhé."
+        == "I did not receive a clear message. Could you please rephrase?"
     )
     assert result["response"]["type"] == "direct"
 
 
 def test_node_direct_answer_does_not_echo_when_last_message_is_human():
-    user_text = "Đây là nội dung người dùng, không được echo."
+    user_text = "User content that must not be echoed."
     result = asyncio.run(lang_graph_rag.node_direct_answer(
-        {"messages": [AIMessage(content="Mình có thể hỗ trợ bạn."), HumanMessage(content=user_text)]}
+        {"messages": [AIMessage(content="I can help you."), HumanMessage(content=user_text)]}
     ))
 
     assert (
         result["response"]["text"]
-        == "Mình chưa nhận được nội dung rõ ràng, bạn thử diễn đạt lại giúp mình nhé."
+        == "I did not receive a clear message. Could you please rephrase?"
     )
     assert result["response"]["type"] == "direct"
 
@@ -485,8 +485,8 @@ def test_node_supervisor_falls_back_to_tutor_when_output_empty_and_no_tool_calls
     monkeypatch.setattr(lang_graph_rag, "supervisor_llm", fake_llm)
 
     result = asyncio.run(lang_graph_rag.node_supervisor(
-        {"messages": [HumanMessage(content="linear regression là cái gì")]}
+        {"messages": [HumanMessage(content="what is a linear regression model")]}
     ))
 
     assert result["tool_calls"][0]["name"] == "AskTutor"
-    assert result["tool_calls"][0]["args"]["query"] == "linear regression là cái gì"
+    assert result["tool_calls"][0]["args"]["query"] == "what is a linear regression model"

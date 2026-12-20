@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, Any, List
 
 class PipelineState:
-    """Track trạng thái pipeline + backup dữ liệu."""
+    """Track pipeline status and data backups."""
     
     def __init__(self, state_file: str = "artifacts/pipeline_state.json", backup_root: str = "artifacts/backups"):
         self.state_file = Path(state_file)
@@ -29,11 +29,11 @@ class PipelineState:
             json.dump(self.state, f, indent=2, ensure_ascii=False)
 
     def get_status(self, playlist_id: str, step: str) -> Dict[str, Any]:
-        """Lấy trạng thái của một bước cụ thể."""
+        """Get the current status of a specific step."""
         return self.state.get("playlists", {}).get(playlist_id, {}).get(step, {"status": "pending"})
 
     def set_status(self, playlist_id: str, step: str, status: str, **extra):
-        """Cập nhật trạng thái và lưu lại."""
+        """Update step status and persist state."""
         if "playlists" not in self.state:
             self.state["playlists"] = {}
         if playlist_id not in self.state["playlists"]:
@@ -48,8 +48,8 @@ class PipelineState:
 
     def backup(self, step_name: str, folder_name: str, target_paths: List[str]) -> str:
         """
-        Backup các file/thư mục quan trọng trước khi ghi đè.
-        Return: Đường dẫn thư mục backup.
+        Back up critical files/directories before overwriting.
+        Returns: backup directory path.
         """
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_dir = self.backup_root / f"{step_name}_{folder_name}_{timestamp}"
@@ -67,7 +67,7 @@ class PipelineState:
         return str(backup_dir)
 
     def print_status(self):
-        """In bảng trạng thái ra console."""
+        """Print a status report table to the console."""
         print("\n" + "="*50)
         print("📊 PIPELINE STATUS REPORT")
         print("="*50)

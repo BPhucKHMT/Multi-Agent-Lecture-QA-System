@@ -1,2 +1,2 @@
-"""Package gốc cho kiến trúc backend/domain mới."""
+"""Root package for the backend/domain architecture."""
 

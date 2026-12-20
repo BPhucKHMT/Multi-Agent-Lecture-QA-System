@@ -1,4 +1,4 @@
-"""Module generation — cấu hình LLM cho generation và supervisor."""
+"""Generation module — LLM configuration for generation and supervisor."""
 import os
 from dotenv import load_dotenv
 
@@ -6,7 +6,7 @@ load_dotenv()
 
 
 def get_llm():
-    """LLM cho generation (Tutor, Coding, Math, Quiz)."""
+    """LLM for generation (Tutor, Coding, Math, Quiz)."""
     from langchain_openai import ChatOpenAI
     max_tokens = int(os.getenv("OPENAI_MAX_TOKENS", "8192"))
     kwargs = {
@@ -19,7 +19,7 @@ def get_llm():
 
 
 def get_internal_llm():
-    """LLM không streaming dùng cho Query Expansion hoặc các tác vụ ngầm."""
+    """Non-streaming LLM used for query expansion and background tasks."""
     from langchain_openai import ChatOpenAI
     max_tokens = int(os.getenv("OPENAI_INTERNAL_MAX_TOKENS", "1024"))
     kwargs = {
@@ -32,7 +32,7 @@ def get_internal_llm():
 
 
 def get_supervisor_llm():
-    """LLM Supervisor trực tiếp từ OpenAI (GPT-6 Luna fallback)."""
+    """Direct OpenAI Supervisor LLM (GPT-6 Luna fallback)."""
     import httpx
     from langchain_openai import ChatOpenAI
     from openai import (
@@ -56,7 +56,7 @@ def get_supervisor_llm():
     if openai_proxy:
         return ChatOpenAI(**kwargs)
 
-    # Transport riêng bỏ qua proxy hệ thống và vẫn đọc chứng chỉ CA từ môi trường.
+    # Dedicated transport skips system proxies while still honoring CA certs from the environment.
     kwargs["http_client"] = DefaultHttpxClient(
         transport=httpx.HTTPTransport(limits=DEFAULT_CONNECTION_LIMITS),
         timeout=None,
@@ -65,7 +65,7 @@ def get_supervisor_llm():
         transport=httpx.AsyncHTTPTransport(limits=DEFAULT_CONNECTION_LIMITS),
         timeout=None,
     )
-    # Giữ mặc định stream_usage của SDK khi dùng endpoint mặc định.
+    # Keep the SDK default stream_usage when using the default endpoint.
     if (
         openai_proxy is None
         and not os.getenv("OPENAI_API_BASE")

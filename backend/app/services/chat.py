@@ -1,6 +1,6 @@
 """
-Service xử lý hội thoại (Chat) với AI Engine.
-Hỗ trợ Streaming SSE, Semantic Caching, và lưu trữ lịch sử vào DB.
+Service handling conversations (Chat) with the AI engine.
+Supports SSE streaming, semantic caching, and DB history persistence.
 """
 
 import asyncio
@@ -45,14 +45,14 @@ SEMANTIC_CACHE_ENABLED = settings.SEMANTIC_CACHE_ENABLED
 
 logger = logging.getLogger(__name__)
 
-# --- Cấu hình ---
+# --- Configuration ---
 MAX_HISTORY_MESSAGES = int(os.getenv("PUQ_MAX_STREAM_HISTORY_MESSAGES", "8"))
 
-# --- Hỗ trợ xử lý JSON Stream ---
+# --- JSON stream cleaning helpers ---
 
 
 class JsonStreamCleaner:
-    """Hỗ trợ bóc tách nội dung text sạch từ một luồng JSON dở dang của LLM."""
+    """Extracts clean text content from a partial LLM JSON stream."""
 
     def __init__(self):
         self.buffer = ""
@@ -110,7 +110,7 @@ class JsonStreamCleaner:
         return token
 
     def _decode_text_delta(self, extracted_raw: str) -> str:
-        """Giải mã từng phần value JSON string mà không chờ object hoàn chỉnh."""
+        """Incrementally decode a JSON string value without waiting for the full object."""
         out = []
         i = self.raw_cursor
 
@@ -167,7 +167,7 @@ class JsonStreamCleaner:
 
 
 def _extract_stream_token_content(chunk: Any) -> str:
-    """Trích xuất nội dung text từ chunk của LangChain stream."""
+    """Extract text content from a LangChain stream chunk."""
     if chunk is None:
         return ""
     if isinstance(chunk, str):
@@ -193,7 +193,7 @@ def _extract_stream_token_content(chunk: Any) -> str:
 
 
 def _extract_stream_context(event: dict) -> list:
-    """Trích xuất danh sách video (context) từ event data."""
+    """Extract retrieved video context list from an event payload."""
     data = event.get("data", {})
     output = data.get("output")
     if not output:
@@ -215,12 +215,12 @@ def _extract_stream_context(event: dict) -> list:
 
 
 def _looks_like_json_fragment(token: str) -> bool:
-    """Phát hiện token là mảnh JSON/metadata để không stream ra UI."""
+    """Detect JSON/metadata fragment tokens so they are not streamed to the UI."""
     stripped = (token or "").strip()
     if not stripped:
         return True
 
-    # Structural token hoặc key/value metadata thường gặp
+    # Structural tokens or common metadata keys
     if stripped in {"{", "}", "[", "]", ",", ":", '"'}:
         return True
     if all(c in '{}[],:"\n\t ' for c in stripped):
@@ -235,7 +235,7 @@ def _looks_like_json_fragment(token: str) -> bool:
 
 
 def _split_stream_token(token: str, max_chars: int = 24) -> List[str]:
-    """Chia token lớn thành các mảnh nhỏ để UI render mượt hơn."""
+    """Split large tokens into smaller chunks for smoother UI rendering."""
     if len(token) <= max_chars:
         return [token]
 
@@ -256,7 +256,7 @@ def _split_stream_token(token: str, max_chars: int = 24) -> List[str]:
 async def _yield_token_events(
     token: str, on_first_visible: Callable[[], None] | None = None
 ) -> AsyncGenerator[str, None]:
-    """Yield SSE token events theo mảnh nhỏ để tránh browser nhận một cục lớn."""
+    """Yield SSE token events in small chunks to avoid large bursts reaching the browser."""
     for chunk in _split_stream_token(token):
         if on_first_visible is not None and chunk.strip():
             on_first_visible()
@@ -375,7 +375,7 @@ class _StreamTelemetry:
 
 
 class _ChatTurnError(Exception):
-    """Lỗi lượt chat có thể hiển thị trực tiếp cho người dùng."""
+    """Chat turn error that can be surfaced directly to the user."""
 
 
 def _saved_turn_response(
@@ -391,7 +391,7 @@ def _saved_turn_response(
 
     messages = {row.role: row for row in rows}
     if messages["user"].content != user_message:
-        raise _ChatTurnError("Mã lượt chat đã được dùng cho một câu hỏi khác.")
+        raise _ChatTurnError("This turn ID has already been used for a different question.")
     return messages["assistant"].metadata_json or {}
 
 
@@ -400,7 +400,7 @@ async def _run_db(operation, *args):
     try:
         return await asyncio.shield(work)
     except asyncio.CancelledError:
-        # Chờ worker ngừng dùng session trước khi rollback hoặc đóng session.
+        # Wait for the worker to stop using the session before rolling back or closing it.
         with CancelScope(shield=True):
             completion = asyncio.gather(work, return_exceptions=True)
             while not completion.done():
@@ -432,7 +432,7 @@ def _load_stream_turn(
 
 
 def _lock_chat_writes(db: Session, user_id: Any) -> None:
-    # Tuần tự hóa thao tác lưu và xóa trong các transaction ngắn, kể cả giữa các worker.
+    # Serialize save and delete operations in short transactions, including across workers.
     db.query(User.id).filter(User.id == user_id).with_for_update(key_share=True).first()
 
 
@@ -450,9 +450,9 @@ def _save_completed_turn(
     if previous_message_id is not None and db.query(ChatHistory.id).filter(
         ChatHistory.id == previous_message_id,
     ).first() is None:
-        raise _ChatTurnError("Hội thoại đã bị xóa.")
+        raise _ChatTurnError("Conversation has been deleted.")
 
-    # Lưu cả cặp trong một transaction ngắn để lần thử lại không để lại câu hỏi trùng.
+    # Save both messages in one short transaction so retries never leave duplicate questions.
     completed_at = datetime.now(timezone.utc)
     db.add(ChatHistory(
         user_id=user_id, session_id=session_id, turn_id=turn_id,
@@ -480,7 +480,7 @@ def _success_frames(
     telemetry: _StreamTelemetry, trace_client: Any | None, session_id: str, response: dict,
 ) -> Iterator[str]:
     if not _has_answer(response):
-        raise _ChatTurnError("Không nhận được phản hồi hợp lệ từ AI. Vui lòng thử lại.")
+        raise _ChatTurnError("Did not receive a valid response from the AI. Please try again.")
     telemetry.complete(response)
     with _request_stage(trace_client, "sse_finalize"):
         yield f"data: {json_lib.dumps({'type': 'metadata', 'conversation_id': session_id, 'response': response})}\n\n"
@@ -552,7 +552,7 @@ async def _generate_chat_stream(
     trace_client: Any | None,
     turn_id: str | None,
 ) -> AsyncGenerator[str, None]:
-    """Đọc lịch sử, phát phản hồi và lưu đủ cặp hỏi đáp trước khi báo thành công."""
+    """Load history, stream response, and persist both Q&A messages before reporting success."""
     with _request_stage(trace_client, "history_load"):
         saved, langchain_messages, previous_message_id = await _run_db(
             _load_stream_turn, db, user_id, session_id, turn_id, user_message,
@@ -576,13 +576,13 @@ async def _generate_chat_stream(
                     cache_provider = await asyncio.to_thread(SemanticCache, redis_client)
                     cached_resp, query_vector = await cache_provider.get(user_message, scope=cache_scope)
                 except Exception as error:
-                    logger.warning("Không thể dùng semantic cache (%s)", type(error).__name__)
+                    logger.warning("Unable to use semantic cache (%s)", type(error).__name__)
                     cache_provider = None
 
     if _has_answer(cached_resp):
         telemetry.cache = "hit"
         telemetry.route = "cache"
-        yield f"data: {json_lib.dumps({'type': 'status', 'status': '✨ Đang tổng hợp câu trả lời phù hợp...'})}\n\n"
+        yield f"data: {json_lib.dumps({'type': 'status', 'status': '✨ Synthesizing a relevant answer...'})}\n\n"
 
         full_text = cached_resp.get("text", "")
         await asyncio.sleep(0.12)
@@ -604,12 +604,12 @@ async def _generate_chat_stream(
     cleaner = JsonStreamCleaner()
 
     STATUS_MAPPING = {
-        "supervisor": "🤔 Đang phân tích yêu cầu của bạn...",
-        "tutor": "📚 Đang truy hồi tri thức từ bài giảng...",
-        "quiz": "📝 Đang soạn thảo câu hỏi trắc nghiệm...",
-        "coding": "💻 Đang xử lý logic lập trình...",
-        "math": "🔢 Đang thực hiện tính toán...",
-        "direct": "💬 Đang chuẩn bị câu trả lời...",
+        "supervisor": "🤔 Analyzing your request...",
+        "tutor": "📚 Retrieving knowledge from lectures...",
+        "quiz": "📝 Generating quiz questions...",
+        "coding": "💻 Processing coding logic...",
+        "math": "🔢 Performing calculations...",
+        "direct": "💬 Preparing response...",
     }
 
     final_response = None
@@ -647,9 +647,9 @@ async def _generate_chat_stream(
                     continue
 
                 tags = event.get("tags", [])
-                # Chỉ stream token từ các LLM call được đánh dấu là câu trả lời cuối.
-                # Các node nội bộ như coding.generate/fix/explain chỉ dùng để tạo dữ liệu trung gian,
-                # nếu stream ra UI sẽ lộ code thô trước khi agent format response hoàn chỉnh.
+                # Stream tokens only from LLM calls tagged as final answers.
+                # Internal nodes such as coding.generate/fix/explain produce intermediate data;
+                # streaming them would leak raw code before the agent formats the final response.
                 is_final_answer_stream = "final_answer" in tags or "final_answer_json" in tags
                 if not is_final_answer_stream or "internal_query" in tags:
                     continue
@@ -687,8 +687,8 @@ async def _generate_chat_stream(
             message = final_response.get("text")
             if telemetry.route == "quiz" and message in QUIZ_INPUT_ERRORS.values():
                 raise _ChatTurnError(message)
-            raise _ChatTurnError("Lỗi xử lý câu hỏi. Vui lòng thử lại.")
-        raise _ChatTurnError("Không nhận được phản hồi từ AI. Vui lòng thử lại.")
+            raise _ChatTurnError("Error processing your question. Please try again.")
+        raise _ChatTurnError("Did not receive a response from the AI. Please try again.")
 
     with _request_stage(trace_client, "assistant_message_commit"):
         response, saved = await _run_db(
@@ -702,7 +702,7 @@ async def _generate_chat_stream(
                     user_message, response, scope=cache_scope, query_vector=query_vector,
                 )
         except Exception as error:
-            logger.warning("Không thể ghi semantic cache (%s)", type(error).__name__)
+            logger.warning("Unable to write to semantic cache (%s)", type(error).__name__)
 
     for frame in _success_frames(telemetry, trace_client, session_id, response):
         yield frame
@@ -717,7 +717,7 @@ async def generate_chat_stream(
     *,
     turn_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
-    """Giữ một trace và bộ metrics cho đúng một lượt SSE, kể cả cache hit hoặc hủy."""
+    """Maintain a single trace and metric set for one SSE turn, including cache hits or cancellations."""
     telemetry = _StreamTelemetry()
     request_id = str(uuid.uuid4())
     CHAT_ACTIVE.inc()
@@ -768,7 +768,7 @@ async def generate_chat_stream(
                         try:
                             await _run_db(db.rollback)
                         except Exception as rollback_error:
-                            logger.warning("Không thể rollback lượt chat bị hủy (%s)", type(rollback_error).__name__)
+                            logger.warning("Unable to roll back cancelled chat turn (%s)", type(rollback_error).__name__)
                     raise
                 except Exception as error:
                     await _run_db(db.rollback)
@@ -781,7 +781,7 @@ async def generate_chat_stream(
                         except _ChatTurnError as conflict:
                             error = conflict
                         except Exception as lookup_error:
-                            logger.warning("Không thể đọc lượt chat đã lưu (%s)", type(lookup_error).__name__)
+                            logger.warning("Unable to read saved chat turn (%s)", type(lookup_error).__name__)
                         finally:
                             await _run_db(db.rollback)
                         if _has_answer(saved):
@@ -792,7 +792,7 @@ async def generate_chat_stream(
                     logger.error("Chat stream error (%s)", type(error).__name__)
                     message = (
                         str(error) if isinstance(error, _ChatTurnError)
-                        else "Lỗi xử lý câu hỏi. Vui lòng thử lại."
+                        else "Error processing your question. Please try again."
                     )
                     with _request_stage(client, "sse_finalize"):
                         yield f"data: {json_lib.dumps({'type': 'error', 'content': message})}\n\n"
@@ -844,7 +844,7 @@ async def generate_chat_stream(
 
 
 def delete_chat_session(db: Session, user_id: Any, session_id: str) -> bool:
-    """Xóa tin nhắn và lượt đã lưu của hội thoại thuộc user."""
+    """Delete messages and saved turns belonging to a user's conversation."""
     _lock_chat_writes(db, user_id)
     deleted = db.query(ChatHistory).filter(
         ChatHistory.user_id == user_id, ChatHistory.session_id == session_id,
@@ -856,7 +856,7 @@ def delete_chat_session(db: Session, user_id: Any, session_id: str) -> bool:
 def get_chat_history(
     db: Session, user_id: Any, session_id: Optional[str] = None, limit: int = 50
 ) -> List[ChatHistory]:
-    """Lấy trang mới nhất của một phiên và trả theo thứ tự đọc."""
+    """Fetch the newest page of a session and return messages in reading order."""
     if session_id is None:
         sessions = get_chat_sessions(db, user_id, limit=1)
         if not sessions:
@@ -876,7 +876,7 @@ def get_chat_history(
 def get_chat_sessions(
     db: Session, user_id: Any, limit: int = 20
 ) -> List[Dict[str, Any]]:
-    """Lấy một tiêu đề cho mỗi phiên, ưu tiên phiên có hoạt động gần nhất."""
+    """Fetch one title per session, ordered by most recent activity."""
     session = (
         db.query(
             ChatHistory.session_id,

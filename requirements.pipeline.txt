@@ -1,5 +1,5 @@
 -r requirements.runtime.txt
-# dùng để load dữ liệu (nếu cần update thêm video)
+# Used for data loading (when updating or adding videos)
 
 # Data ingestion / YouTube / audio-video pipeline
 google-api-python-client==2.187.0

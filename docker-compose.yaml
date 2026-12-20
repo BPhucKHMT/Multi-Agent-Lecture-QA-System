@@ -65,7 +65,7 @@ services:
     environment:
       VITE_API_PROXY_TARGET: http://api:8000
     depends_on:
-      # Mỗi lần chạy chỉ bật một profile API (CPU hoặc GPU).
+      # Enable only one API profile per run (CPU or GPU).
       api-cpu:
         condition: service_healthy
         required: false

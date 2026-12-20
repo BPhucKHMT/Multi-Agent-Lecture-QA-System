@@ -1,5 +1,5 @@
 """
-JSON trả ra có dạng:
+JSON output schema:
 {{
     "text": str,
     "video_url": List[str],
@@ -9,10 +9,10 @@ JSON trả ra có dạng:
     "end_timestamp": List[str],
     "confidence": List[str]
 }}
-Vì vậy khi thực hiện streaming, output đầu tiên luôn là "{{\n", output cuối cùng luôn là "}}\n".
-Trong quá trình thực hiện, ta chỉ cần trích xuất phần value của key 'text' và ghép lại với nhau.
-Bên cạnh đó prompt để trả về trường "text" ở đầu tiên giúp cho JsonStreamCleaner sẽ ngay lập tức "bắt" được tín hiệu và streaming trực tiếp từng 
-chữ ra frontend mà không có độ trễ nào nữa. 
+During streaming, the first token is always "{{\n" and the last is "}}\n".
+We extract and concatenate only the value of the 'text' key. Placing "text"
+first lets JsonStreamCleaner capture and stream tokens to the frontend
+immediately with minimal latency.
 """
 
 
@@ -84,34 +84,34 @@ class Offline_RAG:
         self.llm = llm
         self.llm_internal = llm_internal or llm
         self.prompt = ChatPromptTemplate.from_template(r"""
-Bạn là trợ lý RAG chuyên nghiệp. Hãy trả lời câu hỏi dựa trên transcript video và lịch sử hội thoại.
+You are a professional RAG tutor assistant. Answer the question strictly based on the retrieved video transcripts (which may be in Vietnamese) and the conversation history.
 
-QUY TẮC ĐỊNH DẠNG TOÁN HỌC (CỰC KỲ QUAN TRỌNG):
-1. TUYỆT ĐỐI KHÔNG copy nguyên văn các ký tự toán học từ transcript nếu chúng không ở dạng LaTeX (Vd: Không dùng x0, p_theta, Π, q(x1:T)).
-2. TẤT CẢ công thức, biến số, ký hiệu kỹ thuật PHẢI được chuyển sang LaTeX bọc trong dấu `$` hoặc `$$`.
-   - Ví dụ: `x0` -> `$x_0$`, `p_theta` -> `$p_{{\theta}}$`, `Π` -> `$\prod$`, `q(x1:T|x0)` -> `$q(x_{{1:T}} | x_0)$`.
-3. Trình bày bài giải rõ ràng, đẹp mắt bằng Markdown.
+MATH FORMATTING RULES (CRITICAL):
+1. NEVER copy raw non-LaTeX math notation from transcripts (e.g., avoid x0, p_theta, Π, q(x1:T)).
+2. ALL formulas, variables, and technical symbols MUST be written in LaTeX wrapped in `$` or `$$`.
+   - Examples: `x0` -> `$x_0$`, `p_theta` -> `$p_{{\theta}}$`, `Π` -> `$\prod$`, `q(x1:T|x0)` -> `$q(x_{{1:T}} | x_0)$`.
+3. Present the explanation cleanly using Markdown.
 
-YÊU CẦU NỘI DUNG:
-1. Chỉ dùng thông tin có trong transcript. Nếu không đủ dữ liệu, trả lời: "Mình chưa thấy đủ dữ liệu trong transcript để trả lời chính xác."
-2. `text` viết tiếng Việt, ngắn gọn, súc tích, có citation dạng [0], [1], ...
-3. Citation trong text phải khớp với index trong danh sách `video_url`.
-4. Danh sách `video_url` chỉ chứa các nguồn CÓ trích dẫn trong `text`.
-5. Chỉ trả về MỘT JSON object hợp lệ, không thêm lời giải thích ngoài JSON.
-6. TUYỆT ĐỐI KHÔNG lặp lại câu hỏi ban đầu hay các biến thể tìm kiếm (queries) trong câu trả lời.
+CONTENT REQUIREMENTS:
+1. Use only information present in the retrieved transcripts. If the transcripts lack enough information, reply: "I do not have enough information in the lecture transcripts to answer accurately."
+2. Write `text` in clear, concise English with inline citation markers like [0], [1], ...
+3. Citation indices in `text` must match the indices in `video_url`.
+4. `video_url` must contain only sources actually cited in `text`.
+5. Return ONLY ONE valid JSON object with no extra text outside the JSON.
+6. NEVER repeat the original question or expanded search queries in the answer.
 
-Lịch sử hội thoại:
+Conversation history:
 {chat_history}
 
 Transcript JSON:
 {context}
 
-Câu hỏi hiện tại:
+Current question:
 {question}
 
 Format instructions:
 {format_instructions}
-LUÔN LUÔN đặt key "text" ở vị trí ĐẦU TIÊN trong JSON object để hỗ trợ streaming nhanh nhất.
+ALWAYS place the "text" key FIRST in the JSON object to support lowest-latency streaming.
 """)
         self.retriever = retriever
         self.reranker = reranker
@@ -134,12 +134,13 @@ LUÔN LUÔN đặt key "text" ở vị trí ĐẦU TIÊN trong JSON object để
 
     async def generate_queries(self, query: str, chat_history: str = "") -> List[str]:
         prompt = ChatPromptTemplate.from_template(
-            "Bạn là một chuyên gia AI. Dựa trên lịch sử hội thoại và câu hỏi mới, "
-            "hãy tạo ra 3 câu truy vấn tìm kiếm (search queries) tối ưu để tìm thông tin chính xác nhất. "
-            "Nếu câu hỏi mới chứa các đại từ (nó, họ, đó, ...), hãy thay thế chúng bằng thực thể cụ thể từ lịch sử.\n\n"
-            "Lịch sử:\n{chat_history}\n\n"
-            "Câu hỏi mới: {query}\n\n"
-            "Chỉ trả về danh sách JSON gồm 3 chuỗi."
+            "You are an AI retrieval specialist. Based on the conversation history and the new question, "
+            "generate 3 optimal search queries to retrieve the most relevant transcript passages. "
+            "Note that the lecture transcripts are in Vietnamese, so keep technical terms intact and "
+            "resolve any pronouns (it, they, that, ...) using concrete entities from the history.\n\n"
+            "History:\n{chat_history}\n\n"
+            "New question: {query}\n\n"
+            "Return only a JSON list of 3 strings."
         )
         llm_expanded = self.llm_internal.with_config(
             tags=["internal_query"], run_name="query_expansion"
@@ -175,7 +176,7 @@ LUÔN LUÔN đặt key "text" ở vị trí ĐẦU TIÊN trong JSON object để
         chat_history: str = "",
         expand_query: bool = True,
     ):
-        """Bước chuẩn bị context: Chạy song song, KHÔNG stream."""
+        """Context preparation step: runs in parallel, non-streaming."""
         total_start = time.perf_counter()
 
         expand_start = time.perf_counter()
@@ -203,7 +204,7 @@ LUÔN LUÔN đặt key "text" ở vị trí ĐẦU TIÊN trong JSON object để
                 if index == 0:
                     raise
                 logger.warning(
-                    "Bỏ qua biến thể truy vấn %d do lỗi %s",
+                    "Skipping query variant %d due to error %s",
                     index,
                     type(exc).__name__,
                 )
@@ -319,7 +320,7 @@ LUÔN LUÔN đặt key "text" ở vị trí ĐẦU TIÊN trong JSON object để
         return context
 
     def get_answer_chain(self):
-        """Chuỗi chỉ chứa bước sinh câu trả lời, dùng để stream sạch."""
+        """Chain containing only the answer generation step for clean streaming."""
         from langchain_core.output_parsers import JsonOutputParser
 
         parser = JsonOutputParser(pydantic_object=TutorOutput)

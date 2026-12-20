@@ -10,15 +10,15 @@ from src.data_pipeline.data_loader import utils
 from src.shared.config import get_path
 
 LOADER = "src.data_pipeline.data_loader"
-OLD = "Bản chép lời đầy đủ đã được xuất bản trước đó."
-NEW = "Nội dung bài giảng giải thích cách biểu diễn một đồ thị."
+OLD = "Full transcript previously published."
+NEW = "Lecture explaining graph adjacency matrix representation clearly."
 
 
 @pytest.fixture
 def youtube(monkeypatch):
     payload = {
         "playlist_id": "course",
-        "videos": [{"video_id": "lecture", "title": "Bài giảng"}],
+        "videos": [{"video_id": "lecture", "title": "Lecture"}],
     }
     fetchers = SimpleNamespace(
         PlaylistMetadataFetch=lambda _: SimpleNamespace(
@@ -44,11 +44,11 @@ def test_failed_correction_keeps_processed_transcript_and_allows_first_publish(
     preprocessor = module["TranscriptPreprocessor"]()
     raw_folder = tmp_path / "transcripts"
     raw_folder.mkdir()
-    lines = [f"0:00:{index:02d} - 0:00:{index + 1:02d}, {NEW} Ví dụ {index}." for index in range(21)]
+    lines = [f"0:00:{index:02d} - 0:00:{index + 1:02d}, {NEW} Example {index}." for index in range(21)]
     raw = "\n".join(lines)
     (raw_folder / "lecture.txt").write_text(raw, encoding="utf-8")
     output = tmp_path / "processed_transcripts" / "lecture.txt"
-    corrected = raw.replace("biểu diễn", "mô tả")
+    corrected = raw.replace("represent", "describe")
     corrected_lines = corrected.splitlines()
     first_batch = "\n".join(corrected_lines[:20])
     if failure == "truncated":
@@ -98,12 +98,12 @@ def test_correction_checks_provider_completion_before_replacing_transcript(
     prefix = f"0:00:00 - 0:00:08, {NEW}\n0:00:08 - 0:00:12, "
     raw = tmp_path / "transcripts" / "lecture.txt"
     raw.parent.mkdir()
-    raw.write_text(prefix + "Ví dụ áp dụng vào đồ thị có hướng.", encoding="utf-8")
+    raw.write_text(prefix + "Example applied to a directed graph.", encoding="utf-8")
     output = tmp_path / "processed_transcripts" / "lecture.txt"
     output.parent.mkdir()
     output.write_text(OLD, encoding="utf-8")
 
-    content = prefix + ("Ví dụ cụ thể về đồ thị có hướng." if can_publish else "Ví dụ cụ thể")
+    content = prefix + ("Concrete example of a directed graph." if can_publish else "Concrete example")
     response = SimpleNamespace(content=content, response_metadata=metadata)
     chat = Mock(invoke=Mock(return_value=response))
     monkeypatch.setitem(sys.modules, "langchain_openai", SimpleNamespace(ChatOpenAI=Mock(return_value=chat)))

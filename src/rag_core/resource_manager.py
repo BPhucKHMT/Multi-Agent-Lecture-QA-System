@@ -1,4 +1,4 @@
-"""Quản lý tài nguyên nặng dùng chung cho RAG."""
+"""Shared heavy resource manager for RAG."""
 
 import asyncio
 import logging
@@ -20,7 +20,7 @@ _vector_retriever = None
 _documents = None
 _bm25_retriever = None
 _hybrid_retriever = None
-# Reranker đa backend (OpenVINO / ONNX / TensorRT / PyTorch) dùng chung một singleton thread-safe.
+# Multi-backend reranker (OpenVINO / ONNX / TensorRT / PyTorch) sharing one thread-safe singleton.
 _reranker = None
 _rag_core = None
 
@@ -257,15 +257,15 @@ def prewarm_all_resources(should_stop: Callable[[], bool] = lambda: False):
         retriever = get_vector_retriever()
         if should_stop():
             return
-        retriever.invoke("khởi động hệ thống")
+        retriever.invoke("system startup")
         if should_stop():
             return
         reranker = get_reranker()
         if should_stop():
             return
         reranker.score_pairs(
-            "khởi động hệ thống",
-            ["Tài liệu khởi động cho bộ tái xếp hạng."],
+            "system startup",
+            ["Warmup document for the reranker."],
         )
         RAG_PREWARM_READY.set(1)
         logger.info("[prewarm] All resources initialized")

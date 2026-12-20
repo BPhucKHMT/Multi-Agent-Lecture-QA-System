@@ -9,7 +9,7 @@ scrape_configs:
     static_configs:
       - targets: ["api:9102"]
 
-  # Các target này yêu cầu profile linux-monitoring trên host Linux.
+  # These targets require the linux-monitoring profile on a Linux host.
   - job_name: node
     metrics_path: /metrics
     static_configs:
@@ -20,7 +20,7 @@ scrape_configs:
     static_configs:
       - targets: ["cadvisor:8080"]
 
-  # Chỉ scrape khi profile nvidia-monitoring đang chạy trên Linux NVIDIA.
+  # Scrape only when the nvidia-monitoring profile is running on Linux NVIDIA.
   - job_name: dcgm
     metrics_path: /metrics
     static_configs:

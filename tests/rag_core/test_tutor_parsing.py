@@ -44,11 +44,11 @@ def test_node_tutor_handles_empty_output_with_clear_error(monkeypatch):
     monkeypatch.setattr(tutor.resource_manager, "_build_rag_core", _FakeRagCore)
 
     result = asyncio.run(tutor.node_tutor({
-        "messages": [HumanMessage(content="resnet là gì")]
+        "messages": [HumanMessage(content="what is resnet")]
     }))
 
     assert result["response"]["type"] == "error"
-    assert "output rỗng" in result["response"]["text"]
+    assert "empty output" in result["response"]["text"]
 
 
 def test_node_tutor_passes_expansion_decision_to_rag_core(monkeypatch):
@@ -56,11 +56,11 @@ def test_node_tutor_passes_expansion_decision_to_rag_core(monkeypatch):
     monkeypatch.setattr(tutor.resource_manager, "_build_rag_core", lambda: rag_core)
 
     asyncio.run(tutor.node_tutor({
-        "messages": [HumanMessage(content="decision tree là gì")],
+        "messages": [HumanMessage(content="what is a decision tree")],
         "tool_calls": [{
             "name": "AskTutor",
             "args": {
-                "query": "decision tree là gì",
+                "query": "what is a decision tree",
                 "expand_query": False,
             },
         }],
@@ -82,17 +82,17 @@ def test_node_tutor_does_not_expose_internal_exception_details(monkeypatch):
 
     result = asyncio.run(
         tutor.node_tutor(
-            {"messages": [HumanMessage(content="decision tree là gì")]}
+            {"messages": [HumanMessage(content="what is a decision tree")]}
         )
     )
 
     assert result["response"]["type"] == "error"
-    assert result["response"]["text"] == "Không thể xử lý câu hỏi lúc này."
+    assert result["response"]["text"] == "Unable to process this question right now."
     assert "secret-token-canary" not in result["response"]["text"]
 
 def test_sync_citation_metadata_backfills_missing_entries_from_context():
     response = {
-        "text": "Attention dùng Query, Key, Value [0]. Xem thêm [3].",
+        "text": "Attention uses Query, Key, Value [0]. See also [3].",
         "video_url": ["https://youtube.com/watch?v=a"],
         "title": ["Part 1"],
         "filename": ["a.json"],

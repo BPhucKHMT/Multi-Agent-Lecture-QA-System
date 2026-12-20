@@ -15,6 +15,7 @@ CAPTION_LINE = re.compile(r"(\d+:[0-5]?\d:[0-5]?\d)\s*-\s*(\d+:[0-5]?\d:[0-5]?\d
 
 
 def is_indexable_caption(line: str) -> bool:
+    # Keep Vietnamese YouTube auto-caption music tag because the lecture transcripts are Vietnamese.
     return bool(line.strip()) and "[âm nhạc]" not in line.lower()
 
 
@@ -31,13 +32,13 @@ def playlist_folder(root: Path, playlist_id: str, folder_name: str) -> Path:
         if isinstance(metadata, dict) and metadata.get("playlist_id") == playlist_id:
             matches.append(path.parent)
     if len(matches) > 1:
-        raise ValueError(f"Nhiều thư mục cho playlist {playlist_id}: {', '.join(map(str, matches))}")
+        raise ValueError(f"Multiple folders found for playlist {playlist_id}: {', '.join(map(str, matches))}")
     if matches:
         return matches[0]
     if (target / "metadata.json").exists() or any(
         any((target / name).glob("*.txt")) for name in ("transcripts", "processed_transcripts")
     ):
-        raise ValueError(f"Không xác minh được playlist {playlist_id} tại {target / 'metadata.json'}")
+        raise ValueError(f"Unable to verify playlist {playlist_id} at {target / 'metadata.json'}")
     return target
 
 
@@ -60,7 +61,7 @@ def read_scenes(path: Path) -> list:
         and 0 <= scene[0] <= scene[1]
         for scene in scenes
     ):
-        raise ValueError(f"Scene không hợp lệ: {path}")
+        raise ValueError(f"Invalid scene list: {path}")
     return scenes
 
 def write_transcript(path: Path, content: str, *, replace_existing: bool = True) -> bool:
@@ -101,8 +102,8 @@ def load_config(config_path: str = "config.yaml") -> Dict[str, Any]:
 
 def get_playlist_paths(folder_name: str) -> Dict[str, str]:
     """
-    Tự động sinh các đường dẫn cho một playlist dựa trên folder_name.
-    folder_name thường được lấy từ metadata của playlist (slugified title).
+    Generate standard directory paths for a playlist based on folder_name.
+    folder_name is typically the slugified playlist title from metadata.
     """
     data_dir = Path(get_path("data_dir")) / folder_name
     extraction_dir = Path(get_path("data_extraction_dir"))

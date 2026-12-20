@@ -9,7 +9,7 @@ from src.rag_core.tools.sandbox import is_long_running
 
 
 # ---------------------------------------------------------------------------
-# is_long_running — nhận diện code training DL
+# is_long_running — detect DL training code
 # ---------------------------------------------------------------------------
 
 def test_is_long_running_keras_fit():
@@ -33,7 +33,7 @@ def test_is_long_running_keras_explicit():
 
 
 def test_is_long_running_sklearn_fit_is_false():
-    """sklearn.fit() trên toy data không phải DL — không block."""
+    """sklearn.fit() on toy data is not DL — do not flag."""
     code = "from sklearn.linear_model import LinearRegression\nmodel = LinearRegression()\nmodel.fit(X, y)"
     assert is_long_running(code) is False
 
@@ -48,7 +48,7 @@ def test_is_long_running_numpy_only_is_false():
 
 
 def test_is_long_running_epoch_loop_without_dl_is_false():
-    """for epoch in range(...) nhưng không có torch/tensorflow/keras → không block."""
+    """for epoch in range(...) without torch/tensorflow/keras → do not flag."""
     code = "for epoch in range(10):\n    print(epoch)"
     assert is_long_running(code) is False
 

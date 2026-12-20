@@ -3,7 +3,7 @@ from typing import List
 from langchain_community.retrievers import BM25Retriever
 
 '''
-thực thi bm25:
+BM25 usage:
  vector_db  = VectorDB()
  documents = vector_db.get_documents()
  BM25_search = BM25KeywordSearch(documents)
@@ -14,14 +14,14 @@ import copy
 
 class BM25KeywordSearch:
     def __init__(self, documents: List[Document], k: int = 40):
-        # Tạo bản sao sâu để không làm bẩn dữ liệu cho các retriever khác (như Vector)
-        # Chúng ta chỉ muốn BM25 có thêm thông tin từ OCR
+        # Copy docs so other retrievers (e.g. Vector) are not mutated;
+        # only BM25 receives the extra OCR context.
         enriched_docs = []
         for doc in documents:
             new_doc = copy.copy(doc) # Shallow copy is enough to change page_content without touching meta
             ocr_text = doc.metadata.get("ocr_content")
             if ocr_text:
-                # Gộp nội dung OCR vào text để BM25 có thể tìm kiếm từ khoa học trên slide
+                # Merge OCR content into text so BM25 can match slide terms
                 new_doc.page_content = f"{doc.page_content}\n[OCR Context]: {ocr_text}"
             enriched_docs.append(new_doc)
 

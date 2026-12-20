@@ -48,16 +48,16 @@ class VectorDB:
         db.add_documents(documents)
         return db
 
-    def _get_db(self):  # lấy ra db đã có sẵn nếu không truyền vào documents
+    def _get_db(self):  # load existing DB when no documents are passed
         db = Chroma(
             embedding_function=self.embedding, persist_directory=self.persist_directory
         )
         return db
 
-    def add_documents(self, documents):  # thêm tài liệu
+    def add_documents(self, documents):  # add documents
         return self.db.add_documents(documents)
 
-    def get_documents(self):  # lấy document để truyền vào bm25 search
+    def get_documents(self):  # fetch documents for BM25 search
         try:
             raw = self.db.get(include=["documents", "metadatas"])
             docs = []
@@ -107,4 +107,4 @@ if __name__ == "__main__":
     print("VectorDB initialized.")
     print("Fetching documents...")
     retriver = vector_db.get_retriever()
-    print("retrive", retriver.get_relevant_documents("naive bayes là gì?"))
+    print("retrieve", retriver.get_relevant_documents("what is naive bayes?"))

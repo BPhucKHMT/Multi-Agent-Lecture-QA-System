@@ -1,9 +1,9 @@
-# Overlay giám sát tùy chọn; lệnh .\dev.ps1 up chỉ nạp file này khi bật monitoring.
-# Chạy Compose trực tiếp: docker compose -f docker-compose.yaml -f docker-compose.observability.yaml
-# Cần GRAFANA_ADMIN_PASSWORD trong .env khi khởi động Grafana.
-# Linux: chọn prometheus-linux.yml, thêm profile linux-monitoring.
-# Linux NVIDIA: chọn prometheus-linux-gpu.yml, thêm profile nvidia-monitoring.
-# Windows: prometheus-windows.yml cần windows_exporter chạy trên host:9182.
+# Optional monitoring overlay; .\dev.ps1 up loads this file only when monitoring is enabled.
+# Run Compose directly: docker compose -f docker-compose.yaml -f docker-compose.observability.yaml
+# Requires GRAFANA_ADMIN_PASSWORD in .env when starting Grafana.
+# Linux: select prometheus-linux.yml and add the linux-monitoring profile.
+# Linux NVIDIA: select prometheus-linux-gpu.yml and add the nvidia-monitoring profile.
+# Windows: prometheus-windows.yml requires windows_exporter running on host:9182.
 services:
   api-cpu:
     environment:
@@ -79,7 +79,7 @@ services:
     restart: unless-stopped
 
   dcgm-exporter:
-    # Chỉ chạy trên Linux có NVIDIA driver + NVIDIA Container Toolkit tương thích.
+    # Runs only on Linux with a compatible NVIDIA driver + NVIDIA Container Toolkit.
     image: nvcr.io/nvidia/k8s/dcgm-exporter:4.6.1-4.8.4
     profiles: ["nvidia-monitoring"]
     runtime: nvidia

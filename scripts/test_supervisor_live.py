@@ -2,7 +2,7 @@
 
 Run:
     python scripts/test_supervisor_live.py
-    python scripts/test_supervisor_live.py "Tính tích phân của hàm e^x dx"
+    python scripts/test_supervisor_live.py "Compute the integral of e^x dx"
 """
 import sys
 import os
@@ -26,18 +26,18 @@ from src.generation.jev_router import (
 
 
 SAMPLE_QUESTIONS = [
-    ("Toán học", "Tính đạo hàm của hàm số y = x^3 - 3x^2 + 2 tại x = 1"),
-    ("Lập trình", "Viết hàm tìm kiếm nhị phân (binary search) bằng Python"),
-    ("Tạo Quiz", "Tạo cho mình 3 câu hỏi trắc nghiệm về giải thuật sắp xếp nhanh QuickSort"),
-    ("Bài giảng UIT", "Mô hình mạng Transformer có cấu trúc Multi-Head Attention hoạt động ra sao?"),
-    ("Chào hỏi xã giao", "Xin chào bạn, hôm nay thời tiết thế nào?"),
+    ("Math", "Compute the derivative of y = x^3 - 3x^2 + 2 at x = 1"),
+    ("Coding", "Write a binary search function in Python"),
+    ("Quiz", "Create 3 multiple-choice questions about QuickSort"),
+    ("UIT Lecture", "How does Multi-Head Attention work in a Transformer model?"),
+    ("Small Talk", "Hello, how is the weather today?"),
 ]
 
 
-async def run_query(query: str, category: str = "Tùy chọn"):
+async def run_query(query: str, category: str = "Custom"):
     print(f"\n{'='*70}")
-    print(f"📌 [Thể loại]: {category}")
-    print(f"❓ [Câu hỏi]: {query}")
+    print(f"📌 [Category]: {category}")
+    print(f"❓ [Query]: {query}")
     print("-" * 70)
 
     state = {
@@ -49,28 +49,28 @@ async def run_query(query: str, category: str = "Tùy chọn"):
         tool_calls = result.get("tool_calls", [])
 
         if not tool_calls:
-            print("⚠️  Supervisor không trả về tool call nào.")
+            print("⚠️  Supervisor returned no tool calls.")
             return
 
         for idx, call in enumerate(tool_calls, 1):
             name = call.get("name")
             args = call.get("args", {})
-            print(f"🎯 Route {idx}: Chuyển đến Agent -> \033[92m[{name}]\033[0m")
-            print(f"📦 Tham số truyền vào: {args}")
+            print(f"🎯 Route {idx}: Forwarded to Agent -> \033[92m[{name}]\033[0m")
+            print(f"📦 Arguments: {args}")
 
     except Exception as e:
-        print(f"❌ Lỗi khi điều phối: {type(e).__name__}")
+        print(f"❌ Routing error: {type(e).__name__}")
 
 
 async def main():
     experiential_key = os.getenv("EXPERIENTIAL_API_KEY", "").strip()
     openai_key = os.getenv("myAPIKey", "").strip()
     print("\n" + "=" * 70)
-    print("🧪 KIỂM TRA EXPERIENTIAL JEV SUPERVISOR (FALLBACK: GPT-6 LUNA)")
+    print("🧪 EXPERIENTIAL JEV SUPERVISOR SMOKE TEST (FALLBACK: GPT-6 LUNA)")
     print("=" * 70)
-    print(f"🔹 Experiential API Key: {'✅ Đã cấu hình' if experiential_key else '❌ Chưa có (dùng fallback)'}")
+    print(f"🔹 Experiential API Key: {'✅ Configured' if experiential_key else '❌ Missing (using fallback)'}")
     print(f"🔹 Jev Model: {JEV_MODEL}")
-    print(f"🔹 OpenAI Fallback Key: {'✅ Đã cấu hình' if openai_key else '❌ Chưa có'}")
+    print(f"🔹 OpenAI Fallback Key: {'✅ Configured' if openai_key else '❌ Missing'}")
     print(f"🔹 OpenAI Fallback Model: {os.getenv('OPENAI_SUPERVISOR_MODEL', 'gpt-6-luna')}")
 
     open_jev_http_client()
@@ -79,11 +79,11 @@ async def main():
             await run_query(" ".join(sys.argv[1:]), category="User Input")
             return
 
-        print("\nĐang chạy kiểm tra 5 câu hỏi mẫu đại diện cho các Agent...")
+        print("\nRunning checks on 5 representative sample queries...")
         for category, question in SAMPLE_QUESTIONS:
             await run_query(question, category)
         print("\n" + "=" * 70)
-        print("✅ Hoàn thành kiểm tra tất cả các trường hợp định tuyến.")
+        print("✅ Finished checking all routing cases.")
         print("=" * 70 + "\n")
     finally:
         await close_jev_http_client()

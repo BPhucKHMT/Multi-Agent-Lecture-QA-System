@@ -334,7 +334,7 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
                 return self
 
             async def ainvoke(self, _inputs):
-                return AIMessage(content='{"text": "Câu trả lời thử nghiệm."}')
+                return AIMessage(content='{"text": "Sample answer."}')
 
         def build_rag_core():
             builds.append(threading.get_ident())
@@ -344,12 +344,12 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
 
         monkeypatch.setattr(resource_manager, "_rag_core", None)
         monkeypatch.setattr(resource_manager, "_build_rag_core", build_rag_core)
-        # Giữ đường lấy singleton của startup và bỏ qua inference trong bài kiểm tra này.
+        # Exercise the startup singleton path while skipping inference in this test.
         monkeypatch.setattr(resource_manager, "prewarm_all_resources", lambda _stop: resource_manager.get_rag_core())
 
         async with main.lifespan(main.app):
             await asyncio.wait_for(load_started.wait(), timeout=2)
-            state = {"messages": [HumanMessage(content="Cây quyết định là gì?")]}
+            state = {"messages": [HumanMessage(content="What is a decision tree?")]}
             requests = [asyncio.create_task(tutor.node_tutor(state)) for _ in range(4)]
             try:
                 await asyncio.sleep(0)
@@ -364,7 +364,7 @@ def test_concurrent_tutor_requests_share_cold_prewarm_without_blocking_default_e
                 await asyncio.gather(*requests, return_exceptions=True)
 
             for request in requests[1:]:
-                assert request.result()["response"]["text"] == "Câu trả lời thử nghiệm."
+                assert request.result()["response"]["text"] == "Sample answer."
             assert contexts == [resource_manager.get_rag_core()] * 3
             assert len(builds) == 1
             assert builds[0] != threading.get_ident()
@@ -501,7 +501,7 @@ def test_request_load_rechecks_waiters_after_startup_fails(monkeypatch, keep_wai
         def fail_vector_db():
             loop.call_soon_threadsafe(startup_building.set)
             assert release_startup.wait(timeout=5)
-            raise RuntimeError("Không thể tải vector DB lúc khởi động")
+            raise RuntimeError("Failed to load vector DB during startup")
 
         class ObservedLock:
             def __enter__(self):

@@ -1,4 +1,4 @@
-"""Thêm mã lượt chat và chỉ mục cho trang lịch sử mới nhất."""
+"""Add chat turn ID and index for recent history pagination."""
 
 from alembic import op
 
@@ -9,7 +9,7 @@ depends_on = None
 
 
 def upgrade():
-    # Bản khởi tạo hiện tại để ứng dụng tạo bảng khi chạy lần đầu.
+    # Current bootstrap lets the app create tables on first run.
     op.execute("""
         DO $$
         BEGIN

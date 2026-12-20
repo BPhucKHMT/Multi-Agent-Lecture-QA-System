@@ -1,7 +1,7 @@
 """
-Pydantic schemas cho Backend (Auth, Chat, Video, Summary).
-- Bộ khung (blueprint) dùng để định nghĩa cấu trúc dữ liệu
-- Kiểm tra tính hợp lệ của dữ liệu và chuyển đổi dữ liệu giữa Client và Server
+Pydantic schemas for the Backend (Auth, Chat, Video, Summary).
+- Blueprint defining data structures
+- Validates and transforms data between client and server
 """
 
 from pydantic import BaseModel, EmailStr, AnyHttpUrl, Field, JsonValue
@@ -24,16 +24,16 @@ class RegisterRequest(BaseModel):
     def username_alphanumeric(cls, v: str) -> str:
         v = v.strip()
         if not v.replace("_", "").isalnum():
-            raise ValueError("Username chỉ được chứa chữ cái, số và dấu gạch dưới")
+            raise ValueError("Username may only contain letters, numbers, and underscores")
         if len(v) < 3 or len(v) > 50:
-            raise ValueError("Username phải từ 3 đến 50 ký tự")
+            raise ValueError("Username must be between 3 and 50 characters")
         return v
 
     @field_validator("password")
     @classmethod
     def password_min_length(cls, v: str) -> str:
         if len(v) < 8:
-            raise ValueError("Mật khẩu phải có ít nhất 8 ký tự")
+            raise ValueError("Password must be at least 8 characters")
         return v
 
 
@@ -87,11 +87,11 @@ class VideoListResponse(BaseModel):
     query: str
     videos: List[VideoItem]
 
-    @model_validator(mode="after")  # kiểm tra tính nhất quán giữa các field
+    @model_validator(mode="after")  # check consistency across fields
     def check_pagination(self) -> "VideoListResponse":
         expected = (self.total + self.page_size - 1) // self.page_size
         if self.total_pages != expected:
-            raise ValueError("total_pages không khớp total và page_size")
+            raise ValueError("total_pages does not match total and page_size")
         return self
 
 
@@ -106,7 +106,7 @@ class VideoSummaryRequest(BaseModel):
     def video_id_not_empty(cls, value: str) -> str:
         value = value.strip()
         if not value:
-            raise ValueError("Mã video không được để trống.")
+            raise ValueError("Video ID must not be empty.")
         return value
 
 
@@ -139,7 +139,7 @@ class ChatRequest(BaseModel):
     @model_validator(mode="after")
     def turn_requires_conversation(self) -> "ChatRequest":
         if self.turn_id is not None and not (self.conversation_id or "").strip():
-            raise ValueError("Cần cung cấp conversation_id khi gửi turn_id.")
+            raise ValueError("conversation_id is required when turn_id is provided.")
         return self
 
     @field_validator("user_message")
@@ -147,9 +147,9 @@ class ChatRequest(BaseModel):
     def message_not_empty(cls, v: str) -> str:
         v = v.strip()
         if not v:
-            raise ValueError("Tin nhắn không được để trống")
+            raise ValueError("Message must not be empty")
         if len(v) > 5000:
-            raise ValueError("Tin nhắn quá dài (tối đa 5000 ký tự)")
+            raise ValueError("Message is too long (maximum 5000 characters)")
         return v
 
 

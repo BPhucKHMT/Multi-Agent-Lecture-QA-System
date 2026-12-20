@@ -1,4 +1,4 @@
-"""Chặn thực thi mã Python do mô hình sinh."""
+"""Block execution of model-generated Python code."""
 
 import re
 
@@ -11,7 +11,7 @@ _HEAVY_PATTERNS = [
 
 
 def is_long_running(code: str) -> bool:
-    """Nhận diện code huấn luyện mô hình để bổ sung hướng dẫn chạy local."""
+    """Detect model-training code so local run instructions can be added."""
     for primary, secondary in _HEAVY_PATTERNS:
         if re.search(primary, code) and (secondary is None or re.search(secondary, code)):
             return True
@@ -19,9 +19,9 @@ def is_long_running(code: str) -> bool:
 
 
 def execute_python_code(code: str, timeout: int = 20) -> dict:
-    """Từ chối thực thi khi dịch vụ chưa có môi trường cách ly riêng."""
+    """Refuse execution because the service has no isolated sandbox environment."""
     return {
         "success": False,
         "stdout": "",
-        "stderr": "Chưa kiểm chứng bằng thực thi mã Python vì tính năng này đang tắt.",
+        "stderr": "Python code execution verification is disabled.",
     }

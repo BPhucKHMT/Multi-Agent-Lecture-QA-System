@@ -1,4 +1,4 @@
-"""Khởi động PostgreSQL tạm trên loopback cho kiểm thử cục bộ."""
+"""Start a temporary PostgreSQL instance on loopback for local testing."""
 
 import socket
 import subprocess

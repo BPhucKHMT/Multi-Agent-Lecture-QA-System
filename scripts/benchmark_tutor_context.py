@@ -31,13 +31,13 @@ def select_questions(
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     if offset < 0:
-        raise ValueError("offset phải lớn hơn hoặc bằng 0")
+        raise ValueError("offset must be >= 0")
     if limit is not None and limit < 1:
-        raise ValueError("limit phải lớn hơn 0")
+        raise ValueError("limit must be > 0")
     end = offset + limit if limit is not None else None
     selected = questions[offset:end]
     if not selected:
-        raise ValueError("Không có câu hỏi nào trong khoảng đã chọn")
+        raise ValueError("No questions found in the selected range")
     return selected
 
 
@@ -137,7 +137,7 @@ async def run(args: argparse.Namespace) -> None:
         limit=args.limit,
     )
     if args.repeats < 1:
-        raise ValueError("repeats phải lớn hơn 0")
+        raise ValueError("repeats must be > 0")
     os.environ["RAG_CONTEXT_TOP_K"] = str(args.context_top_k)
     from src.rag_core import resource_manager
 

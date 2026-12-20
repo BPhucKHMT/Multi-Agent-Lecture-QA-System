@@ -17,8 +17,8 @@ PLAYLIST_ID = "PLb62OySGqC9wDaL2dnF_5J8f49e_YNi2f"
 OTHER_PLAYLIST_ID = "PLb62OySGqC9xHEhxcX1BIX2H8oyvwOzCP"
 VIDEO_URL = "https://www.youtube.com/watch?v=video"
 NEIGHBOR_URL = "https://www.youtube.com/watch?v=neighbor"
-FRESH_TEXT = "Nội dung transcript mới."
-OCR_TEXT = "Nội dung trên slide."
+FRESH_TEXT = "New transcript content."
+OCR_TEXT = "Slide content."
 
 
 def write_json(path, value):
@@ -63,8 +63,8 @@ def local_pipeline(monkeypatch, tmp_path):
     crawled = []
     folder_names = {PLAYLIST_ID: FOLDER}
     videos = [
-        {"video_id": "video", "title": "Bài học", "url": VIDEO_URL},
-        {"video_id": "neighbor", "title": "Bài khác", "url": NEIGHBOR_URL},
+        {"video_id": "video", "title": "Lesson", "url": VIDEO_URL},
+        {"video_id": "neighbor", "title": "Other Lesson", "url": NEIGHBOR_URL},
     ]
 
     class Coordinator:
@@ -87,7 +87,7 @@ def local_pipeline(monkeypatch, tmp_path):
             assert data_dir.is_dir()
 
     def unexpected_visual_stage(*args, **kwargs):
-        pytest.fail("Không chạy bước visual khi có --skip-visual")
+        pytest.fail("Must not run visual steps when --skip-visual is set")
 
     def fake_module(name, **members):
         module = ModuleType(name)
@@ -137,7 +137,7 @@ def local_pipeline(monkeypatch, tmp_path):
     )
     vector_db_class = vectorstore.VectorDB
     monkeypatch.setattr(vectorstore, "VectorDB", lambda: SimpleNamespace(db=db))
-    # Loader giữ tham chiếu VectorDB từ lúc import.
+    # Loader retains its VectorDB reference from import time.
     loader_namespace = vars(import_module(loader_package))
     monkeypatch.delitem(loader_namespace, "file_loader", raising=False)
     monkeypatch.delitem(sys.modules, f"{loader_package}.file_loader", raising=False)
@@ -203,7 +203,7 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
     if strategy == "semantic":
         def fake_embeddings(**kwargs):
             if output_strategy == "recursive":
-                raise RuntimeError("Không tải được mô hình fixture")
+                raise RuntimeError("Failed to load fixture model")
             return object()
 
         fake_model = yaml.safe_load((tmp_path / "config.yaml").read_text())["pipeline"]["bge_model_path"]
@@ -226,13 +226,13 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
         monkeypatch.setenv("PUQ_CHUNKS_DIR", str(chunks_root))
         monkeypatch.setenv("PUQ_DATA_EXTRACTION_DIR", str(extraction_root))
     transcript = write_transcript(data_root)
-    transcript.write_text(f"0:00:00 - 0:00:10, {FRESH_TEXT}\n0:00:02 - 0:00:02, Chú thích.\n", encoding="utf-8")
+    transcript.write_text(f"0:00:00 - 0:00:10, {FRESH_TEXT}\n0:00:02 - 0:00:02, Note.\n", encoding="utf-8")
     chunk_dir = chunks_root / FOLDER
     output = chunk_dir / f"chunks_{output_strategy}.json"
     legacy_file = chunk_dir / "semantic_chunks.json"
     if legacy:
-        write_chunks(legacy_file, "Nội dung legacy.")
-        write_chunks(output, "Nội dung trước khi chạy lại.")
+        write_chunks(legacy_file, "Legacy content.")
+        write_chunks(output, "Content before rerun.")
         write_json(
             extraction_root / "OCR/ocr_output_final" / FOLDER / "video.json",
             [ocr_frame(8)],
@@ -245,22 +245,22 @@ def test_cli_indexes_fresh_chunks(monkeypatch, tmp_path, local_pipeline, strateg
     assert doc.metadata["playlist"] == PLAYLIST_ID
     assert doc.metadata["chunk_id"] == 0
     assert doc.metadata["chunk_strategy"] == output_strategy
-    assert doc.page_content == f"{FRESH_TEXT} Chú thích."
+    assert doc.page_content == f"{FRESH_TEXT} Note."
     assert doc.metadata["start_timestamp"].split(":")[-1] == "00"
     assert doc.metadata["end_timestamp"].split(":")[-1] == "10"
     assert doc.metadata.get("ocr_content") == (OCR_TEXT if legacy else None)
     assert json.loads(output.read_text(encoding="utf-8"))[0]["metadata"] == doc.metadata
     if legacy:
-        assert json.loads(legacy_file.read_text(encoding="utf-8"))[0]["page_content"] == "Nội dung legacy."
+        assert json.loads(legacy_file.read_text(encoding="utf-8"))[0]["page_content"] == "Legacy content."
         backup_root = tmp_path / "artifacts/backups"
         [chunk_backup] = backup_root.glob(f"step3_chunk_*/{output.name}")
-        assert json.loads(chunk_backup.read_text(encoding="utf-8"))[0]["page_content"] == "Nội dung trước khi chạy lại."
+        assert json.loads(chunk_backup.read_text(encoding="utf-8"))[0]["page_content"] == "Content before rerun."
         [combine_backup] = backup_root.glob(f"step7_combine_*/{output.name}")
         assert "ocr_content" not in json.loads(combine_backup.read_text(encoding="utf-8"))[0]["metadata"]
 
     if strategy == "semantic" and output_strategy == "recursive":
         local_pipeline.existing_metadata.update({id_: doc.metadata for id_, doc in local_pipeline.indexed})
-        write_chunks(chunk_dir / "chunks_semantic.json", "Nội dung semantic cũ.")
+        write_chunks(chunk_dir / "chunks_semantic.json", "Old semantic content.")
         before = output.read_bytes()
         assert run_cli(monkeypatch, "--skip-transcript") == 0
         assert output.read_bytes() == before
@@ -274,7 +274,7 @@ def test_cli_reuses_existing_chunks_when_transcript_is_skipped(monkeypatch, refr
     artifact = refresh_corpus.artifact
     legacy = artifact.with_name("semantic_chunks.json")
     if has_current_chunks:
-        write_chunks(legacy, "Nội dung legacy.")
+        write_chunks(legacy, "Legacy content.")
     else:
         artifact.rename(legacy)
         artifact = legacy
@@ -303,18 +303,18 @@ def test_cli_fails_if_requested_chunks_are_missing_and_continues_other_playlists
     assert run_cli(monkeypatch, "--skip-transcript") == 1
     assert local_pipeline.crawled == [OTHER_PLAYLIST_ID, PLAYLIST_ID]
     err = capsys.readouterr().err
-    assert f"Lỗi khi xử lý {OTHER_PLAYLIST_ID}: Không tìm thấy file chunks" in err
-    assert f"Lỗi khi xử lý {PLAYLIST_ID}" not in err
+    assert f"Error processing {OTHER_PLAYLIST_ID}: Chunks file not found" in err
+    assert f"Error processing {PLAYLIST_ID}" not in err
 
 
 def test_cli_rejects_missing_transcripts_when_fresh_chunks_are_requested(monkeypatch, tmp_path, local_pipeline, capsys):
     write_config(tmp_path)
     (tmp_path / "artifacts/data" / FOLDER).mkdir(parents=True)
-    write_chunks(tmp_path / "artifacts/chunks" / FOLDER / "semantic_chunks.json", "Nội dung legacy.")
+    write_chunks(tmp_path / "artifacts/chunks" / FOLDER / "semantic_chunks.json", "Legacy content.")
 
     assert run_cli(monkeypatch) == 1
     assert local_pipeline.indexed == []
-    assert "Không tìm thấy transcript đã xử lý" in capsys.readouterr().err
+    assert "No processed transcripts found" in capsys.readouterr().err
 
 
 def test_cli_requires_crawler_metadata(monkeypatch, tmp_path, local_pipeline, capsys):
@@ -394,7 +394,7 @@ def refresh_corpus(monkeypatch, tmp_path, local_pipeline):
         def embed_documents(self, texts):
             self.calls += 1
             if self.fail:
-                raise RuntimeError("Lỗi embedding fixture")
+                raise RuntimeError("Fixture embedding error")
             return [self.embed_query(text) for text in texts]
 
     embeddings = FixtureEmbeddings()
@@ -478,16 +478,16 @@ def test_cli_keeps_previous_index_and_artifact_if_refresh_fails(monkeypatch, ref
 
             def fail_stale_delete(self, ids):
                 if old_ids.intersection(ids):
-                    raise RuntimeError("Lỗi xóa fixture")
+                    raise RuntimeError("Fixture delete error")
                 return delete(ids=ids)
 
-            # Mọi instance của pipeline mở cùng bộ dữ liệu fixture.
+            # Every pipeline instance opens the same fixture dataset.
             faults.setattr(db_class, "delete", fail_stale_delete)
         elif failure == "empty":
             transcript.write_text("", encoding="utf-8")
         else:
             with transcript.open("a", encoding="utf-8") as file:
-                file.write("Dòng tiếp theo có nội dung nhưng thiếu timestamp.\n")
+                file.write("Following line has content without a timestamp.\n")
         assert run_cli(monkeypatch) == 1
 
     assert refresh_corpus.artifact.read_bytes() == previous
@@ -521,12 +521,12 @@ def test_cli_rejects_artifact_without_transcript_provenance(monkeypatch, tmp_pat
     write_config(tmp_path)
     write_transcript(tmp_path / "artifacts/data")
     artifact = tmp_path / "artifacts/chunks" / FOLDER / "semantic_chunks.json"
-    write_chunks(artifact, "Nội dung đã cũ.")
+    write_chunks(artifact, "Stale content.")
     before = artifact.read_bytes()
 
     assert run_cli(monkeypatch, "--skip-transcript") == 1
 
-    assert "Chạy lại pipeline không dùng --skip-transcript" in capsys.readouterr().err
+    assert "Re-run the pipeline without --skip-transcript" in capsys.readouterr().err
     assert local_pipeline.indexed == []
     assert artifact.read_bytes() == before
 
@@ -595,8 +595,8 @@ def test_cli_refuses_ambiguous_or_stale_shared_video(monkeypatch, refresh_corpus
     if owner:
         metadata["playlist"] = owner
     db.add_documents([
-        Document(page_content="bản cũ", metadata=metadata),
-        Document(page_content="nguồn khác", metadata={"filename": "different", "chunk_id": 0}),
+        Document(page_content="old version", metadata=metadata),
+        Document(page_content="other source", metadata={"filename": "different", "chunk_id": 0}),
     ], ids=["video_0", "different_0"])
     write_transcript(refresh_corpus.data_root, "capnhat")
     before = db.get(include=["documents", "metadatas"])
@@ -606,7 +606,7 @@ def test_cli_refuses_ambiguous_or_stale_shared_video(monkeypatch, refresh_corpus
 
     assert db.get(include=["documents", "metadatas"]) == before
     assert refresh_corpus.artifact.read_bytes() == artifact
-    assert "xây dựng lại chỉ mục" in capsys.readouterr().err
+    assert "rebuild the index" in capsys.readouterr().err
 
 
 def test_cli_keeps_current_shared_video_owned_by_another_playlist(monkeypatch, refresh_corpus):
@@ -648,8 +648,8 @@ def test_synchronized_shared_video_edits_preserve_both_snapshots(monkeypatch, tm
 
     error = capsys.readouterr().err
     for selected, other in ((PLAYLIST_ID, OTHER_PLAYLIST_ID), (OTHER_PLAYLIST_ID, PLAYLIST_ID)):
-        assert f"Lỗi khi xử lý {selected}: Video video có phiên bản chưa xác minh trong playlist {other}" in error
-    assert "xây dựng lại chỉ mục" in error
+        assert f"Error processing {selected}: Video video has an unverified version in playlist {other}" in error
+    assert "rebuild the index" in error
     assert [path.read_bytes() for path in (artifact, second_artifact)] == before
     assert db.get(include=["documents", "metadatas"]) == indexed
     assert original.read_bytes() == shared.read_bytes() == edited
@@ -671,7 +671,7 @@ def test_cli_requires_full_refresh_after_interrupted_retirement(monkeypatch, ref
     before = db.get(include=["documents", "metadatas"])
     published = refresh_corpus.artifact.read_bytes()
     assert run_cli(monkeypatch, "--skip-transcript") == 1
-    assert "Chạy lại pipeline không dùng --skip-transcript" in capsys.readouterr().err
+    assert "Re-run the pipeline without --skip-transcript" in capsys.readouterr().err
     assert db.get(include=["documents", "metadatas"]) == before
     assert refresh_corpus.artifact.read_bytes() == published
     assert run_cli(monkeypatch) == 0
@@ -775,13 +775,13 @@ def test_standalone_chunking_preserves_managed_artifact(monkeypatch, tmp_path, r
     metadata_path = transcript.parents[1] / "metadata.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     metadata["videos"].append({
-        "video_id": "new", "title": "Bài mới", "url": "https://www.youtube.com/watch?v=new",
+        "video_id": "new", "title": "New Lesson", "url": "https://www.youtube.com/watch?v=new",
     })
     write_json(metadata_path, metadata)
     second = refresh_corpus.data_root / OTHER_PLAYLIST_ID
     write_json(second / "metadata.json", {
         "playlist_id": OTHER_PLAYLIST_ID,
-        "videos": [{"video_id": "standalone", "title": "Bài riêng", "url": "https://www.youtube.com/watch?v=standalone"}],
+        "videos": [{"video_id": "standalone", "title": "Standalone Lesson", "url": "https://www.youtube.com/watch?v=standalone"}],
     })
     unmanaged = second / "processed_transcripts" / "standalone.txt"
     unmanaged.parent.mkdir()
@@ -802,9 +802,9 @@ def test_standalone_chunking_preserves_managed_artifact(monkeypatch, tmp_path, r
         runpy.run_module(module, run_name="__main__")
 
     report = capsys.readouterr().out
-    assert f"Lỗi playlist {FOLDER}:" in report
+    assert f"Error processing playlist {FOLDER}:" in report
     assert "PUQ_CHUNKS_DIR" in report
-    assert f"Lỗi playlist {OTHER_PLAYLIST_ID}:" not in report
+    assert f"Error processing playlist {OTHER_PLAYLIST_ID}:" not in report
     assert artifact.read_bytes() == before
     exported_unmanaged = artifact.parents[1] / OTHER_PLAYLIST_ID / artifact.name
     exported = json.loads(exported_unmanaged.read_text(encoding="utf-8"))
@@ -894,7 +894,7 @@ def test_cli_requires_missing_transcript_for_published_source(
 
     assert run_cli(monkeypatch) == 1
 
-    assert "Thiếu transcript đã xử lý" in capsys.readouterr().err
+    assert "Missing processed transcripts" in capsys.readouterr().err
     assert db.get(include=["documents", "metadatas"]) == old_rows
     assert (artifact.read_bytes() if artifact.exists() else None) == before
 
@@ -928,7 +928,7 @@ def test_cli_rolls_back_if_any_transcript_changes_before_publication(monkeypatch
         monkeypatch.setattr(embeddings, "embed_documents", edit_during_embedding)
 
     assert run_cli(monkeypatch, *args) == 1
-    assert "Transcript thay đổi" in capsys.readouterr().err
+    assert "Transcript changed" in capsys.readouterr().err
     assert refresh_corpus.artifact.read_bytes() == previous
     assert db.get(include=["documents", "metadatas"]) == old_rows
 
@@ -961,7 +961,7 @@ def test_cli_keeps_exact_ocr_when_replacement_is_partial_or_misattributed(
     monkeypatch, tmp_path, refresh_corpus, replacement_file, replay,
 ):
     extraction = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER
-    complete = [ocr_frame(1), ocr_frame(3, "Công thức đạo hàm.")]
+    complete = [ocr_frame(1), ocr_frame(3, "Derivative formula.")]
     write_json(extraction / "video.json", complete)
     write_transcript(refresh_corpus.data_root, "tamthoi")
     assert run_cli(monkeypatch) == 0
@@ -969,7 +969,7 @@ def test_cli_keeps_exact_ocr_when_replacement_is_partial_or_misattributed(
     before = artifact.read_bytes()
     db = refresh_corpus.db
     old_rows = db.get(include=["documents", "metadatas"])
-    assert f"{OCR_TEXT}\n---\nCông thức đạo hàm." in [row.get("ocr_content") for row in old_rows["metadatas"]]
+    assert f"{OCR_TEXT}\n---\nDerivative formula." in [row.get("ocr_content") for row in old_rows["metadatas"]]
     (extraction / "video.json").unlink()
     write_json(extraction / f"{replacement_file}.json", complete[:1] if replacement_file == "video" else complete)
     if not replay:
@@ -985,7 +985,7 @@ def test_cli_keeps_exact_ocr_when_replacement_is_partial_or_misattributed(
     current = db.get(where={"filename": "video"}, include=["documents", "metadatas"])
     assert ("tamthoi" if replay else "capnhat") in current["documents"]
     assert ("capnhat" if replay else "tamthoi") not in current["documents"]
-    assert f"{OCR_TEXT}\n---\nCông thức đạo hàm." in [row.get("ocr_content") for row in current["metadatas"]]
+    assert f"{OCR_TEXT}\n---\nDerivative formula." in [row.get("ocr_content") for row in current["metadatas"]]
 
 
 @pytest.mark.parametrize(("start", "end"), [
@@ -1314,7 +1314,7 @@ def test_cli_publishes_unenriched_transcript_after_download_failure(monkeypatch,
     write_config(tmp_path)
     write_transcript(tmp_path / "artifacts/data")
     downloader = SimpleNamespace(
-        download_videos=lambda *args: {"status": "failed", "error": "Lỗi tải fixture"},
+        download_videos=lambda *args: {"status": "failed", "error": "Fixture download error"},
         get_frame_times=lambda *args: {},
     )
     monkeypatch.setattr(sys.modules[f"{package}.video_downloader"], "VideoDownloader", lambda **kwargs: downloader)
@@ -1334,7 +1334,7 @@ def test_cli_validates_ocr_timing_and_coverage(monkeypatch, tmp_path, refresh_co
     ocr = tmp_path / "artifacts/data_extraction/OCR/ocr_output_final" / FOLDER / "video.json"
     slides = [
         {"frame_idx": 120, "timestamp_s": 5, "text": OCR_TEXT},
-        {"frame_idx": 1680, "timestamp_s": 70, "text": "Công thức đạo hàm."},
+        {"frame_idx": 1680, "timestamp_s": 70, "text": "Derivative formula."},
         {"frame_idx": 3120, "timestamp_s": 130, "text": OCR_TEXT},
     ]
     write_json(ocr, slides)
@@ -1399,7 +1399,7 @@ def test_full_visual_run_scopes_ocr_to_affected_sources(monkeypatch, tmp_path, r
 
     downloader = sys.modules[f"{package}.video_downloader"].VideoDownloader
     monkeypatch.setattr(downloader, "download_videos", download_videos)
-    slide = f"{OCR_TEXT}\n---\nGiới hạn"
+    slide = f"{OCR_TEXT}\n---\nLimits"
 
     def run_ocr(keyframe_root, folder, frame_times):
         assert folder == FOLDER
@@ -1457,7 +1457,7 @@ def test_text_chunks_verify_repeated_source_offsets(tmp_path, kind):
 
     contents = "x x x"
     chunks = chunker.chunk([{
-        "full_text": contents, "playlist": PLAYLIST_ID, "filename": "video", "title": "Ví dụ", "url": VIDEO_URL,
+        "full_text": contents, "playlist": PLAYLIST_ID, "filename": "video", "title": "Example", "url": VIDEO_URL,
         "position_map": [
             {"pos_start": offset, "pos_end": offset + 2, "start": f"0:00:{second}", "end": f"0:00:{second + 5}"}
             for offset, second in ((0, 10), (2, 20), (4, 30))
@@ -1485,7 +1485,7 @@ def test_recursive_overlap_keeps_offsets_with_repeated_text(tmp_path, fallback):
     term = "abcdefghi"
     chunks = chunker.chunk([{
         "full_text": " ".join([term] * 160), "playlist": PLAYLIST_ID, "filename": "video",
-        "title": "Ví dụ", "url": VIDEO_URL,
+        "title": "Example", "url": VIDEO_URL,
         "position_map": [
             {"pos_start": i * 10, "pos_end": (i + 1) * 10,
              "start": seconds_to_timestamp(i), "end": seconds_to_timestamp(i + 1)}

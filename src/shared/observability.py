@@ -1,7 +1,8 @@
-"""Cấu hình Langfuse và hàng rào riêng tư cho telemetry.
+"""Langfuse configuration and telemetry privacy guardrails.
 
-Mặc định chỉ xuất metadata; khi bật PUQ_TRACE_CONTENT, chỉ root chat gửi
-câu hỏi và câu trả lời lên Langfuse, không gửi nội dung các span con.
+By default only metadata is exported; when PUQ_TRACE_CONTENT is enabled, only
+the root chat span sends user questions and answers to Langfuse — child spans
+never export content.
 """
 
 from __future__ import annotations
@@ -103,8 +104,8 @@ _COUNT_FIELDS = frozenset(
     }
 )
 
-# Chỉ che credential/token theo tên trường hoặc dạng Bearer. Regex này không
-# phát hiện PII tự do; không được xem việc bật full output là chính sách PII.
+# Redacts only credential/token values by field name or Bearer format. This regex
+# does not detect arbitrary PII; enabling full output is not a PII policy.
 _TOKEN_KEY_PATTERN = re.compile(
     r"""(?ix)(?P<prefix>['"]?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|
     id[_-]?token|auth[_-]?token|secret(?:[_-]?key)?|password|authorization)
@@ -143,17 +144,17 @@ def _is_configured() -> bool:
 
 
 def trace_content_enabled() -> bool:
-    """Cho biết input/output có được phép xuất ra Langfuse hay không."""
+    """Return whether input/output content may be exported to Langfuse."""
     return _is_enabled("PUQ_TRACE_CONTENT") and _is_configured()
 
 
 def get_langfuse_client() -> Langfuse | None:
-    """Trả singleton đã được khởi tạo; tuyệt đối không lazy-init SDK."""
+    """Return the initialized singleton; never lazy-init the SDK."""
     return _LANGFUSE_CLIENT
 
 
 def initialize_langfuse() -> Langfuse | None:
-    """Khởi tạo đúng một client Langfuse sau khi kiểm tra opt-in và đủ khóa."""
+    """Initialize a single Langfuse client after checking opt-in and credentials."""
     global _LANGFUSE_CLIENT
 
     if _LANGFUSE_CLIENT is not None:
@@ -162,7 +163,7 @@ def initialize_langfuse() -> Langfuse | None:
         return None
 
     credentials = _credentials()
-    if credentials is None:  # Bảo vệ thêm nếu env đổi giữa hai lần đọc.
+    if credentials is None:  # Extra guard in case env changes between reads.
         return None
 
     with _CLIENT_LOCK:
@@ -178,14 +179,14 @@ def initialize_langfuse() -> Langfuse | None:
                 mask_otel_spans=mask_otel_spans,
             )
         except Exception:
-            logger.exception("Không thể khởi tạo Langfuse; tiếp tục không có telemetry")
+            logger.exception("Failed to initialize Langfuse; continuing without telemetry")
             return None
 
     return _LANGFUSE_CLIENT
 
 
 def shutdown_langfuse() -> None:
-    """Đóng client và xoá singleton SDK để lifespan có thể khởi động lại."""
+    """Close the client and clear the SDK singleton so lifespan can restart cleanly."""
     global _LANGFUSE_CLIENT
 
     with _CLIENT_LOCK:
@@ -196,9 +197,9 @@ def shutdown_langfuse() -> None:
         return
 
     try:
-        # SDK v4.15.6 chưa có public reset registry; dùng classmethod pinned
-        # qua private module. reset() đóng và xoá mọi instance trong process,
-        # phù hợp với contract ứng dụng chỉ sở hữu một singleton Langfuse.
+        # SDK v4.15.6 lacks a public registry reset; use the pinned classmethod
+        # via its private module. reset() closes and clears all instances in the
+        # process, matching the app contract of owning a single Langfuse singleton.
         from langfuse._client.resource_manager import LangfuseResourceManager
 
         LangfuseResourceManager.reset()
@@ -206,7 +207,7 @@ def shutdown_langfuse() -> None:
         try:
             client.shutdown()
         except Exception:
-            logger.exception("Không thể đóng Langfuse client")
+            logger.exception("Failed to shut down Langfuse client")
 
 
 def _json_value(value: Any) -> Any:
@@ -247,7 +248,7 @@ def _safe_json_numbers(value: Any, *, allow_float: bool) -> bool:
 
 
 def _safe_attribute_value(key: str, value: Any) -> bool:
-    """Kiểm tra value metadata ở ranh giới export, không chỉ tin tên key."""
+    """Validate metadata values at the export boundary rather than trusting key names alone."""
     if key == "langfuse.observation.type":
         return value in {
             "span",
@@ -328,7 +329,7 @@ def _safe_attribute_value(key: str, value: Any) -> bool:
 
 
 def _mask_token_key_canaries(value: Any) -> Any:
-    """Che credential/token theo key; không phải bộ lọc PII tổng quát."""
+    """Redact credentials/tokens by key; not a general-purpose PII filter."""
     if isinstance(value, str):
         value = _TOKEN_KEY_PATTERN.sub(
             lambda match: f"{match.group('prefix')}[REDACTED]{match.group('quote')}",
@@ -353,7 +354,7 @@ def _mask_token_key_canaries(value: Any) -> Any:
 
 
 def mask_otel_spans(*, params: MaskOtelSpansParams) -> MaskOtelSpansResult:
-    """Allowlist thuộc tính trước khi SDK gửi batch OTLP tới Langfuse."""
+    """Allowlist span attributes before the SDK exports an OTLP batch to Langfuse."""
     patches: dict[Any, OtelSpanPatch] = {}
     capture_content = trace_content_enabled()
 

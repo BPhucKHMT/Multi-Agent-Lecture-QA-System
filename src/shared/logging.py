@@ -1,6 +1,6 @@
-"""Placeholder logging dùng chung cho giai đoạn WS1.
+"""Shared logging helper placeholder for WS1.
 
-Giữ cấu hình đơn giản để tương thích ngược, không ép thay đổi cấu hình cũ.
+Keeps configuration minimal for backward compatibility without altering existing setup.
 """
 
 from __future__ import annotations
@@ -9,6 +9,6 @@ import logging
 
 
 def get_logger(name: str) -> logging.Logger:
-    """Trả logger theo tên, dùng cấu hình hiện có của ứng dụng."""
+    """Return a logger by name using the application's existing logging config."""
     return logging.getLogger(name)
 

@@ -1,9 +1,9 @@
-"""FastAPI entry point cho backend service.
+"""FastAPI entry point for the backend service.
 
-Module này cấu hình application lifecycle, CORS, router API v1 và health check.
-Trong giai đoạn startup, backend tạo bảng DB cho môi trường dev và prewarm RAG
-resources ở background để request đầu tiên không phải gánh toàn bộ chi phí
-khởi tạo model/vector DB.
+Configures application lifecycle, CORS, API v1 router, and health checks.
+During startup, the backend creates DB tables for dev and prewarms RAG
+resources in the background so the first request does not bear full
+model/vector DB initialization latency.
 """
 
 import warnings
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 
 def _start_metrics_exporter():
-    """Khởi động exporter nội bộ khi được bật qua biến môi trường."""
+    """Start the internal metrics exporter when enabled via environment variable."""
     if os.getenv("PUQ_METRICS_ENABLED", "").strip().lower() != "true":
         return None, None
 
@@ -48,7 +48,7 @@ def _start_metrics_exporter():
 
 
 def _stop_metrics_exporter(server, thread):
-    """Dừng exporter và chờ thread phục vụ kết thúc."""
+    """Stop the exporter and wait for its serving thread to exit."""
     try:
         if server is not None:
             server.shutdown()
@@ -63,11 +63,11 @@ def _stop_metrics_exporter(server, thread):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Quản lý vòng đời backend: startup prewarm và shutdown logging.
+    """Manage backend lifecycle: startup prewarm and shutdown logging.
 
-    Các tác vụ nặng được chạy trong background/threadpool để không block event
-    loop chính của FastAPI. Nếu RAG prewarm lỗi, backend vẫn tiếp tục chạy
-    và log nguyên nhân để người vận hành kiểm tra sau.
+    Heavy work runs in the background/threadpool so it does not block the main
+    FastAPI event loop. If RAG prewarm fails, the backend keeps running and logs
+    the error for operators to investigate later.
     """
     settings.validate_jwt_signing_key()
 
@@ -79,7 +79,7 @@ async def lifespan(app: FastAPI):
         metrics_server, metrics_thread = _start_metrics_exporter()
         initialize_langfuse()
 
-        # Tạo bảng trong dev; production nên quản lý schema bằng Alembic migration.
+        # Create tables in dev; production should manage schema with Alembic migrations.
         logger.info(" ============== Backend starting up...")
         Base.metadata.create_all(bind=engine)
         logger.info("✅ Database tables ready.")
@@ -87,7 +87,7 @@ async def lifespan(app: FastAPI):
         async def _prewarm():
             try:
                 logger.info("🧠 Prewarming RAG resources in background...")
-                # Chạy hàm đồng bộ trong threadpool để không block event loop
+                # Run sync work in a threadpool so it does not block the event loop
                 await anyio.to_thread.run_sync(
                     resource_manager.prewarm_all_resources, stop_prewarm.is_set, cancellable=True
                 )
@@ -130,11 +130,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — cho phép tất cả origins trong dev (dùng "*" thì không được kết hợp credentials)
+# CORS — allow all origins in dev (cannot combine "*" with credentials)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
-    allow_credentials=False,  # ← Phải False khi dùng "*" (dev mode)
+    allow_credentials=False,  # Must be False when using "*" (dev mode)
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -148,9 +148,9 @@ def health_check():
     return {"status": "ok", "version": settings.APP_VERSION}
 
 
-@app.get("/health/ready", responses={503: {"description": "API chưa sẵn sàng"}})
+@app.get("/health/ready", responses={503: {"description": "API not ready"}})
 def readiness_check() -> JSONResponse:
-    """Kiểm tra PostgreSQL, Redis và trạng thái prewarm của RAG."""
+    """Check PostgreSQL, Redis, and RAG prewarm status."""
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
