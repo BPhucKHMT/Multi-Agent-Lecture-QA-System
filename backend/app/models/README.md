@@ -1,21 +1,21 @@
 # models — SQLAlchemy Models
 
-`backend/app/models/` chứa ORM models cho PostgreSQL.
+`backend/app/models/` contains ORM models for PostgreSQL.
 
 ---
 
-## Vai trò
+## Role
 
-Models định nghĩa bảng dữ liệu chính của backend:
+Models define the backend's core database tables:
 
-- user account;
-- auth/session metadata nếu có;
+- user accounts;
+- auth/session metadata if any;
 - chat history;
-- metadata JSON cho response AI.
+- JSON metadata for AI responses.
 
 ---
 
-## Model quan trọng
+## Key Models
 
 ```txt
 User
@@ -23,22 +23,22 @@ User
 ChatHistory
 ```
 
-`ChatHistory` lưu cả hai role:
+`ChatHistory` stores both roles:
 
 ```txt
 role = "user"      -> question
 role = "assistant" -> response
 ```
 
-Migration [thêm mã lượt chat](../../alembic/versions/c762d4742a3e_add_chat_turn_id.py)
-cho phép dòng cũ để trống `turn_id` và đảm bảo mỗi vai trò chỉ có một dòng
-cho mỗi lượt trong hội thoại của một người dùng.
-Xem [luồng chat](../services/README.md#chat-service) để biết cách lưu cặp hỏi đáp.
+The [add chat turn ID](../../alembic/versions/c762d4742a3e_add_chat_turn_id.py)
+migration allows legacy rows to leave `turn_id` empty and ensures each role
+has at most one row per turn within a user's conversation.
+See [chat flow](../services/README.md#chat-service) for how question-answer pairs are saved.
 
 ---
 
-## Nguyên tắc
+## Principles
 
-- Thay đổi schema production nên đi qua Alembic migration.
-- Không lưu secret plaintext.
-- JSON metadata chỉ nên chứa thông tin response/citation/cache cần thiết.
+- Production schema changes should go through Alembic migrations.
+- Never store plaintext secrets.
+- JSON metadata should contain only necessary response, citation, and cache information.

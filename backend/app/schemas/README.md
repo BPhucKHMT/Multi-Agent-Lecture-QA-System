@@ -1,36 +1,36 @@
 # schemas — Pydantic Contracts
 
-`backend/app/schemas/` chứa Pydantic schemas dùng để validate request/response ở backend.
+`backend/app/schemas/` contains Pydantic schemas used to validate backend requests and responses.
 
-`api.py` là nguồn contract duy nhất cho request/response của auth, chat, video và summary.
+`api.py` is the single contract source for auth, chat, video, and summary requests and responses.
 
 ---
 
-## Vai trò
+## Role
 
-Schemas giúp tách biệt:
+Schemas separate:
 
 ```txt
 HTTP request/response contract
-khỏi
+from
 SQLAlchemy database models
 ```
 
-Điều này tránh expose field nhạy cảm từ DB ra frontend.
+This avoids exposing sensitive DB fields to the frontend.
 
 ---
 
-## Khi nào thêm schema?
+## When to Add a Schema
 
-- Thêm endpoint mới.
-- Response cần shape rõ ràng cho frontend.
-- Request body cần validation.
-- Muốn tránh trả trực tiếp ORM model.
+- Adding a new endpoint.
+- A response needs a well-defined shape for the frontend.
+- A request body needs validation.
+- Avoiding returning ORM models directly.
 
 ---
 
-## Nguyên tắc
+## Principles
 
-- Không đưa password hash hoặc secret vào response schema.
-- Field đặt tên rõ nghĩa, tương thích frontend types.
-- Nếu schema thay đổi, kiểm tra `frontend/src/types/` và API client.
+- Never include password hashes or secrets in response schemas.
+- Name fields clearly and keep them compatible with frontend types.
+- When a schema changes, check `frontend/src/types/` and the API client.

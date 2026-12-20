@@ -1,45 +1,60 @@
 # api — FastAPI Routers
 
-`backend/app/api/` chứa tầng HTTP routing của backend. Các endpoint ở đây chỉ nên nhận request, gọi service tương ứng và trả response/stream về client.
+`backend/app/api/` contains the backend HTTP routing layer. Endpoints here should only accept requests, call the corresponding service, and return responses or streams to the client.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 api/
 └── v1/
-    ├── router.py          # Gắn các endpoint group vào API v1
+    ├── router.py          # Mount endpoint groups onto API v1
     └── endpoints/
         ├── auth.py        # Register/login/refresh/logout
         ├── chat.py        # SSE chat stream/history/sessions
         ├── videos.py      # Video list/metadata
-        └── schemas.py     # Request/response schema cục bộ cho endpoint
+        └── schemas.py     # Local endpoint request/response schemas
 ```
 
 ---
 
-## Nguyên tắc
+## Principles
 
-- Endpoint mỏng, business logic để trong `backend/app/services/`.
-- Auth dependency dùng `get_current_user` từ `deps.py`.
-- DB session lấy qua `get_db`.
-- Redis semantic cache trong chat endpoint dùng `get_redis_binary`.
+- Keep endpoints thin; place business logic in `backend/app/services/`.
+- Auth dependencies use `get_current_user` from `deps.py`.
+- DB sessions are injected via `get_db`.
+- Redis semantic cache in the chat endpoint uses `get_redis_binary`.
 
 ---
 
-## Chat endpoint
+## Chat Endpoint
 
-Xem [hợp đồng API chat](../../README.md#chat-streaming-contract) để biết định dạng SSE và cách đọc lịch sử.
+See [chat API contract](../../README.md#chat-streaming-contract) for the SSE format and history reads.
 
-### Hạn mức chat
+### Chat Rate Limit
 
-Mỗi tài khoản có hạn mức riêng là 10 yêu cầu được chấp nhận trong cửa sổ trượt 10 phút, kể cả khi nhiều tài khoản dùng chung địa chỉ IP. Đổi phiên đăng nhập hoặc địa chỉ IP vẫn dùng hạn mức của cùng tài khoản.
+Each account has its own quota of 10 accepted requests in a sliding 10-minute
+window, even when multiple accounts share an IP address. Switching login
+sessions or IP addresses still uses the same account quota.
 
-API kiểm tra hạn mức sau khi xác thực. Khi hết lượt, API trả HTTP 429 với thông báo thử lại sau trong trường `detail`. Chỉ yêu cầu được chấp nhận mới chiếm lượt.
+The API checks the rate limit after authentication. When exhausted, it returns
+HTTP 429 with a retry-after message in `detail`. Only accepted requests consume
+quota.
 
-Yêu cầu thử lại một lượt đã lưu câu trả lời (cùng `conversation_id`, `turn_id` và `user_message` của tài khoản) không chiếm lượt và vẫn được chấp nhận khi đã hết lượt. Mọi yêu cầu cần sinh câu trả lời, kể cả khi dùng lại `turn_id` của lượt chưa lưu, đều chiếm một lượt.
+Retrying a turn whose answer has already been saved (same `conversation_id`,
+`turn_id`, and `user_message` for the account) does not consume quota and is
+still accepted when the quota is exhausted. Any request that needs to generate
+an answer, including reusing the `turn_id` of an unsaved turn, consumes one
+slot.
 
-Backend dùng `EVAL` để kiểm tra và ghi nhận lượt trong cùng một thao tác nguyên tử. Nếu Redis thực thi lại lệnh với cùng mã yêu cầu, lượt đã ghi nhận trong cửa sổ vẫn được chấp nhận và chỉ tính một lần. Nếu Redis báo lỗi khi kiểm tra hạn mức sau xác thực, backend cho phép yêu cầu đi tiếp và ghi log lỗi chung.
+The backend uses `EVAL` to check and record a slot in a single atomic operation.
+If Redis retries the command with the same request ID, a slot already recorded
+in the window is still accepted and counted only once. If Redis errors while
+checking the rate limit after authentication, the backend allows the request
+through and logs a generic error.
 
-Khóa Redis dùng mã tài khoản dẫn xuất bằng HMAC với `JWT_SECRET`. Redis lưu mã yêu cầu do backend tạo và thời điểm chấp nhận. Khóa hết hạn 10 phút sau lần ghi nhận lượt mới gần nhất. Khi mất khóa hoặc đổi `JWT_SECRET`, lượt tiếp theo bắt đầu một cửa sổ mới.
+The Redis key uses an account identifier derived via HMAC with `JWT_SECRET`.
+Redis stores the backend-generated request ID and acceptance timestamp. The key
+expires 10 minutes after the most recent newly recorded slot. If the key is
+lost or `JWT_SECRET` changes, the next turn starts a new window.

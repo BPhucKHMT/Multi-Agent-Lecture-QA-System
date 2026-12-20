@@ -281,6 +281,8 @@ library_name: sentence-transformers
 
 This is a [sentence-transformers](https://www.SBERT.net) model finetuned from [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3). It maps sentences & paragraphs to a 1024-dimensional dense vector space and can be used for semantic textual similarity, semantic search, paraphrase mining, text classification, clustering, and more.
 
+> **Note on corpus language:** The YAML `widget` examples, inference snippet strings, and `Training Dataset` sample rows in this auto-generated Hugging Face model card retain the original verbatim Vietnamese lecture transcript text used during fine-tuning and to produce the reported similarity scores.
+
 ## Model Details
 
 ### Model Description

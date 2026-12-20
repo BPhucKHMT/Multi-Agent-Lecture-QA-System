@@ -122,7 +122,7 @@ def load_ocr_data(playlist_name: str) -> Dict[str, List[Dict[str, Any]]]:
     ocr_index = {}
 
     if not ocr_dir.exists():
-        print(f"  [WARN] Không tìm thấy thư mục OCR: {ocr_dir}")
+        print(f"  [WARN] OCR directory not found: {ocr_dir}")
         return {}
 
     # Load metadata.json to map normalized title to video_id
@@ -137,7 +137,7 @@ def load_ocr_data(playlist_name: str) -> Dict[str, List[Dict[str, Any]]]:
                     title_norm = re.sub(r'[^\w]', '', title_norm)
                     title_to_id[title_norm] = v["video_id"]
         except Exception as e:
-            print(f"  [WARN] Lỗi đọc metadata để map OCR: {e}")
+            print(f"  [WARN] Failed to read metadata for OCR mapping: {e}")
 
     for json_file in ocr_dir.glob("*.json"):
         try:
@@ -165,7 +165,7 @@ def load_ocr_data(playlist_name: str) -> Dict[str, List[Dict[str, Any]]]:
             ocr_index[v_id] = normalized_frames
 
         except Exception as e:
-            print(f"  [WARN] Lỗi đọc file OCR {json_file}: {e}")
+            print(f"  [WARN] Failed to read OCR file {json_file}: {e}")
 
     # Sort each video's frames by timestamp
     for v_id in ocr_index:
@@ -244,7 +244,7 @@ def load_transcripts(playlist_dir: Path) -> List[Dict[str, Any]]:
     return transcripts
 
 def create_embeddings(provider: str):
-    """Khởi tạo embedding model cho SemanticChunker."""
+    """Initialize the embedding model for SemanticChunker."""
     if provider == "openai":
         from langchain_openai import OpenAIEmbeddings
 

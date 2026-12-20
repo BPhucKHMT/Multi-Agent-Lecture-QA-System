@@ -1,13 +1,13 @@
-# 🧠 Data Pipeline Module
+# Data Pipeline Module
 
-Module này chịu trách nhiệm thu thập, xử lý và làm giàu dữ liệu từ YouTube để nạp vào hệ thống RAG. Nó kết hợp cả thông tin âm thanh (Transcript) và hình ảnh (OCR từ Slide bài giảng).
+This module collects, processes, and enriches YouTube lecture data for ingestion into the RAG system. It combines both audio information (Transcript) and visual information (OCR from lecture slides).
 
-## 🏗️ Kiến trúc Workflow (8 Steps)
+## Workflow Architecture (8 Steps)
 
-Hệ thống hoạt động theo mô hình Parallel-then-Merge (Song song sau đó Gộp):
+The system uses a Parallel-then-Merge model:
 
 ```
-Luồng A: Transcript
+Branch A: Transcript
 Step 1: Crawl Metadata/Transcript (coordinator.py)
 Step 2: Preprocess & Spelling Fix (preprocess.py)
 Step 3: Semantic Chunking (file_loader.py)
@@ -20,118 +20,81 @@ Step 8: Index to Vector DB (pipeline.py)      Step 5: Scene & Keyframe (scene_de
                                                    ▲
                                                    │
                                               Step 4: Download Video (video_downloader.py)
-                                              Luồng B: Visual (Visual Extraction)
+                                              Branch B: Visual (Visual Extraction)
 ```
 
-## 📂 Thành phần module
+## Module Components
 
-- **`data_loader/pipeline.py`**: Entry point chính. Điều phối toàn bộ 8 bước.
-- **`data_loader/coordinator.py`**: Quản lý YouTube API, lấy playlist info và transcript (API/Whisper).
-- **`data_loader/video_downloader.py`**: Tải tệp MP4 theo ID video bằng yt-dlp và đọc mốc trình chiếu bằng ffprobe.
-- **`data_loader/scene_detector.py`**: Sử dụng AI (TransNetV2) để phát hiện các đoạn chuyển cảnh slide.
-- **`data_loader/keyframe_extractor.py`**: Trích xuất các khung hình đại diện từ mỗi cảnh quay.
-- **`data_loader/ocr_processor.py`**: Sử dụng EasyOCR để đọc chữ trên slide và gán timestamp.
-- **`combine_content.py`**: Thuật toán logic để gộp thông tin OCR vào metadata của từng đoạn transcript.
-- **`data_loader/pipeline_state.py`**: Quản lý tiến độ (Status) và sao lưu dữ liệu (Backup).
-- **`data_loader/utils.py`**: Tiện ích quản lý đường dẫn động và config.
+- **`data_loader/pipeline.py`**: Main entry point. Coordinates all 8 steps.
+- **`data_loader/coordinator.py`**: Manages YouTube API, fetches playlist info and transcripts (API/Whisper).
+- **`data_loader/video_downloader.py`**: Downloads MP4 files by video ID via yt-dlp and reads presentation timestamps via ffprobe.
+- **`data_loader/scene_detector.py`**: Uses AI (TransNetV2) to detect slide transitions.
+- **`data_loader/keyframe_extractor.py`**: Extracts representative frames from each scene.
+- **`data_loader/ocr_processor.py`**: Uses EasyOCR to read slide text and assign timestamps.
+- **`combine_content.py`**: Merge logic that attaches OCR text to each transcript segment's metadata.
+- **`data_loader/pipeline_state.py`**: Manages step progress (Status) and backups (Backup).
+- **`data_loader/utils.py`**: Dynamic path and configuration utilities.
 
-## 🚀 Hướng dẫn vận hành
+## Operations Guide
 
-### 1. Cấu hình
-Mở file `config.yaml` ở root project để thêm playlist:
+### 1. Configuration
+Open `config.yaml` at the project root to add playlists:
 ```yaml
 playlists:
   - url: "https://www.youtube.com/playlist?list=..."
     enabled: true
 ```
 
-### 2. Chạy Pipeline
-Mọi lệnh đều được thực hiện thông qua module `pipeline`:
+### 2. Run the Pipeline
+All commands run through the `pipeline` module:
 
 ```bash
-# Chạy toàn bộ 8 bước cho tất cả playlist đã enable
+# Run all 8 steps for all enabled playlists
 python -m src.data_pipeline.data_loader.pipeline
 
-# Chỉ chạy cho 1 playlist theo ID hoặc URL YouTube
+# Run a single playlist by ID or YouTube URL
 python -m src.data_pipeline.data_loader.pipeline --playlist "PLb62OySGqC9wDaL2dnF_5J8f49e_YNi2f"
 
-# Bỏ qua tải video và trích xuất hình ảnh mới
+# Skip video download and new visual extraction
 python -m src.data_pipeline.data_loader.pipeline --skip-visual
 
-# Xem trạng thái tiến độ của các playlist
+# View progress status for playlists
 python -m src.data_pipeline.data_loader.pipeline --status
 ```
 
-Khi chạy theo `config.yaml`, pipeline tiếp tục với các playlist còn lại nếu một playlist gặp lỗi và
-trả mã thoát khác 0 sau khi xử lý xong.
+When running from `config.yaml`, the pipeline continues with remaining playlists if one fails and exits non-zero after processing all of them.
 
-### 3. Làm mới transcript đã index
+### 3. Refresh Indexed Transcripts
 
-Lưu bản transcript đã chỉnh sửa vào `processed_transcripts/<video_id>.txt` trong thư mục playlist.
-Chạy lại pipeline cho playlist đó. Tránh dùng `--force-refetch` vì bước tiền xử lý có thể ghi đè bản
-chỉnh sửa. Viết mỗi đoạn trên một dòng theo định dạng `H:MM:SS - H:MM:SS, nội dung`. Có thể dùng
-`--skip-visual` khi dữ liệu OCR hiện có vẫn đủ để gộp vào các chunk thay thế. Giữ tệp
-`<video_id>.mp4` và OCR `<video_id>.json` với chỉ số frame. Cài `ffprobe` trên `PATH` nếu chạy ngoài
-Docker để pipeline đối chiếu mốc trình chiếu của các frame OCR. Trích xuất keyframe yêu cầu nhịp frame
-cố định.
-Khi cả playlist không cần chia lại chunk, lệnh chạy đầy đủ vẫn có thể bổ sung OCR cho các video đã
-index transcript nhưng chưa có OCR. Với `--skip-visual`, video không đổi giữ nguyên chunk mà không đọc
-video. Nếu lần chạy cần xóa chunk đã có OCR, bản thay thế phải tái tạo đúng nội dung OCR đã xác minh
-cho cùng video và cùng khoảng thời gian. Chunk đã xuất bản chỉ lưu nội dung OCR đã gộp. Nếu thay đổi mốc thời gian,
-nội dung trùng nhau không xác nhận đủ các frame gốc. Khi không xác minh được bản thay thế, pipeline
-giữ corpus cũ và yêu cầu tạo lại OCR trong chỉ mục mới.
+Save the edited transcript to `processed_transcripts/<video_id>.txt` in the playlist directory.
+Re-run the pipeline for that playlist. Avoid `--force-refetch` because preprocessing may overwrite your edits. Write each segment on one line in the format `H:MM:SS - H:MM:SS, content`. You may pass `--skip-visual` when existing OCR data is still sufficient to merge into the replacement chunks. Keep `<video_id>.mp4` and the OCR `<video_id>.json` with frame indices. Install `ffprobe` on `PATH` when running outside Docker so the pipeline can cross-check presentation timestamps of OCR frames. Keyframe extraction requires a constant frame rate.
 
-Nếu thiếu dữ liệu OCR đã xác minh, khôi phục dữ liệu ở `PUQ_DATA_EXTRACTION_DIR` hoặc tạo lại OCR trước
-khi thay chỉ mục. Với dữ liệu cũ chỉ có tên bài học, giữ các tệp cũ và chọn thư mục trống cho
-`PUQ_VIDEOS_DIR` và `PUQ_DATA_EXTRACTION_DIR`. Chạy lại pipeline không dùng `--skip-visual` để tải
-video theo ID, đọc mốc trình chiếu từ đúng tệp và tạo lại keyframe cùng OCR. Video thiếu dữ liệu hình
-ảnh vẫn có thể cập nhật transcript khi chưa có OCR đã xuất bản cần thay thế.
+When a playlist does not need re-chunking, a full run can still add OCR for videos whose transcript is already indexed without OCR. With `--skip-visual`, unchanged videos keep their chunks without reading the video file. If a run needs to delete chunks that already contain OCR, the replacement must reproduce the exact verified OCR content for the same video and time intervals. Published chunks only store merged OCR content. If timestamps change, matching text alone does not confirm all original frames are present. When replacement cannot be verified, the pipeline keeps the old corpus and requires regenerating OCR in a new index.
 
-- Pipeline lấy ID playlist từ `metadata.json` do crawler ghi. Pipeline tái sử dụng chunk khi URL
-  video và SHA-256 của transcript khớp, cùng với tập ID chunk của phiên bản đó trong Chroma. Khi
-  lần bổ sung OCR bị gián đoạn, pipeline cũng có thể xác minh cặp chunk trước và sau khi gộp OCR.
-  Khi có transcript cần cập nhật, pipeline chỉ đọc hoặc tạo OCR cho các video cần tạo lại chunk.
-- Khi playlist đổi tên, crawler giữ thư mục cũ theo ID trong `metadata.json`. Nếu nhiều thư mục
-  cùng khai báo ID đó, crawler liệt kê các đường dẫn và dừng để người vận hành xác minh nguồn.
-- Pipeline dừng nếu không xác minh được playlist sở hữu dữ liệu đã xuất bản hoặc nếu video dùng chung
-  còn phiên bản khác trong một playlist khác. Khôi phục các transcript đã xử lý còn thiếu và đối chiếu
-  bản transcript của video dùng chung ở các playlist liên quan. Nếu cần xây dựng lại, trước tiên giữ
-  corpus cũ và ghi danh sách cặp ID playlist, ID video, cùng các khoảng thời gian và nội dung OCR đã
-  phục vụ. Đối chiếu với metadata nguồn nếu
-  bản ghi cũ thiếu ID. Chọn thư mục trống qua `PUQ_VECTOR_DB_DIR` và `PUQ_CHUNKS_DIR`, rồi chạy đầy đủ
-  các playlist từ transcript đã xác minh cùng dữ liệu OCR tương ứng. So sánh danh sách nguồn trong
-  Chroma mới với danh sách đã ghi. Đối chiếu cả độ bao phủ của các khoảng OCR và thứ tự nội dung trong
-  từng khoảng, rồi khôi phục dữ liệu còn thiếu trước khi chuyển API.
-- Pipeline tạo artifact tạm, ghi vectors mới và thay artifact trước khi xóa các ID cũ của nguồn đã làm
-  mới. Transcript rỗng hoặc không hợp lệ làm lần cập nhật dừng trước khi thay chỉ mục.
-- `--skip-transcript` vẫn chạy crawler và đọc các transcript đã xử lý. Chế độ này bỏ qua tiền xử lý
-  và chia chunk khi artifact thuộc đúng playlist, URL video và hash khớp với nguồn hiện tại và tập
-  ID chunk khớp hoàn toàn với Chroma. Pipeline dùng file của strategy đã cấu hình, hoặc
-  `chunks_recursive.json` nếu dùng `semantic` và chỉ mục chỉ có chunk `recursive`. Nếu file được
-  chọn chưa có, pipeline thử `semantic_chunks.json`. Dùng thêm `--skip-visual` để chỉ xác minh kết
-  quả đã index sau bước crawl. Khi Chroma trống hoặc dữ liệu thiếu hay lệch phiên bản, bỏ
-  `--skip-transcript` để tạo lại chunk từ transcript đã xử lý.
-- Dừng các tiến trình phục vụ RAG khi cập nhật Chroma cục bộ và chạy một pipeline tại một thời điểm.
-  Giữ nguyên các transcript trong khi pipeline đang chạy. Nếu tiến trình bị ngắt, chạy lại thành công
-  trước khi mở phục vụ.
+If verified OCR data is missing, restore it in `PUQ_DATA_EXTRACTION_DIR` or regenerate OCR before replacing the index. For legacy data containing only lecture names, keep the old files and point `PUQ_VIDEOS_DIR` and `PUQ_DATA_EXTRACTION_DIR` to empty directories. Re-run the pipeline without `--skip-visual` to download videos by ID, read presentation timestamps from the right file, and regenerate keyframes and OCR. Videos without visual data can still update transcripts when no published OCR needs replacement.
 
-## 🛡️ Cơ chế an toàn (Safety)
+- The pipeline reads playlist IDs from `metadata.json` written by the crawler. It reuses chunks when the video URL and transcript SHA-256 match, along with the chunk ID set for that version in Chroma. When an OCR backfill is interrupted, the pipeline can also verify the chunk pair before and after OCR merging. When transcripts need updates, the pipeline only reads or generates OCR for videos that require re-chunking.
+- When a playlist is renamed, the crawler keeps the old directory according to the ID in `metadata.json`. If multiple directories declare the same ID, the crawler lists the paths and stops so the operator can verify the source.
+- The pipeline stops if it cannot verify which playlist owns published data or if a shared video has another version in another playlist. Restore missing processed transcripts and compare the shared video's transcripts across related playlists. If a rebuild is needed, first preserve the old corpus and record the list of playlist IDs, video IDs, time intervals, and served OCR content. Cross-check against source metadata if legacy records lack IDs. Select empty directories via `PUQ_VECTOR_DB_DIR` and `PUQ_CHUNKS_DIR`, then run all playlists from verified transcripts and matching OCR data. Compare the source list in the new Chroma index against the recorded list. Verify both OCR interval coverage and content ordering inside each interval, then restore any missing data before cutting over the API.
+- The pipeline builds temporary artifacts, writes new vectors, and replaces artifacts before deleting old IDs for the refreshed source. Empty or invalid transcripts stop the update before replacing the index.
+- `--skip-transcript` still runs the crawler and reads processed transcripts. It skips preprocessing and chunking when the artifact belongs to the right playlist, the video URL and hash match the current source, and the chunk ID set matches Chroma exactly. The pipeline uses the configured strategy file, or `chunks_recursive.json` if `semantic` is configured and the index only contains `recursive` chunks. If the selected file is missing, it falls back to `semantic_chunks.json`. Add `--skip-visual` to only verify the indexed result after crawling. When Chroma is empty, data is missing, or versions drift, omit `--skip-transcript` to rebuild chunks from processed transcripts.
+- Stop processes serving RAG while updating Chroma locally and run only one pipeline instance at a time. Keep transcripts unchanged while the pipeline is running. If interrupted, complete a successful re-run before reopening service.
 
-- **Backup**. Pipeline sao lưu tệp chunk ở các bước chia và gộp vào `artifacts/backups/` trừ khi dùng
-  `--no-backup`. Sao lưu Chroma riêng trước khi cập nhật chỉ mục.
-- **State Management**. Dùng `--status` để xem trạng thái ghi nhận của từng bước. Sau khi bị gián đoạn,
-  chạy lại theo hướng dẫn làm mới transcript ở trên.
-- **Ghi transcript**. Pipeline ghi xong tệp UTF-8 tạm trong cùng thư mục rồi mới công bố bản gốc hoặc bản đã xử lý bằng thao tác nguyên tử. Khi YouTube API trả nội dung rỗng, pipeline thử Whisper. Kết quả Whisper rỗng không được ghi. Trên Windows, pipeline thử lại tối đa hai lần khi thao tác thay thế gặp lỗi chia sẻ tệp.
-- **Làm mới transcript**. `--force-refetch` chạy lại bước tiền xử lý và thử lấy lại bằng Whisper khi bản gốc bị lỗi. Khi sửa chính tả thất bại hoặc kết quả bị từ chối, pipeline giữ tệp đã xử lý hiện có và chỉ ghi bản dự phòng nếu đích chưa tồn tại.
+## Safety Mechanisms
 
-## ⚠️ Lưu ý kỹ thuật
+- **Backup**. The pipeline backs up chunk files during splitting and merging into `artifacts/backups/` unless `--no-backup` is passed. Back up Chroma separately before updating the index.
+- **State Management**. Use `--status` to check recorded status per step. After an interruption, re-run following the transcript refresh instructions above.
+- **Transcript Writes**. The pipeline writes a temporary UTF-8 file in the same directory before atomically publishing the raw or processed copy. When the YouTube API returns empty content, it tries Whisper. Empty Whisper output is not written. On Windows, it retries up to two times on file-sharing replacement errors.
+- **Transcript Refresh**. `--force-refetch` reruns preprocessing and retries Whisper when the raw copy fails. When spelling correction fails or output is rejected, the pipeline keeps the existing processed file and writes a fallback only if the destination does not exist.
 
-- **GPU Acceleration**: Các bước OCR (Step 6) và Scene Detection (Step 5) sẽ tự động sử dụng CUDA nếu có GPU. Nếu chạy trên CPU, thời gian xử lý sẽ lâu hơn khoảng 5-10 lần.
-- **YouTube Blocking**: Nếu bị YouTube chặn IP (thường xảy ra ở Step 1 hoặc Step 4), hệ thống sẽ ghi log và tạm dừng. Bạn nên sử dụng Proxy hoặc chờ 24h trước khi chạy lại.
+## Technical Notes
 
-## 🔗 Liên kết với runtime RAG
+- **GPU Acceleration**: OCR (Step 6) and Scene Detection (Step 5) automatically use CUDA when a GPU is available. On CPU, processing takes roughly 5–10x longer.
+- **YouTube Blocking**: If YouTube blocks your IP (often in Step 1 or Step 4), the system logs the error and pauses. Use a proxy or wait 24 hours before retrying.
 
-Output của pipeline được backend/AI engine dùng ở runtime:
+## Link to Runtime RAG
+
+Pipeline output is used by the backend/AI engine at runtime:
 
 ```txt
 artifacts/data + artifacts/chunks
@@ -142,26 +105,19 @@ artifacts/database_semantic
   ↓
 src/retrieval
   ↓
-Tutor agent trong src/rag_core
+Tutor agent in src/rag_core
 ```
 
-### Chuyển API sang corpus đã chỉnh sửa
+### Cut Over the API to an Updated Corpus
 
-1. Dừng API khi cập nhật Chroma và chặn lưu lượng chat trong suốt quá trình chuyển đổi. Nếu lần chạy
-   trước bị ngắt, chạy lại pipeline đầy đủ để xử lý các phiên bản chunk còn sót.
-2. Đặt `SEMANTIC_CACHE_ENABLED=false` trong cấu hình dùng để khởi chạy API và trỏ tất cả tiến trình
-   API tới chỉ mục vừa cập nhật. Với Docker Compose, đặt chỉ mục dưới thư mục dùng chung `./artifacts`.
-   Ví dụ, chạy pipeline ở thư mục gốc với `PUQ_VECTOR_DB_DIR=artifacts/corpus-v2` và dùng cùng giá trị
-   tương đối trong `.env` của Compose. Container sẽ đọc `/app/artifacts/corpus-v2`. Kiểm tra biến
-   môi trường của shell dùng để chạy Compose và tạo lại container API sau khi Redis đã sẵn sàng.
-   Với GPU, thay profile `cpu` và service `api-cpu` bằng `gpu` và `api-gpu`.
+1. Stop the API while updating Chroma and block chat traffic throughout the cutover. If a previous run was interrupted, re-run the full pipeline to clean up leftover chunk versions.
+2. Set `SEMANTIC_CACHE_ENABLED=false` in the config used to launch the API and point all API processes to the updated index. For Docker Compose, place the index under the shared `./artifacts` directory. For example, run the pipeline at the root with `PUQ_VECTOR_DB_DIR=artifacts/corpus-v2` and use the same relative value in Compose's `.env`. The container will read `/app/artifacts/corpus-v2`. Verify the shell environment used to run Compose and recreate the API container after Redis is ready. For GPU, replace profile `cpu` and service `api-cpu` with `gpu` and `api-gpu`.
 
    ```bash
    docker compose --profile cpu up -d --force-recreate --no-deps api-cpu
    ```
 
-3. Kiểm tra cấu hình và dữ liệu thực tế trong từng container API trước khi cho phép lưu lượng chat.
-   Thay đường dẫn ví dụ bằng đường dẫn trong container của chỉ mục vừa cập nhật.
+3. Verify the actual config and data inside each API container before allowing chat traffic. Replace the example path with the container path of the updated index.
 
    ```bash
    docker compose --profile cpu exec -T api-cpu python - <<'PY'
@@ -176,7 +132,7 @@ Tutor agent trong src/rag_core
    assert index == Path("/app/artifacts/corpus-v2"), index
    assert (index / "chroma.sqlite3").is_file(), index
    rows = PersistentClient(path=str(index)).get_collection("langchain").get(include=["metadatas"])
-   assert rows["ids"], "Chỉ mục trống"
+   assert rows["ids"], "Index is empty"
    for source in sorted({
        (row.get("playlist") or "", row.get("filename") or "", row.get("transcript_sha256") or "")
        for row in rows["metadatas"]
@@ -191,14 +147,9 @@ Tutor agent trong src/rag_core
    PY
    ```
 
-4. Với API chạy trực tiếp trên máy chủ, chạy đoạn Python bằng `python -` trong cùng thư mục làm việc
-   và môi trường với API, dùng đường dẫn tuyệt đối của chỉ mục trên máy chủ. Đối chiếu các cặp
-   playlist và video với phạm vi dự kiến, kiểm tra hash của transcript đã chỉnh sửa và so sánh các
-   khoảng OCR với bản ghi từ corpus cũ. Xác nhận truy xuất và trích dẫn từ chỉ mục dense và BM25 mới
-   trước khi mở lại chat.
-   Giữ semantic cache tắt cho đến khi triển khai namespace cache theo phiên bản corpus.
+4. For a host-run API, run the Python snippet with `python -` in the same working directory and environment as the API, using the absolute index path on the host. Compare playlist/video pairs against the expected scope, verify edited transcript hashes, and compare OCR intervals against records from the old corpus. Confirm retrieval and citations from both dense and BM25 indices before reopening chat. Keep semantic cache disabled until corpus-versioned cache namespaces are implemented.
 
-Nếu thay đổi schema metadata của chunk/video, cần kiểm tra:
+If you change the chunk/video metadata schema, check:
 
 - `src/retrieval/`;
 - `src/rag_core/agents/tutor.py`;

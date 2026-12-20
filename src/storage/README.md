@@ -1,12 +1,12 @@
 # storage — Vector Store Management
 
-`src/storage/` chứa wrapper quản lý vector database cho RAG.
+`src/storage/` contains the wrapper that manages the vector database for RAG.
 
 ---
 
-## Vai trò
+## Role
 
-Module này kết nối và thao tác với ChromaDB persistent store nằm trong `artifacts/database_semantic/`.
+This module connects to and operates on the persistent ChromaDB store located in `artifacts/database_semantic/`.
 
 ```txt
 Data pipeline
@@ -22,7 +22,7 @@ Runtime retrieval
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 storage/
@@ -31,8 +31,8 @@ storage/
 
 ---
 
-## Lưu ý
+## Notes
 
-- Không hardcode path nếu đã có env như `PUQ_VECTOR_DB_DIR`.
-- Nếu đổi embedding model/dim, cần rebuild vector DB.
-- Retrieval quality phụ thuộc dữ liệu trong ChromaDB và metadata chunk.
+- Do not hardcode paths when an environment variable such as `PUQ_VECTOR_DB_DIR` is available.
+- If the embedding model or dimension changes, rebuild the vector DB.
+- Retrieval quality depends on ChromaDB data and chunk metadata.

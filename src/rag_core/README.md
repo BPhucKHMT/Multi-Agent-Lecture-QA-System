@@ -1,10 +1,10 @@
 # rag_core — LangGraph Multi-Agent Workflow
 
-`src/rag_core/` là trung tâm điều phối AI của hệ thống. Module này định nghĩa graph LangGraph, supervisor routing, state dùng chung, các agent chuyên trách và tools hỗ trợ.
+`src/rag_core/` is the AI orchestration core of the system. It defines the LangGraph graph, supervisor routing, shared state, specialized agents, and helper tools.
 
 ---
 
-## Vai trò
+## Role
 
 ```txt
 backend chat service
@@ -18,79 +18,73 @@ Specialized agent
 Final response JSON
 ```
 
-Backend dùng stream events từ graph để gửi status/token/context về frontend.
+The backend consumes stream events from the graph to send status, token, and context frames to the frontend.
 
 ---
 
-## Tài nguyên RAG dùng chung
+## Shared RAG Resources
 
-Tutor, Quiz và Coding gọi `await resource_manager.acquire_resource(...)` với getter tương ứng. Lệnh này trả ngay tài nguyên đã sẵn sàng. Các request cùng chờ một tài nguyên dùng chung một lượt khởi tạo trên worker riêng. Coding cũng chạy truy hồi và tái xếp hạng trên worker thread.
+Tutor, Quiz, and Coding call `await resource_manager.acquire_resource(...)` with their corresponding getter. Ready resources are returned immediately. Concurrent requests waiting for the same resource share a single initialization run on a dedicated worker. Coding also runs retrieval and reranking on a worker thread.
 
-Worker kiểm tra còn request đợi sau khi lấy khóa khởi tạo. Khi request cuối cùng hủy hoặc khi backend shutdown, lượt khởi tạo chưa bắt đầu sẽ bị bỏ qua. Builder đã bắt đầu có thể hoàn tất. Xem [test vòng đời khởi tạo](../../tests/api/test_server_startup.py).
+The worker checks whether any request is still waiting after acquiring the initialization lock. When the last waiter cancels or during backend shutdown, an initialization that has not started is skipped. A builder that has already started may finish. See [initialization lifecycle tests](../../tests/api/test_server_startup.py).
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 rag_core/
-├── lang_graph_rag.py      # Graph chính + supervisor node + routing
-├── state.py               # State schema dùng trong graph
-├── resource_manager.py    # Prewarm/cache resource nặng
-├── offline_rag.py         # Truy hồi và sinh câu trả lời Tutor
+├── lang_graph_rag.py      # Main graph + supervisor node + routing
+├── state.py               # State schema used in the graph
+├── resource_manager.py    # Prewarm/cache heavy resources
+├── offline_rag.py         # Tutor retrieval and answer generation
 ├── agents/
-│   ├── tutor.py           # Agent RAG kiến thức bài giảng
-│   ├── coding.py          # Agent sinh mã và giải thích
-│   ├── math.py            # Agent giải toán và trình bày từng bước
-│   ├── quiz.py            # Agent tạo trắc nghiệm
-│   └── direct.py          # Agent trả lời trực tiếp
+│   ├── tutor.py           # Lecture knowledge RAG agent
+│   ├── coding.py          # Code generation and explanation agent
+│   ├── math.py            # Step-by-step math solving agent
+│   ├── quiz.py            # Quiz generation agent
+│   └── direct.py          # Direct response agent
 └── tools/
-    └── sandbox.py         # Cổng từ chối thực thi mã Python
+    └── sandbox.py         # Gate denying Python code execution
 ```
 
 ---
 
-## Agent routing
+## Agent Routing
 
-Supervisor quyết định agent theo intent:
+The Supervisor selects an agent based on intent:
 
-| Agent | Khi nào dùng |
+| Agent | When used |
 |---|---|
-| `Tutor` | Hỏi kiến thức bài giảng, cần RAG/citation |
-| `Coding` | Hỏi code, debug và thuật toán |
-| `Math` | Bài toán công thức, đại số, giải tích, xác suất |
-| `Quiz` | Yêu cầu tạo câu hỏi/trắc nghiệm |
-| `Direct` | Chào hỏi, câu hỏi tổng quát không cần retrieval |
+| `Tutor` | Lecture knowledge questions requiring RAG/citations |
+| `Coding` | Code, debugging, and algorithm questions |
+| `Math` | Formula, algebra, calculus, and probability problems |
+| `Quiz` | Requests to generate practice questions or quizzes |
+| `Direct` | Greetings and general questions without retrieval |
 
-Supervisor chọn route bằng Jev, fallback sang Luna khi Jev lỗi; Direct chỉ nhận diện lời chào khi tool không truyền query.
+The Supervisor selects the route via Jev and falls back to Luna on Jev failure; Direct only treats greetings as direct when the tool passes no query.
 
 ---
 
-## Response contract
+## Response Contract
 
-Các agent nên trả dict có dạng gần như:
+Agents should return a dict shaped like:
 
 ```python
 {
-    "text": "Nội dung Markdown tiếng Việt",
+    "text": "Markdown content",
     "video_url": [],
     "type": "rag" | "direct" | "coding" | "math" | "quiz"
 }
 ```
 
-Phản hồi hoàn chỉnh cần có nội dung hiển thị được và các mảng nguồn cùng độ
-dài. Với phản hồi `rag`, URL nguồn có giá trị phải là HTTP(S) tuyệt đối.
-Agent Math cần trả `math_data` hợp lệ gồm mục tiêu, các bước và trạng thái
-kiểm chứng. Kết quả Math thiếu cấu trúc hợp lệ được xử lý như lỗi lượt chat.
-Agent Quiz cần trả `quizzes` hợp lệ. Xem
-[quy tắc của Quiz](agents/README.md#quiz) và
-[luồng xử lý backend](../../backend/app/services/README.md#chat-service).
+Complete responses must contain displayable content and equal-length source arrays. For `rag` responses, non-empty source URLs must be absolute HTTP(S) URLs. The Math agent must return valid `math_data` containing the goal, steps, and verification status. Math results missing valid structure are treated as chat turn errors. The Quiz agent must return valid `quizzes`. See [Quiz rules](agents/README.md#quiz) and [backend service flow](../../backend/app/services/README.md#chat-service).
 
 ---
 
-## Lưu ý khi chỉnh sửa
+## Notes When Editing
 
-- `state.py` ảnh hưởng toàn bộ graph, sửa phải rất cẩn thận.
-- Prompt trong `agents/` đã tối ưu tiếng Việt, không rewrite lớn nếu không cần.
-- Nếu thêm agent mới, cần cập nhật `lang_graph_rag.py`, routing và docs.
-- Coding và Math ghi rõ trạng thái chưa kiểm chứng vì tính năng thực thi Python đang tắt.
+- `state.py` affects the entire graph; edit with care.
+- Avoid large prompt rewrites in `agents/` when making small fixes.
+- When adding a new agent, update `lang_graph_rag.py`, routing, and docs.
+- Coding and Math explicitly mark results as unverified because Python execution is disabled.

@@ -1,18 +1,18 @@
 # cache — Redis Semantic Cache
 
-`backend/app/core/cache/` chứa logic cache cho backend, hiện tập trung vào Redis Stack semantic cache dùng cho chat response.
+`backend/app/core/cache/` contains backend caching logic, currently focused on the Redis Stack semantic cache used for chat responses.
 
 ---
 
-## Mục tiêu
+## Goals
 
-- Tái sử dụng câu trả lời cho câu hỏi giống hoặc tương tự trong cùng ngữ cảnh chat.
-- Giảm số lần gọi LangGraph/RAG/LLM.
-- Không thay thế PostgreSQL chat history.
+- Reuse answers for identical or similar questions within the same chat context.
+- Reduce LangGraph/RAG/LLM invocations.
+- Do not replace PostgreSQL chat history.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 cache/
@@ -21,54 +21,58 @@ cache/
 
 ---
 
-## Data model trong Redis
+## Redis Data Model
 
 ```txt
-semantic_cache:v2:item:{scope}:{sha256(normalized_question)} -> HASH có TTL
+semantic_cache:v2:item:{scope}:{sha256(normalized_question)} -> HASH with TTL
 idx:semantic_cache:v2 -> RediSearch vector index
 ```
 
-Scope là mã SHA-256 của ID người dùng đã xác thực, ID hội thoại và danh sách
-các tin nhắn trước đó theo đúng thứ tự đưa vào workflow, gồm vai trò và nội dung
-của từng tin nhắn. Hash lưu câu hỏi, câu trả lời đầy đủ và vector float32 dạng
-nhị phân. Xem [mã đọc và ghi hash](semantic.py) để biết các trường cụ thể.
+The scope is the SHA-256 hash of the authenticated user ID, conversation ID,
+and the list of preceding messages in the exact order passed to the workflow,
+including each message's role and content. The hash stores the question, full
+answer, and binary float32 vector. See [the hash read/write code](semantic.py)
+for exact fields.
 
-Tra cứu exact đọc chính hash được lập chỉ mục cho KNN. Cả hai dùng chung thời
-hạn `SEMANTIC_CACHE_TTL_SECONDS`, tính từ lần ghi gần nhất.
+Exact lookup reads the same hash indexed for KNN. Both share the
+`SEMANTIC_CACHE_TTL_SECONDS` expiry, measured from the most recent write.
 
 ---
 
-## Lookup flow
+## Lookup Flow
 
 ```txt
-Question + scope đã xác thực
+Authenticated question + scope
   ↓
-Kiểm tra điều kiện cache, tạo exact key
-  ├─ Exact hit: dùng ngay
+Check cache eligibility, build exact key
+  ├─ Exact hit: use immediately
   └─ Exact miss:
       ↓
-    KNN vector search top-k trong cùng scope
+    KNN vector search top-k within the same scope
       ↓
-    Với từng candidate:
+    For each candidate:
       - similarity threshold
       - intent guard
       - quality/cache scope
-      - keyword overlap nếu chưa đủ strong threshold
+      - keyword overlap if below strong threshold
       ↓
-    Hit hoặc miss
+    Hit or miss
 ```
 
-Khi miss, backend gọi workflow. Lượt chat chỉ ghi cache khi đã có vector từ lần
-tra cứu và câu trả lời đạt bộ lọc chất lượng. Xem [luồng chat](../../services/README.md#chat-service)
-để biết thứ tự lưu PostgreSQL và gửi SSE.
+On a miss, the backend invokes the workflow. A chat turn only writes to the
+cache when a lookup vector exists and the answer passes the quality filter.
+See [chat flow](../../services/README.md#chat-service) for PostgreSQL persistence
+and SSE emission order.
 
 ---
 
-## Vì sao cần Redis binary client?
+## Why a Binary Redis Client?
 
-Embedding được ghi vào Redis dưới dạng bytes. Nếu dùng client `decode_responses=True`, redis-py có thể cố decode vector binary thành text và lỗi.
+Embeddings are written to Redis as bytes. If a client with
+`decode_responses=True` is used, redis-py may try to decode the binary vector as
+text and fail.
 
-Semantic cache phải dùng:
+Semantic cache must use:
 
 ```python
 redis.from_url(settings.REDIS_URL, decode_responses=False)
@@ -76,25 +80,25 @@ redis.from_url(settings.REDIS_URL, decode_responses=False)
 
 ---
 
-## Vòng đời và quyền Redis
+## Lifecycle and Redis Permissions
 
-Sau khi mất dữ liệu Redis, cache được tạo lại từ các lượt chat đủ điều kiện.
-Tra cứu bỏ qua các mục cache dùng chung đời cũ nằm ngoài namespace và index v2.
-Lịch sử PostgreSQL không được dùng để nạp cache lúc khởi động.
+After Redis data loss, the cache is rebuilt from eligible chat turns. Lookups
+ignore legacy shared cache entries outside the v2 namespace and index.
+PostgreSQL history is not used to warm the cache at startup.
 
-Nếu dùng tài khoản Redis Stack giới hạn quyền, cấp `HGETALL` cho tra cứu exact,
-`FT.INFO`, `FT.CREATE` và `FT.SEARCH` cho index v2, cùng `EVAL`, `HSET` và
-`EXPIRE` để ghi hash với TTL trong cùng một script. Khi cache không khả dụng,
-chat vẫn tiếp tục qua workflow.
+When using a restricted Redis Stack account, grant `HGETALL` for exact lookups,
+`FT.INFO`, `FT.CREATE`, and `FT.SEARCH` for the v2 index, and `EVAL`, `HSET`,
+and `EXPIRE` to write the hash with TTL in a single script. When the cache is
+unavailable, chat continues through the workflow.
 
-## Kiểm thử thời hạn và quyền ghi cache
+## Testing Expiry and Cache Write Permissions
 
-Chạy `python -m pytest -q tests/api/test_private_chat_cache.py -k share_expiry` để
-kiểm tra cả hai cách tra cứu trước và sau khi cache hết hạn. Ca kiểm thử Lua
-chạy cục bộ. Đặt `TEST_REDIS_URL` trỏ tới Redis Stack dành riêng cho kiểm thử
-để chạy thêm các ca tích hợp.
+Run `python -m pytest -q tests/api/test_private_chat_cache.py -k share_expiry`
+to verify both lookup paths before and after cache expiry. Lua tests run
+locally. Set `TEST_REDIS_URL` to a dedicated test Redis Stack instance to run
+the additional integration tests.
 
-Chạy `python -m pytest -q tests/api/test_private_chat_cache.py -k 'maxmemory or without_hget'`
-để kiểm tra giới hạn bộ nhớ và quyền ghi cache. Đặt `TEST_REDIS_SERVER` là
-đường dẫn đến tệp thực thi `redis-server` 6.2 để chạy các ca tích hợp với một
-tiến trình Redis riêng qua Unix socket.
+Run `python -m pytest -q tests/api/test_private_chat_cache.py -k 'maxmemory or without_hget'`
+to check memory limits and cache write permissions. Set `TEST_REDIS_SERVER` to
+the path of a `redis-server` 6.2 executable to run the integration tests
+against a dedicated Redis process over a Unix socket.

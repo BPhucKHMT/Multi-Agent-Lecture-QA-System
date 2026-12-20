@@ -17,7 +17,7 @@ def test_audit_failures_exports_rank_delta_and_timestamp_overlap(tmp_path):
 
     base_record = {
         "query_id": "q1",
-        "query": "hỏi về attention",
+        "query": "question about attention",
         "results": [
             {
                 "rank": 1,
@@ -38,7 +38,7 @@ def test_audit_failures_exports_rank_delta_and_timestamp_overlap(tmp_path):
     }
     reranked_record = {
         "query_id": "q1",
-        "query": "hỏi về attention",
+        "query": "question about attention",
         "results": [
             {
                 "rank": 1,

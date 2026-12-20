@@ -1,28 +1,28 @@
 # db — Database & Redis Clients
 
-`backend/app/db/` chứa các helper kết nối dữ liệu cho backend.
+`backend/app/db/` contains data-connection helpers for the backend.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 db/
 ├── session.py  # SQLAlchemy engine, SessionLocal, get_db dependency
-└── redis.py    # Redis singleton clients + helper blacklist
+└── redis.py    # Redis singleton clients + blacklist helper
 ```
 
 ---
 
 ## PostgreSQL
 
-`session.py` tạo SQLAlchemy engine từ:
+`session.py` creates the SQLAlchemy engine from:
 
 ```env
 DATABASE_URL=...
 ```
 
-FastAPI endpoint lấy session qua dependency:
+FastAPI endpoints obtain a session via dependency injection:
 
 ```python
 db: Session = Depends(get_db)
@@ -32,19 +32,19 @@ db: Session = Depends(get_db)
 
 ## Redis
 
-`redis.py` có 2 client singleton:
+`redis.py` provides two singleton clients:
 
-| Helper | decode | Dùng cho |
+| Helper | decode | Used for |
 |---|---:|---|
 | `get_redis()` | `decode_responses=True` | auth/rate-limit/string values |
-| `get_redis_binary()` | `decode_responses=False` | semantic cache vector binary |
+| `get_redis_binary()` | `decode_responses=False` | binary semantic cache vectors |
 
-Semantic cache không dùng client text vì embedding được lưu dạng bytes.
+Semantic cache does not use the text client because embeddings are stored as bytes.
 
 ---
 
-## Lưu ý
+## Notes
 
-- Không tạo Redis/DB connection mới ở từng function nếu có dependency/singleton sẵn.
-- Đóng DB session sau request bằng `get_db` hoặc `SessionLocal` trong `finally`.
-- PostgreSQL lưu lịch sử chat. Redis phục vụ thu hồi token, [hạn mức chat](../api/README.md#hạn-mức-chat) và [semantic cache](../core/cache/README.md#vòng-đời-và-quyền-redis).
+- Do not create new Redis/DB connections inside individual functions when an existing dependency or singleton is available.
+- Close DB sessions after requests via `get_db` or `SessionLocal` in a `finally` block.
+- PostgreSQL stores chat history. Redis supports token revocation, [chat rate limiting](../api/README.md#chat-rate-limit), and [semantic caching](../core/cache/README.md#lifecycle-and-redis-permissions).

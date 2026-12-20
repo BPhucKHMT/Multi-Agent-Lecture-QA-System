@@ -1,14 +1,14 @@
 # core — Backend Core Utilities
 
-`backend/app/core/` chứa cấu hình và tiện ích nền tảng dùng chung trong backend.
+`backend/app/core/` contains shared configuration and foundational utilities for the backend.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 core/
-├── config.py       # Settings đọc từ .env
+├── config.py       # Settings loaded from .env
 ├── security.py     # Password hashing/JWT helpers
 └── cache/          # Redis semantic cache
 ```
@@ -17,9 +17,9 @@ core/
 
 ## Config
 
-`config.py` đọc `.env` và tạo singleton `settings`.
+`config.py` loads `.env` and creates the `settings` singleton.
 
-Nhóm config chính:
+Main config groups:
 
 - app metadata;
 - database URL;
@@ -32,14 +32,14 @@ Nhóm config chính:
 
 ## Security
 
-`security.py` xử lý các phần liên quan auth như:
+`security.py` handles auth-related utilities such as:
 
-- hash/verify password;
-- tạo/verify JWT;
+- hashing/verifying passwords;
+- creating/verifying JWTs;
 - token expiration.
 
 ---
 
 ## Cache
 
-Xem chi tiết tại [cache/README.md](cache/README.md).
+See details in [cache/README.md](cache/README.md).
