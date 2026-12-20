@@ -47,12 +47,12 @@ export default function ChatScrollArea({ children, className, busy }: {
       <div
         ref={scrollRef}
         role="region"
-        aria-label="Tin nhắn"
+        aria-label="Messages"
         aria-busy={busy}
         tabIndex={0}
         onScroll={(event) => {
           const scroller = event.currentTarget;
-          // Bỏ qua sự kiện cuộn đến trễ sau lần tự cuộn trước đó.
+          // Ignore delayed scroll events after a previous programmatic scroll.
           if (scroller.scrollTop === lastScrollTop.current) return;
           lastScrollTop.current = scroller.scrollTop;
           followingRef.current = isNearBottom(scroller);
@@ -76,7 +76,7 @@ export default function ChatScrollArea({ children, className, busy }: {
           }}
         >
           <ArrowDown aria-hidden="true" className="h-4 w-4 shrink-0" />
-          Về tin nhắn mới nhất
+          Jump to latest message
         </button>
       )}
     </div>

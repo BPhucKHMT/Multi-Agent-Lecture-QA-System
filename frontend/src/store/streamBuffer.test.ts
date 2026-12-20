@@ -22,18 +22,18 @@ describe("createStreamBuffer", () => {
     const buffer = createStreamBuffer(publish);
 
     buffer.append(" ");
-    buffer.append("Xin");
-    buffer.append(" chào");
+    buffer.append("Hel");
+    buffer.append("lo");
     expect(requestFrame).toHaveBeenCalledTimes(1);
     expect(publish).not.toHaveBeenCalled();
     advanceFrame();
-    expect(publish.mock.calls).toEqual([[" Xin chào"]]);
+    expect(publish.mock.calls).toEqual([[" Hello"]]);
 
     buffer.append("!");
     advanceFrame();
-    expect(publish.mock.calls).toEqual([[" Xin chào"], ["!"]]);
+    expect(publish.mock.calls).toEqual([[" Hello"], ["!"]]);
 
-    buffer.append(" Đang chờ");
+    buffer.append(" Waiting");
     buffer.cancel();
     expect(frames.size).toBe(0);
     advanceFrame();

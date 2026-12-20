@@ -1,35 +1,35 @@
 # store — Client State
 
-`frontend/src/store/` chứa state dùng chung giữa nhiều page/component, đặc biệt là trạng thái hội thoại.
+`frontend/src/store/` holds state shared across multiple pages and components, especially conversation state.
 
 ---
 
-## Vai trò
+## Role
 
-Store giúp quản lý:
+The store manages:
 
-- session/conversation hiện tại;
-- danh sách message;
-- trạng thái loading/streaming;
-- lịch sử phiên chat;
-- dữ liệu cần chia sẻ giữa sidebar và chat workspace.
-
----
-
-## Khi nào dùng store?
-
-Dùng store khi state:
-
-- được nhiều component cần đọc/ghi;
-- cần tồn tại khi chuyển component/page;
-- không phải state UI nhỏ chỉ dùng trong một component.
-
-Không nên đưa mọi thứ vào store. State local như mở/đóng modal nhỏ có thể dùng `useState` tại component.
+- the current session/conversation;
+- the message list;
+- loading/streaming status;
+- chat session history;
+- data shared between the sidebar and chat workspace.
 
 ---
 
-## Quy ước
+## When to use the store
 
-- Action đặt tên theo hành động nghiệp vụ.
-- Không gọi API trực tiếp ở quá nhiều nơi khác nhau nếu store đã quản lý flow đó.
-- Khi đổi shape message/session, cập nhật `src/types/`.
+Use the store when state:
+
+- needs to be read or updated by multiple components;
+- must persist across component or page transitions;
+- is more than local UI state for a single component.
+
+Do not put everything in the store. Local state such as toggling a small modal can stay in component `useState`.
+
+---
+
+## Conventions
+
+- Name actions after domain operations.
+- Avoid calling APIs directly in many places when the store already manages the flow.
+- When message or session shapes change, update `src/types/`.

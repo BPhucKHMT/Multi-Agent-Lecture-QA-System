@@ -9,9 +9,9 @@ describe("summarizeVideo", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
-    [422, "Mã video không hợp lệ."],
-    [404, "Không tìm thấy bản chép lời cho video này."],
-    [503, "Dịch vụ tóm tắt tạm thời không khả dụng. Vui lòng thử lại."],
+    [422, "Invalid video ID."],
+    [404, "Transcript not found for this video."],
+    [503, "Summary service is temporarily unavailable. Please try again."],
   ])("shows a localized summary error for HTTP %i", async (status, message) => {
     vi.stubGlobal("fetch", async () => new Response(null, { status }));
 
@@ -20,16 +20,16 @@ describe("summarizeVideo", () => {
 
   it.each([
     { video_id: "lecture", summary: "  " },
-    { video_id: "other", summary: "Một bản tóm tắt khác." },
+    { video_id: "other", summary: "Another summary." },
     null,
   ])("rejects unusable summary responses", async (body) => {
     vi.stubGlobal("fetch", async () => Response.json(body));
 
-    await expect(summarizeVideo({ video_id: "lecture" })).rejects.toThrow("Không thể tóm tắt video.");
+    await expect(summarizeVideo({ video_id: "lecture" })).rejects.toThrow("Unable to summarize the video.");
   });
 
   it("returns a usable summary for the requested video", async () => {
-    const result = { video_id: "lecture", summary: "Đồ thị gồm các đỉnh và các cạnh." };
+    const result = { video_id: "lecture", summary: "A graph consists of vertices and edges." };
     vi.stubGlobal("fetch", async () => Response.json(result));
 
     await expect(summarizeVideo({ video_id: "lecture" })).resolves.toEqual(result);

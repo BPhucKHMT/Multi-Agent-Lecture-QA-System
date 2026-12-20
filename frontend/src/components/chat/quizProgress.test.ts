@@ -3,16 +3,16 @@ import type { QuizQuestion } from "../../types/rag";
 import { getQuizProgress, retryMissedAnswers } from "./quizProgress";
 
 const questions: QuizQuestion[] = [
-  { question: "Câu trắc nghiệm", options: ["A", "B"], correct_answer: "A", video_url: "", timestamp: "" },
-  { question: "Câu đúng sai", question_type: "true_false", options: ["Đúng", "Sai"], correct_answer: "Đúng", video_url: "", timestamp: "" },
-  { question: "Câu trả lời ngắn", question_type: "short_answer", options: [], correct_answer: "Gợi ý", video_url: "", timestamp: "" },
-  { question: "Câu không có đáp án", options: ["A", "B"], video_url: "", timestamp: "" },
-  { question: "Câu trắc nghiệm cuối", options: ["A", "B"], correct_answer: "B", video_url: "", timestamp: "" },
+  { question: "Multiple-choice question", options: ["A", "B"], correct_answer: "A", video_url: "", timestamp: "" },
+  { question: "True/false question", question_type: "true_false", options: ["True", "False"], correct_answer: "True", video_url: "", timestamp: "" },
+  { question: "Short-answer question", question_type: "short_answer", options: [], correct_answer: "Hint", video_url: "", timestamp: "" },
+  { question: "Ungraded question", options: ["A", "B"], video_url: "", timestamp: "" },
+  { question: "Final multiple-choice question", options: ["A", "B"], correct_answer: "B", video_url: "", timestamp: "" },
 ];
 
-describe("tiến độ làm lại câu sai", () => {
-  it("chỉ xóa lựa chọn sai và giữ nguyên số thứ tự của các câu", () => {
-    const answers = { 0: "A", 1: "Sai", 2: "Bài làm", 3: "A", 4: "A" };
+describe("retry missed quiz progress", () => {
+  it("clears only incorrect answers and preserves question indices", () => {
+    const answers = { 0: "A", 1: "False", 2: "Response", 3: "A", 4: "A" };
     const revealedAnswers = { 2: true };
     const progress = getQuizProgress(questions, answers, revealedAnswers);
 
@@ -23,11 +23,11 @@ describe("tiến độ làm lại câu sai", () => {
       score: 1,
     });
     const retry = retryMissedAnswers(answers, progress.missedQuestionIndexes);
-    expect(retry).toEqual({ 0: "A", 2: "Bài làm", 3: "A" });
-    expect(answers[1]).toBe("Sai");
+    expect(retry).toEqual({ 0: "A", 2: "Response", 3: "A" });
+    expect(answers[1]).toBe("False");
     expect(getQuizProgress(questions, retry, revealedAnswers).isCompleted).toBe(false);
 
-    const secondAttempt = { ...retry, 1: "Đúng", 4: "A" };
+    const secondAttempt = { ...retry, 1: "True", 4: "A" };
     const secondResult = getQuizProgress(questions, secondAttempt, revealedAnswers);
     expect(secondResult).toEqual({
       gradableCount: 3,
@@ -44,10 +44,10 @@ describe("tiến độ làm lại câu sai", () => {
     });
   });
 
-  it("chờ nộp câu trả lời ngắn và hoàn thành bài không có câu tự chấm", () => {
+  it("waits for short-answer submission and completes quizzes with no auto-graded items", () => {
     const shortAnswer = questions[2];
     const ungradedChoice = questions[3];
-    const answers = { 0: "Bài làm", 1: "B" };
+    const answers = { 0: "Response", 1: "B" };
 
     expect(getQuizProgress([shortAnswer, ungradedChoice], answers, {}).isCompleted).toBe(false);
     expect(getQuizProgress([shortAnswer, ungradedChoice], answers, { 0: true })).toEqual({
@@ -59,10 +59,10 @@ describe("tiến độ làm lại câu sai", () => {
     expect(getQuizProgress([], {}, {}).isCompleted).toBe(false);
   });
 
-  it.each(["C", "Đúng "])("không chấm hoặc mở lại câu có đáp án ngoài lựa chọn (%j)", (answerKey) => {
+  it.each(["C", "True "])("does not grade or reopen questions whose answer key is not in options (%j)", (answerKey) => {
     const question = {
       ...questions[0],
-      options: ["Đúng", " Đúng ", "Sai"],
+      options: ["True", " True ", "False"],
       correct_answer: answerKey,
     };
     for (const choice of question.options) {

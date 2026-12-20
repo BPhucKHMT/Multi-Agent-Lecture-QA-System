@@ -19,7 +19,7 @@ function deferred<T>() {
 async function readStream(): Promise<string[]> {
   const tokens: string[] = [];
   await streamChat(
-    { conversation_id: "c1", user_message: "Giải thích" },
+    { conversation_id: "c1", user_message: "Explain" },
     (token) => tokens.push(token),
     () => {},
     () => {},
@@ -79,13 +79,13 @@ describe("automatic token refresh", () => {
       }
       expect(init?.body).toBe(JSON.stringify({ video_id: "v1" }));
       return authHeader(init) === "Bearer access-new"
-        ? Response.json({ summary: "Nội dung" })
+        ? Response.json({ summary: "Content" })
         : new Response(null, { status: 401 });
     });
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(apiClient.post("/api/v1/videos/summary", { video_id: "v1" }))
-      .resolves.toEqual({ summary: "Nội dung" });
+      .resolves.toEqual({ summary: "Content" });
     expect(storage.get("access_token")).toBe("access-new");
     expect(storage.get("refresh_token")).toBe("refresh-new");
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -207,12 +207,12 @@ describe("automatic token refresh", () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/auth/refresh")) return Response.json(refreshedTokens);
       return authHeader(init) === "Bearer access-new"
-        ? new Response('data: {"type":"token","content":"Xin chào"}\n\ndata: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Kết quả"}}\n\ndata: [DONE]\n\n')
+        ? new Response('data: {"type":"token","content":"Hello"}\n\ndata: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Result"}}\n\ndata: [DONE]\n\n')
         : new Response(null, { status: 401 });
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(readStream()).resolves.toEqual(["Xin chào"]);
+    await expect(readStream()).resolves.toEqual(["Hello"]);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/api/v1/chat/stream", "/api/v1/auth/refresh", "/api/v1/chat/stream",
     ]);
@@ -241,7 +241,7 @@ describe("automatic token refresh", () => {
       }
       if (authHeader(init) !== "Bearer access-new") return new Response(null, { status: 401 });
       return url.endsWith("/stream")
-        ? new Response('data: {"type":"token","content":"Kết quả"}\n\ndata: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Kết quả"}}\n\ndata: [DONE]\n\n')
+        ? new Response('data: {"type":"token","content":"Result"}\n\ndata: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Result"}}\n\ndata: [DONE]\n\n')
         : Response.json(["session-1"]);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -250,7 +250,7 @@ describe("automatic token refresh", () => {
     await started.promise;
     refresh.resolve(Response.json(refreshedTokens));
 
-    await expect(Promise.all([stream, sessions])).resolves.toEqual([["Kết quả"], ["session-1"]]);
+    await expect(Promise.all([stream, sessions])).resolves.toEqual([["Result"], ["session-1"]]);
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/refresh"))).toHaveLength(1);
   });
 

@@ -1,16 +1,16 @@
 # components — UI Building Blocks
 
-`frontend/src/components/` chứa các component giao diện tái sử dụng cho Chatspace, Sidebar và Markdown rendering.
+`frontend/src/components/` contains reusable UI components for Chatspace, Sidebar, and Markdown rendering.
 
 ---
 
-## Vai trò
+## Role
 
-Components nên tập trung vào hiển thị và interaction nhỏ. Logic gọi API hoặc xử lý dữ liệu phức tạp nên để ở `lib/`, `store/` hoặc page container.
+Components should focus on presentation and small interactions. API calls and complex data processing belong in `lib/`, `store/`, or page containers.
 
 ---
 
-## Nhóm component thường gặp
+## Common Component Groups
 
 ```txt
 components/
@@ -20,9 +20,9 @@ components/
 
 ---
 
-## Quy ước
+## Conventions
 
-- Props rõ ràng, tránh component quá nhiều trách nhiệm.
-- Text hiển thị viết tiếng Việt.
-- Khi render Markdown/LaTeX/code, kiểm tra cả desktop và mobile.
-- Component chat stream phải xử lý trạng thái loading/error/complete.
+- Keep props clear and avoid overloading components with multiple responsibilities.
+- Write display text in English.
+- When rendering Markdown/LaTeX/code, verify both desktop and mobile layouts.
+- Chat stream components must handle loading, error, and complete states.

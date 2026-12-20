@@ -21,7 +21,7 @@ export function buildCitationItemsFromContext(text: string, docs: any[]): Citati
       return {
         index,
         marker,
-        title: "Nguồn không xác định",
+        title: "Unknown source",
         filename: "",
         start_timestamp: "",
         end_timestamp: "",
@@ -50,7 +50,7 @@ export function buildCitationItemsFromContext(text: string, docs: any[]): Citati
     return {
       index,
       marker,
-      title: doc.title || "Video bài giảng",
+      title: doc.title || "Lecture video",
       filename: doc.filename || "",
       start_timestamp: startTimestamp,
       end_timestamp: doc.end || doc.end_timestamp || "",
@@ -154,7 +154,7 @@ export function buildCitationItems(text: string, metadata: CitationMetadata): Ci
     return {
       index,
       marker,
-      title: metadata.title[index] ?? "Video bài giảng",
+      title: metadata.title[index] ?? "Lecture video",
       filename: metadata.filename[index] ?? "",
       start_timestamp: startTimestamp,
       end_timestamp: metadata.end_timestamp[index] ?? "",

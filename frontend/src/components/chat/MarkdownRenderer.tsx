@@ -94,14 +94,14 @@ const CodeBlock = memo(function CodeBlock({ language, value }: { language: strin
               ${isOutput ? 'text-emerald-400/80' : 
                 isError ? 'text-rose-400/80' : 
                 'text-slate-400'}`}>
-              {isOutput ? 'Kết quả thực thi' : isError ? 'Lỗi thực thi' : (language || 'mã nguồn')}
+              {isOutput ? 'Execution output' : isError ? 'Execution error' : (language || 'code')}
             </span>
           </div>
         </div>
 
         <button
           type="button"
-          aria-label="Sao chép mã"
+          aria-label="Copy code"
           aria-disabled={copying}
           onClick={handleCopy}
           className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-400 transition-all hover:bg-white/5 hover:text-white active:scale-95 aria-disabled:cursor-wait"
@@ -109,12 +109,12 @@ const CodeBlock = memo(function CodeBlock({ language, value }: { language: strin
           {copied ? (
             <>
               <Check className="h-3 w-3 text-emerald-400" />
-              <span className="text-emerald-400">Đã sao chép!</span>
+              <span className="text-emerald-400">Copied!</span>
             </>
           ) : (
             <>
               <Copy className="h-3 w-3" />
-              <span>{copying ? 'Đang sao chép…' : 'Sao chép'}</span>
+              <span>{copying ? 'Copying…' : 'Copy'}</span>
             </>
           )}
         </button>
@@ -122,8 +122,8 @@ const CodeBlock = memo(function CodeBlock({ language, value }: { language: strin
 
       <p role="status" className={copyFailed ? 'px-4 pt-3 text-xs text-rose-300' : 'sr-only'}>
         {copyFailed
-          ? 'Không thể sao chép. Hãy chọn đoạn mã để sao chép thủ công.'
-          : copied ? 'Đã sao chép!' : ''}
+          ? 'Unable to copy. Please select the code and copy it manually.'
+          : copied ? 'Copied!' : ''}
       </p>
 
       {/* Content */}
@@ -207,7 +207,7 @@ const markdownComponents: Components = {
     <span className="not-prose my-4 block">
       <img
         src={src}
-        alt={alt || 'Biểu đồ'}
+        alt={alt || 'Chart'}
         className="mx-auto max-w-full rounded-xl border border-slate-200 shadow-md"
       />
       {alt && (
@@ -228,17 +228,17 @@ export default memo(function MarkdownRenderer({
   const processedContent = useMemo(() => {
     if (!content) return "";
 
-    // Tìm tất cả các trích dẫn [n]
+    // Find all [n] citations
     const matches = Array.from(content.matchAll(/\[(\d+)\]/g));
     if (matches.length === 0) return content;
 
-    // Lấy danh sách citation items để có URL thật
+    // Get citation items to resolve real URLs
     const citationItems = response
       ? buildCitationItems(content, response)
       : (tempContext && tempContext.length > 0 ? buildCitationItemsFromContext(content, tempContext) : []);
 
     let result = content;
-    // Duyệt ngược từ cuối lên để tránh làm lệch index khi replace
+    // Iterate backwards to avoid shifting indices while replacing
     for (let i = matches.length - 1; i >= 0; i--) {
       const match = matches[i];
       const fullMatch = match[0];
@@ -247,7 +247,7 @@ export default memo(function MarkdownRenderer({
 
       if (citation && citation.video_url) {
         const startIdx = match.index!;
-        // Thay [n] bằng [ [n] ](url) để hiển thị đẹp và clickable
+        // Replace [n] with [\[n\]](url) so it renders cleanly and is clickable
         result = result.substring(0, startIdx) +
                  `[\\[${index}\\]](${citation.video_url})` +
                  result.substring(startIdx + fullMatch.length);

@@ -1,32 +1,32 @@
 # types — TypeScript Contracts
 
-`frontend/src/types/` chứa type/interface dùng chung trong React app.
+`frontend/src/types/` holds shared types and interfaces used across the React app.
 
 ---
 
-## Vai trò
+## Role
 
-Types giúp đồng bộ contract giữa frontend và backend:
+Types keep contracts synchronized between the frontend and backend:
 
-- user/auth response;
-- chat message/session;
-- SSE stream event;
+- user/auth responses;
+- chat messages and sessions;
+- SSE stream events;
 - video metadata;
-- RAG response/citation.
+- RAG responses and citations.
 
 ---
 
-## Khi nào sửa types?
+## When to update types
 
-- Backend response schema đổi.
-- Thêm field mới vào chat metadata.
-- Thêm page/API mới cần contract rõ ràng.
-- Refactor message/session state.
+- Backend response schema changes.
+- New fields are added to chat metadata.
+- New pages or APIs need explicit contracts.
+- Message or session state is refactored.
 
 ---
 
-## Quy ước
+## Conventions
 
-- Type đặt tên rõ nghiệp vụ: `ChatRequest`, `RagResponse`, `VideoItem`.
-- Không dùng `any` nếu có thể mô tả shape.
-- Nếu field optional do backend không luôn trả, đánh dấu `?` rõ ràng.
+- Use clear domain names: `ChatRequest`, `RagResponse`, `VideoItem`.
+- Avoid `any` when the shape can be described.
+- Mark fields optional with `?` when the backend does not always return them.

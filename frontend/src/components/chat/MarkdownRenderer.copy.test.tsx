@@ -16,7 +16,7 @@ it.each(["before change", "while changed", "after return"])("expires copy feedba
   const root = createRoot(container);
   const render = (code: string) =>
     act(() => root.render(<MarkdownRenderer content={"```python\n" + code} isStreaming />));
-  const getButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Sao chép mã"]')!;
+  const getButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy code"]')!;
   const announcement = () => container.querySelector('[role="status"]')!.textContent;
   const finish = () => act(async () => finishWrite());
 
@@ -29,15 +29,15 @@ it.each(["before change", "while changed", "after return"])("expires copy feedba
 
     if (settlement === "before change") {
       await finish();
-      expect(button.textContent).toBe("Đã sao chép!");
-      expect(announcement()).toBe("Đã sao chép!");
+      expect(button.textContent).toBe("Copied!");
+      expect(announcement()).toBe("Copied!");
     }
 
     render("print(1)\n``");
     expect(getButton()).toBe(button);
     expect(container.querySelector("pre")?.textContent).toBe("print(1)\n``");
     if (settlement === "while changed") await finish();
-    expect(button.textContent).toBe(settlement === "after return" ? "Đang sao chép…" : "Sao chép");
+    expect(button.textContent).toBe(settlement === "after return" ? "Copying…" : "Copy");
     expect(announcement()).toBe("");
 
     render("print(1)\n```");
@@ -49,13 +49,13 @@ it.each(["before change", "while changed", "after return"])("expires copy feedba
       expect(writeText).toHaveBeenCalledTimes(1);
       await finish();
     }
-    expect(button.textContent).toBe("Sao chép");
+    expect(button.textContent).toBe("Copy");
     expect(announcement()).toBe("");
 
     await act(async () => button.click());
     expect(writeText).toHaveBeenNthCalledWith(2, "print(1)");
-    expect(button.textContent).toBe("Đã sao chép!");
-    expect(announcement()).toBe("Đã sao chép!");
+    expect(button.textContent).toBe("Copied!");
+    expect(announcement()).toBe("Copied!");
   } finally {
     act(() => root.unmount());
     writeText.mockRestore();

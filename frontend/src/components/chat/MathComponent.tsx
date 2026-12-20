@@ -16,7 +16,7 @@ export default function MathComponent({ data }: MathComponentProps) {
           <Target className="h-5 w-5" />
         </div>
         <div>
-          <h4 className="text-[14px] font-bold uppercase tracking-wider text-teal-600">Mục tiêu giải quyết</h4>
+          <h4 className="text-[14px] font-bold uppercase tracking-wider text-teal-600">Problem Goal</h4>
           <p className="text-[17px] font-black text-slate-900 leading-tight">
             {data.goal}
           </p>
@@ -60,7 +60,7 @@ export default function MathComponent({ data }: MathComponentProps) {
           ))
         ) : (
           <div className="p-4 rounded-xl bg-slate-50 text-slate-500 text-sm italic">
-            Đang chuẩn bị các bước giải chi tiết...
+            Preparing detailed solution steps...
           </div>
         )}
       </div>
@@ -86,7 +86,7 @@ export default function MathComponent({ data }: MathComponentProps) {
             <h4 className={`text-sm font-black uppercase tracking-tight ${
               data.verification.status === "success" ? "text-emerald-800" : "text-amber-800"
             }`}>
-              {data.verification.status === "success" ? "Đã kiểm chứng bằng Sympy" : "Kiểm chứng chưa hoàn thiện"}
+              {data.verification.status === "success" ? "Verified with SymPy" : "Incomplete verification"}
             </h4>
             <div className="text-[13px] leading-relaxed text-slate-600 font-medium whitespace-pre-wrap">
               <MarkdownRenderer content={data.verification.details} className="prose-p:my-0 prose-p:text-sm" />
@@ -98,7 +98,7 @@ export default function MathComponent({ data }: MathComponentProps) {
       {/* Mini CTA */}
       <div className="flex items-center justify-center gap-2 py-2 opacity-50">
         <Calculator className="h-3.5 w-3.5" />
-        <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Giải toán thông minh bởi Sympy AI</span>
+        <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Smart math solving powered by SymPy AI</span>
       </div>
     </div>
   );

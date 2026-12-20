@@ -18,11 +18,11 @@ export async function getVideos({ query = "", page = 1, pageSize = 20 }: GetVide
 
 export async function summarizeVideo(payload: VideoSummaryRequest): Promise<VideoSummaryResponse> {
   const messages: Record<number, string> = {
-    422: "Mã video không hợp lệ.",
-    404: "Không tìm thấy bản chép lời cho video này.",
-    503: "Dịch vụ tóm tắt tạm thời không khả dụng. Vui lòng thử lại.",
+    422: "Invalid video ID.",
+    404: "Transcript not found for this video.",
+    503: "Summary service is temporarily unavailable. Please try again.",
   };
-  const fallback = "Không thể tóm tắt video.";
+  const fallback = "Unable to summarize the video.";
   const result = await apiClient
     .post<VideoSummaryResponse>("/api/v1/videos/summary", payload)
     .catch((error: unknown) => {

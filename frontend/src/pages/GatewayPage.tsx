@@ -5,15 +5,15 @@ import { useConversationStore } from "../store/conversationStore";
 const sections = [
   {
     title: "Chatspace",
-    description: "Đặt câu hỏi và thảo luận về nội dung bài giảng.",
-    action: "Mở Chatspace",
+    description: "Ask questions and discuss lecture content.",
+    action: "Open Chatspace",
     to: "/workspace/chatspace",
     icon: MessagesSquare,
   },
   {
-    title: "Trung tâm tóm tắt",
-    description: "Tìm video bài giảng và tạo bản tóm tắt để ôn tập.",
-    action: "Tìm bài giảng",
+    title: "Summary Hub",
+    description: "Find lecture videos and generate study summaries.",
+    action: "Browse lectures",
     to: "/workspace/summaryhub",
     icon: FileText,
   },
@@ -37,16 +37,16 @@ export default function GatewayPage() {
             PUQ Chatbot
           </p>
           <button type="button" onClick={handleLogout} className="puq-button shrink-0">
-            Đăng xuất
+            Log out
           </button>
         </div>
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-10 sm:px-8 sm:py-20">
         <h1 className="mb-7 text-3xl font-bold tracking-tight sm:mb-10 sm:text-4xl">
-          Không gian học tập
+          Learning Workspace
         </h1>
-        <nav aria-label="Không gian học tập">
+        <nav aria-label="Learning Workspace">
           <ul className="divide-y divide-slate-200 border-y border-slate-200">
             {sections.map(({ title, description, action, to, icon: Icon }) => (
               <li key={to}>

@@ -92,7 +92,7 @@ function SummaryHubPanel({
   const handleSummarize = async () => {
     if (!selectedVideo) return;
     if (!selectedVideo.video_id?.trim()) {
-      setSummaryOutcome({ videoId: selectedVideo.id, error: "Video này chưa có mã để tóm tắt." });
+      setSummaryOutcome({ videoId: selectedVideo.id, error: "This video does not have an ID to summarize." });
       return;
     }
 
@@ -104,7 +104,7 @@ function SummaryHubPanel({
     } catch (error: unknown) {
       setSummaryOutcome({
         videoId: selectedVideo.id,
-        error: error instanceof Error ? error.message : "Không thể tóm tắt video.",
+        error: error instanceof Error ? error.message : "Unable to summarize the video.",
       });
     } finally {
       setIsSummarizing(false);
@@ -124,7 +124,7 @@ function SummaryHubPanel({
         className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white summary-split:order-last summary-split:w-[clamp(17rem,34%,23rem)] summary-split:shrink-0"
       >
         <div className="border-b border-slate-200 p-3 sm:p-4">
-          <h2 id="summaryhub-catalog" className="text-base font-bold tracking-tight">Danh sách video</h2>
+          <h2 id="summaryhub-catalog" className="text-base font-bold tracking-tight">Video list</h2>
           <form
             className="mt-3"
             onSubmit={(event) => {
@@ -133,7 +133,7 @@ function SummaryHubPanel({
             }}
           >
             <label htmlFor="summaryhub-search" className="mb-1 block text-sm font-medium text-slate-700">
-              Tìm video
+              Search videos
             </label>
             <div className="flex gap-2">
               <input
@@ -145,17 +145,17 @@ function SummaryHubPanel({
                 onChange={(event) => setSearchText(event.target.value)}
                 className="puq-field min-w-0 flex-1"
               />
-              <button type="submit" className="puq-button shrink-0">Tìm</button>
+              <button type="submit" className="puq-button shrink-0">Search</button>
             </div>
           </form>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 text-xs">
             <p role="status" className="text-slate-600">
-              {isLoadingVideos ? "Đang tải danh sách video…" : catalog && `${catalog.total} video`}
+              {isLoadingVideos ? "Loading videos…" : catalog && `${catalog.total} video${catalog.total === 1 ? "" : "s"}`}
             </p>
             {selectedVideo && (
               <a href="#summaryhub-selection" className="inline-flex min-h-11 items-center rounded font-semibold text-teal-800 underline underline-offset-4 hover:text-teal-950 summary-split:hidden">
-                Đến video đang chọn
+                Jump to selected video
               </a>
             )}
           </div>
@@ -178,16 +178,16 @@ function SummaryHubPanel({
 
           {catalog === null && (
             <div className="m-3 rounded-md border border-red-200 bg-red-50 p-3">
-              <p role="alert" className="text-sm text-red-800">Không tải được danh sách video.</p>
+              <p role="alert" className="text-sm text-red-800">Unable to load videos.</p>
               <button type="button" onClick={() => setCatalogRequest({ query, page })} className="puq-button mt-3">
-                Thử lại
+                Retry
               </button>
             </div>
           )}
 
           {catalog && videos.length === 0 && (
             <p role="status" className="px-4 py-5 text-sm leading-6 text-slate-600">
-              Không tìm thấy video phù hợp.
+              No matching videos found.
             </p>
           )}
 
@@ -226,10 +226,10 @@ function SummaryHubPanel({
             onClick={() => setCatalogRequest({ query, page: page - 1 })}
             className="puq-button px-2 text-xs"
           >
-            Trang trước
+            Previous page
           </button>
           <span className="text-xs font-medium tabular-nums text-slate-600">
-            {catalog ? `Trang ${catalog.total_pages === 0 ? 0 : page}/${catalog.total_pages}` : !isSearchPending && `Trang ${page}`}
+            {catalog ? `Page ${catalog.total_pages === 0 ? 0 : page}/${catalog.total_pages}` : !isSearchPending && `Page ${page}`}
           </span>
           <button
             type="button"
@@ -237,7 +237,7 @@ function SummaryHubPanel({
             onClick={() => setCatalogRequest({ query, page: page + 1 })}
             className="puq-button px-2 text-xs"
           >
-            Trang sau
+            Next page
           </button>
         </div>
       </aside>
@@ -249,7 +249,7 @@ function SummaryHubPanel({
           aria-labelledby="summaryhub-selection-heading"
           className="scroll-mt-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-6"
         >
-          <h2 id="summaryhub-selection-heading" className="text-sm font-semibold text-slate-600">Video đang chọn</h2>
+          <h2 id="summaryhub-selection-heading" className="text-sm font-semibold text-slate-600">Selected video</h2>
 
           {selectedVideo ? (
             <>
@@ -268,7 +268,7 @@ function SummaryHubPanel({
                   disabled={isSummarizing}
                   className={`puq-button ${canDiscussInChat ? "" : "puq-button-primary"}`}
                 >
-                  {isSummarizing ? "Đang tóm tắt…" : "Tóm tắt bài giảng"}
+                  {isSummarizing ? "Summarizing…" : "Summarize lecture"}
                 </button>
                 <button
                   type="button"
@@ -282,20 +282,20 @@ function SummaryHubPanel({
                   disabled={!canDiscussInChat}
                   className={`puq-button ${canDiscussInChat ? "puq-button-primary" : ""}`}
                 >
-                  Thảo luận trong Chatspace
+                  Discuss in Chatspace
                   <ArrowRight aria-hidden="true" className="h-4 w-4" />
                 </button>
                 {lectureSourceUrl && (
                   <a href={lectureSourceUrl} target="_blank" rel="noopener noreferrer" className="puq-button">
-                    Xem bài giảng gốc
+                    Watch original lecture
                     <ExternalLink aria-hidden="true" className="h-4 w-4" />
-                    <span className="sr-only"> (mở trong thẻ mới)</span>
+                    <span className="sr-only"> (opens in a new tab)</span>
                   </a>
                 )}
               </div>
             </>
           ) : (
-            <p className="mt-2 text-sm leading-6 text-slate-600">Chọn video trong danh sách để tạo bản tóm tắt.</p>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Select a video from the list to generate a summary.</p>
           )}
 
           {summaryError && (
@@ -305,12 +305,12 @@ function SummaryHubPanel({
           )}
 
           <div role="status" className="sr-only">
-            {selectedVideo && isSummarizing ? "Đang tạo bản tóm tắt…" : summaryText && "Bản tóm tắt đã sẵn sàng."}
+            {selectedVideo && isSummarizing ? "Generating summary…" : summaryText && "Summary is ready."}
           </div>
 
           {selectedVideo && isSummarizing && (
             <div aria-hidden="true" className="mt-5 space-y-3 border-t border-slate-200 pt-5 text-sm text-slate-700">
-              <p>Đang tạo bản tóm tắt…</p>
+              <p>Generating summary…</p>
               <div aria-hidden="true" className="max-w-lg space-y-2">
                 <div className="puq-skeleton h-3 w-full" />
                 <div className="puq-skeleton h-3 w-4/5" />
@@ -321,7 +321,7 @@ function SummaryHubPanel({
 
           {summaryText && (
             <article aria-labelledby="summaryhub-result" className="mt-5 border-t border-slate-200 pt-5">
-              <h3 id="summaryhub-result" className="mb-3 text-base font-bold">Bản tóm tắt AI</h3>
+              <h3 id="summaryhub-result" className="mb-3 text-base font-bold">AI Summary</h3>
               <MarkdownRenderer className="max-w-prose" content={summaryText} />
             </article>
           )}
@@ -376,23 +376,23 @@ export default function WorkspacePage() {
   }, []);
   const chatInputRef = useRef<HTMLInputElement>(null);
   const isChatBusy = isLoading || chatTurn === "pending";
-  const errorMessage = error && (canRetryLastFailedPrompt ? `Gửi câu hỏi thất bại. ${error}` : error);
+  const errorMessage = error && (canRetryLastFailedPrompt ? `Failed to send question. ${error}` : error);
   let chatAnnouncement = "";
   if (errorMessage) {
-    chatAnnouncement = canRetryLastFailedPrompt ? `${errorMessage} Chọn Thử lại để gửi lại câu hỏi.` : errorMessage;
-    if (historyLoadFailed) chatAnnouncement = `${errorMessage} Chọn Thử lại để tải lại cuộc hội thoại.`;
+    chatAnnouncement = canRetryLastFailedPrompt ? `${errorMessage} Select Retry to send your question again.` : errorMessage;
+    if (historyLoadFailed) chatAnnouncement = `${errorMessage} Select Retry to reload the conversation.`;
   } else if (isChatBusy) {
-    chatAnnouncement = streamingStatus?.trim() || "Đang tạo câu trả lời...";
+    chatAnnouncement = streamingStatus?.trim() || "Generating response...";
   } else if (chatTurn === "complete") {
-    chatAnnouncement = "Câu trả lời đã sẵn sàng.";
+    chatAnnouncement = "Response is ready.";
   }
 
-  // Chuyển đổi format sessions sang format sidebar mong muốn
+  // Transform sessions into the format expected by the sidebar
   const historyItems = useMemo(() => {
     return sessions.map(s => ({
       id: s.session_id,
       title: s.title,
-      subtitle: new Date(s.created_at).toLocaleString("vi-VN", {
+      subtitle: new Date(s.created_at).toLocaleString("en-US", {
         day: "2-digit",
         month: "2-digit",
         year: "2-digit",
@@ -441,7 +441,7 @@ export default function WorkspacePage() {
           }
           return true;
         } catch {
-          setDeleteError("Không thể xóa hội thoại. Vui lòng thử lại.");
+          setDeleteError("Unable to delete conversation. Please try again.");
           return false;
         }
       }}
@@ -457,7 +457,7 @@ export default function WorkspacePage() {
         <dialog
           ref={sidebarDialogRef}
           id="workspace-navigation"
-          aria-label="Điều hướng không gian PUQ"
+          aria-label="PUQ workspace navigation"
           onClick={(event) => {
             if (event.target === event.currentTarget) closeSidebar();
           }}
@@ -472,7 +472,7 @@ export default function WorkspacePage() {
             {!isDesktop && (
               <button
                 type="button"
-                aria-label="Mở điều hướng"
+                aria-label="Open navigation"
                 aria-haspopup="dialog"
                 aria-controls="workspace-navigation"
                 onClick={(event) => {
@@ -485,20 +485,20 @@ export default function WorkspacePage() {
               </button>
             )}
             <h1 className="text-base font-bold leading-tight tracking-tight sm:text-lg">
-              {isSummaryHub ? "Trung tâm tóm tắt" : "Chatspace"}
+              {isSummaryHub ? "Summary Hub" : "Chatspace"}
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <Link to="/gateway" aria-label="Không gian" className="puq-button w-11 px-0 sm:w-auto sm:px-3">
+            <Link to="/gateway" aria-label="Workspace" className="puq-button w-11 px-0 sm:w-auto sm:px-3">
               <LayoutGrid aria-hidden="true" className="h-4 w-4" />
-              <span className="hidden sm:inline">Không gian</span>
+              <span className="hidden sm:inline">Workspace</span>
             </Link>
             <button
               type="button"
               onClick={handleLogout}
               className="grid h-11 w-11 place-items-center rounded-md text-slate-600 hover:bg-slate-100"
-              aria-label="Đăng xuất"
-              title="Đăng xuất"
+              aria-label="Log out"
+              title="Log out"
             >
               <LogOut aria-hidden="true" className="h-5 w-5" />
             </button>
@@ -510,11 +510,11 @@ export default function WorkspacePage() {
             <SummaryHubPanel
               onDiscussInChat={(context) => {
                 setSummaryContext(context);
-                // Thêm bản tóm tắt vào lịch sử để các câu hỏi sau có ngữ cảnh.
+                // Append the summary to history so follow-up questions have context.
                 if (context.summaryText) {
                   addMessage({
                     role: "assistant",
-                    content: `**Tóm tắt video: ${context.title}**\n\n${context.summaryText}`,
+                    content: `**Video summary: ${context.title}**\n\n${context.summaryText}`,
                   });
                 }
                 handleSectionChange("chatspace");
@@ -541,12 +541,12 @@ export default function WorkspacePage() {
                         }}
                         className="min-h-11 font-semibold underline underline-offset-4"
                       >
-                        Thử lại
+                        Retry
                       </button>
                     )}
                     {!historyLoadFailed && (
                       <button type="button" onClick={clearError} className="min-h-11 font-semibold underline underline-offset-4">
-                        Đóng
+                        Dismiss
                       </button>
                     )}
                   </div>
