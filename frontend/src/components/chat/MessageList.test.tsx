@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest";
 import MessageList from "./MessageList";
 
 describe("assistant Markdown", () => {
-  const answer = { id: "answer", role: "assistant" as const, content: "Chi phí là $5." };
+  const answer = { id: "answer", role: "assistant" as const, content: "The cost is $5." };
 
   it("preserves literal currency in history even while another session loads", () => {
     const html = renderToStaticMarkup(<MessageList messages={[answer]} isLoading />);
 
-    expect(html).toContain("<p>Chi phí là $5.</p>");
+    expect(html).toContain("<p>The cost is $5.</p>");
     expect(html).not.toContain('class="katex"');
   });
 
@@ -18,9 +18,9 @@ describe("assistant Markdown", () => {
     );
     const final = renderToStaticMarkup(<MessageList messages={[answer]} />);
 
-    expect(partial).toContain("<p>Chi phí là $5.</p>");
+    expect(partial).toContain("<p>The cost is $5.</p>");
     expect(partial).not.toContain('class="katex"');
-    expect(final).toContain("<p>Chi phí là $5.</p>");
+    expect(final).toContain("<p>The cost is $5.</p>");
     expect(final).not.toContain('class="katex"');
   });
 
@@ -32,7 +32,7 @@ describe("assistant Markdown", () => {
       <MessageList messages={[{ ...answer, isStreaming: true }]} />,
     );
 
-    expect(waiting).toContain("Đang tạo câu trả lời…");
+    expect(waiting).toContain("Generating response…");
     expect(partial).toMatch(/<span class="puq-cursor[^"]*" aria-hidden="true"/);
     expect(renderToStaticMarkup(<MessageList messages={[answer]} />)).not.toContain("puq-cursor");
   });
@@ -52,7 +52,7 @@ describe("assistant Markdown", () => {
 describe("study notes action", () => {
   const response = {
     type: "direct" as const,
-    text: "Công thức là $x^2$.",
+    text: "The formula is $x^2$.",
     video_url: [], title: [], filename: [], start_timestamp: [], end_timestamp: [], confidence: [],
   };
   const answer = { id: "final", role: "assistant" as const, content: response.text, response };
@@ -63,8 +63,8 @@ describe("study notes action", () => {
       { id: "pending", role: "assistant", content: "", isStreaming: true },
     ]} isLoading />);
 
-    expect(html).toMatch(/<button[^>]*type="button"[^>]*>.*?Tải ghi chú<\/button>/);
-    expect(html.match(/Tải ghi chú/g)).toHaveLength(1);
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*>.*?Download notes<\/button>/);
+    expect(html.match(/Download notes/g)).toHaveLength(1);
   });
 
   it.each([
@@ -76,6 +76,6 @@ describe("study notes action", () => {
   ])("hides the action for a %s", (_, message) => {
     const html = renderToStaticMarkup(<MessageList messages={[message]} />);
 
-    expect(html).not.toContain("Tải ghi chú");
+    expect(html).not.toContain("Download notes");
   });
 });

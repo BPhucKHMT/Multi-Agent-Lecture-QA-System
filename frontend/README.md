@@ -1,15 +1,15 @@
 # Frontend — React Web Interface
 
-`frontend/` là giao diện web của PUQ Q&A, xây dựng bằng React + Vite + TypeScript + Tailwind CSS. Frontend gọi FastAPI backend để đăng nhập, stream chat AI, xem lịch sử hội thoại và truy cập Summary Hub.
+`frontend/` is the web interface for PUQ Q&A, built with React + Vite + TypeScript + Tailwind CSS. It calls the FastAPI backend for authentication, streaming AI chat, conversation history, and Summary Hub access.
 
 ---
 
-## Cấu trúc thư mục chi tiết
+## Directory Structure
 
 ```txt
 frontend/
 ├── .dockerignore
-├── ARCHITECTURE.md           # Kiến trúc frontend chi tiết (tiếng Việt)
+├── ARCHITECTURE.md           # Detailed frontend architecture
 ├── Dockerfile
 ├── README.md
 ├── index.html
@@ -21,7 +21,7 @@ frontend/
 ├── tsconfig.app.json
 ├── tsconfig.node.json
 ├── vite.config.ts
-├── dist/                     # Build production output
+├── dist/                     # Production build output
 │   ├── index.html
 │   └── assets/
 ├── src/
@@ -33,44 +33,44 @@ frontend/
 │   │   ├── providers.tsx     # React Context provider
 │   │   ├── router.tsx        # React Router routes
 │   │   └── layouts/
-│   │       └── AuthLayout.tsx # Layout đăng nhập và đăng ký
+│   │       └── AuthLayout.tsx # Layout for sign in and registration
 │   ├── components/
 │   │   ├── README.md
 │   │   ├── chat/
-│   │   │   ├── ChatInput.tsx        # Input gửi câu hỏi
-│   │   │   ├── CitationList.tsx     # Hiển thị citation/video timestamps
-│   │   │   ├── MarkdownRenderer.tsx # Render Markdown + code + math
-│   │   │   ├── MathComponent.tsx    # Render LaTeX (KaTeX)
-│   │   │   ├── MessageList.tsx      # Danh sách messages
-│   │   │   ├── MessageList.test.tsx # Test MessageList
-│   │   │   └── QuizComponent.tsx    # Render quiz UI
+│   │   │   ├── ChatInput.tsx        # Prompt submission input
+│   │   │   ├── CitationList.tsx     # Displays citation/video timestamps
+│   │   │   ├── MarkdownRenderer.tsx # Renders Markdown + code + math
+│   │   │   ├── MathComponent.tsx    # Renders LaTeX (KaTeX)
+│   │   │   ├── MessageList.tsx      # Message list
+│   │   │   ├── MessageList.test.tsx # MessageList tests
+│   │   │   └── QuizComponent.tsx    # Quiz UI renderer
 │   │   └── sidebar/
-│   │       └── ConversationSidebar.tsx # Sidebar lịch sử chat
+│   │       └── ConversationSidebar.tsx # Chat history sidebar
 │   ├── lib/
 │   │   ├── README.md
 │   │   ├── api/
 │   │   │   ├── client.ts            # Base fetch API client
-│   │   │   ├── client.test.ts       # Test client
+│   │   │   ├── client.test.ts       # Client tests
 │   │   │   ├── chat.ts              # Chat streaming API (SSE)
-│   │   │   ├── chat.test.ts         # Test chat API
+│   │   │   ├── chat.test.ts         # Chat API tests
 │   │   │   └── videos.ts            # Videos API
 │   │   └── utils/
 │   │       ├── citation.ts          # Citation formatting
-│   │       ├── citation.test.ts     # Test citation
-│   │       ├── markdown.ts          # Xử lý Markdown khi xuất ghi chú
-│   │       ├── studyNotes.ts        # Tạo và tải tệp ghi chú
-│   │       ├── studyNotes.test.ts   # Kiểm thử nội dung tệp ghi chú
+│   │       ├── citation.test.ts     # Citation tests
+│   │       ├── markdown.ts          # Markdown helpers for study notes export
+│   │       ├── studyNotes.ts        # Builds and downloads study notes
+│   │       ├── studyNotes.test.ts   # Study notes export tests
 │   │       ├── timestamp.ts         # Timestamp formatting
-│   │       └── timestamp.test.ts    # Test timestamp
+│   │       └── timestamp.test.ts    # Timestamp tests
 │   ├── pages/
 │   │   ├── README.md
 │   │   ├── GatewayPage.tsx      # Entry: login/register/workspace selector
-│   │   ├── LoginPage.tsx        # Trang đăng nhập
-│   │   ├── RegisterPage.tsx     # Trang đăng ký
-│   │   └── WorkspacePage.tsx    # Workspace chính (Chatspace + Summary Hub)
+│   │   ├── LoginPage.tsx        # Sign in page
+│   │   ├── RegisterPage.tsx     # Registration page
+│   │   └── WorkspacePage.tsx    # Main workspace (Chatspace + Summary Hub)
 │   ├── store/
 │   │   ├── README.md
-│   │   ├── conversationStore.ts    # React Context store cho chat state
+│   │   ├── conversationStore.ts    # React Context store for chat state
 │   │   └── conversationStore.test.tsx
 │   ├── styles/
 │   │   └── globals.css         # Global CSS + Tailwind entry
@@ -79,7 +79,7 @@ frontend/
 │       ├── api.ts              # API response types
 │       ├── app.ts              # App-level types
 │       └── rag.ts              # RAG-specific types
-└── ui2figma/                   # Tool xuất UI sang Figma (separate)
+└── ui2figma/                   # UI-to-Figma export tool (separate)
     ├── __init__.py
     ├── README.md
     ├── docs/
@@ -106,7 +106,7 @@ frontend/
 
 ---
 
-## Công nghệ
+## Tech Stack
 
 - React 18 + TypeScript 5.6 + Vite 7
 - Tailwind CSS 3.4 + PostCSS
@@ -117,23 +117,23 @@ frontend/
 - KaTeX 0.16 (LaTeX math rendering)
 - Lucide React (icons)
 - React Context + hooks (state management)
-- Vitest (dùng happy-dom cho các bài kiểm thử cần DOM)
+- Vitest (with happy-dom for DOM tests)
 
 ---
 
 ## Scripts
 
 ```powershell
-npm --prefix frontend install    # Cài dependencies
-npm --prefix frontend run dev    # Chạy Vite dev server (port 5173)
-npm --prefix frontend run build  # Type-check + build production
-npm --prefix frontend run preview # Preview build local
-npm --prefix frontend run test   # Chạy Vitest
+npm --prefix frontend install    # Install dependencies
+npm --prefix frontend run dev    # Start Vite dev server (port 5173)
+npm --prefix frontend run build  # Type-check + production build
+npm --prefix frontend run preview # Preview local build
+npm --prefix frontend run test   # Run Vitest
 ```
 
 ---
 
-## Luồng chính UI
+## Main UI Flow
 
 ```txt
 Login/Register
@@ -143,35 +143,35 @@ Gateway Selector
 │   ↓
 │   POST /api/v1/chat/stream (SSE)
 │   ↓
-│   Hiển thị câu trả lời
+│   Render response
 │
 └─ Summary Hub
     ↓
     Video list + summary + jump to chat
 ```
 
-Xem [kiến trúc frontend](ARCHITECTURE.md#1-luồng-dữ-liệu-state-management-flow) để biết cách hiển thị luồng chat.
+See [frontend architecture](ARCHITECTURE.md#1-data-flow-state-management-flow) for how chat streaming is rendered.
 
 ---
 
-## API integration
+## API Integration
 
-Frontend gọi backend qua `src/lib/api/`:
+The frontend calls the backend via `src/lib/api/`:
 
 | Module | Endpoints |
 |---|---|
 | `client.ts` | Base fetch wrapper, auth token injection |
-| `chat.ts` | Stream chat (SSE), history, liệt kê và xóa sessions |
-| `videos.ts` | Danh sách video và metadata |
+| `chat.ts` | Stream chat (SSE), history, list and delete sessions |
+| `videos.ts` | Video list and metadata |
 
-Xem [hợp đồng API chat](../backend/README.md#chat-streaming-contract) để biết định dạng SSE và cách đọc lịch sử.
+See the [chat API contract](../backend/README.md#chat-streaming-contract) for the SSE format and history structure.
 
 ---
 
-## Quy ước khi sửa frontend
+## Conventions
 
-- UI text viết tiếng Việt.
-- Component nên nhỏ, tập trung một nhiệm vụ.
-- Logic gọi API để trong `src/lib/api/`, không nhét trực tiếp vào component lớn.
-- Kiểu dữ liệu API để trong `src/types/`.
-- Khi sửa chat stream, kiểm tra đủ event `status`, `token`, `context`, `metadata`, `error`, `[DONE]`.
+- Write UI text in English.
+- Keep components small and single-purpose.
+- Place API calls in `src/lib/api/`, not directly inside large components.
+- Place shared API types in `src/types/`.
+- When updating chat streaming, verify handling of `status`, `token`, `context`, `metadata`, `error`, and `[DONE]`.

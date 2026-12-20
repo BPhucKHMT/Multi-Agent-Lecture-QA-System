@@ -24,7 +24,7 @@ type ConversationSidebarProps = {
 
 const destinations = [
   { section: "chatspace", label: "Chatspace", icon: MessagesSquare },
-  { section: "summaryhub", label: "Trung tâm tóm tắt", icon: FileText },
+  { section: "summaryhub", label: "Summary Hub", icon: FileText },
 ] as const;
 
 export default function ConversationSidebar({
@@ -46,11 +46,11 @@ export default function ConversationSidebar({
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-slate-50">
       <div className="flex h-16 shrink-0 items-center gap-2.5 border-b border-slate-200 px-4">
         <BookOpen aria-hidden="true" className="h-5 w-5 shrink-0 text-teal-800" />
-        <p className="text-sm font-bold">Không gian PUQ</p>
+        <p className="text-sm font-bold">PUQ Workspace</p>
         {onClose && (
           <button
             type="button"
-            aria-label="Đóng điều hướng"
+            aria-label="Close navigation"
             onClick={onClose}
             className="ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-md text-slate-600 hover:bg-slate-200"
           >
@@ -59,7 +59,7 @@ export default function ConversationSidebar({
         )}
       </div>
 
-      <nav aria-label="Chức năng học tập" className="space-y-1 px-3 py-4">
+      <nav aria-label="Learning tools" className="space-y-1 px-3 py-4">
         {destinations.map(({ section, label, icon: Icon }) => (
           <button
             key={section}
@@ -76,13 +76,13 @@ export default function ConversationSidebar({
 
       <section aria-labelledby="chat-history-heading" className="flex min-h-0 flex-1 flex-col border-t border-slate-200 px-3 pt-4">
         <h2 id="chat-history-heading" className="mb-2 px-3 text-xs font-semibold text-slate-600">
-          Lịch sử chat
+          Chat history
         </h2>
         {deleteError && <p role="alert" className="mb-2 px-3 text-sm text-red-800">{deleteError}</p>}
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pb-2">
           {historyItems.length === 0 ? (
             <p className="px-3 py-2 text-sm leading-6 text-slate-600">
-              Chưa có lịch sử trò chuyện.
+              No chat history yet.
             </p>
           ) : (
             historyItems.map((item) => {
@@ -105,10 +105,10 @@ export default function ConversationSidebar({
                   </button>
                   <button
                     type="button"
-                    aria-label={`Xóa hội thoại ${item.title}`}
+                    aria-label={`Delete conversation ${item.title}`}
                     aria-disabled={deleteDisabled || undefined}
                     onClick={async (event) => {
-                      if (deleteDisabled || !window.confirm(`Xóa hội thoại “${item.title}” và toàn bộ tin nhắn?`)) return;
+                      if (deleteDisabled || !window.confirm(`Delete conversation “${item.title}” and all its messages?`)) return;
                       const button = event.currentTarget;
                       if (await onDeleteConversation(item.id) && document.activeElement === button) {
                         newConversationRef.current?.focus();
@@ -128,7 +128,7 @@ export default function ConversationSidebar({
       <div className="border-t border-slate-200 p-3">
         <button ref={newConversationRef} type="button" onClick={onNewConversation} className="puq-button w-full">
           <Plus aria-hidden="true" className="h-4 w-4" />
-          Hội thoại mới
+          New conversation
         </button>
       </div>
     </aside>

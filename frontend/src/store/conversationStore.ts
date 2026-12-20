@@ -165,14 +165,14 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     const requestToken = requestTokenRef.current;
     inFlightLockRef.current = true;
     setIsLoading(true);
-    setStreamingStatus("Đang tải cuộc hội thoại...");
+    setStreamingStatus("Loading conversation...");
     if (sessionId !== undefined && interruptedStream) reconcileInterruptedStream();
     try {
       if (sessionId === undefined) {
         setSessions([]);
         const data = await refreshSessions();
         if (requestToken !== requestTokenRef.current) return;
-        if (!data) throw new Error("Không thể tải danh sách hội thoại.");
+        if (!data) throw new Error("Unable to load conversations.");
         sessionId = data[0]?.session_id;
         if (sessionId !== undefined) setConversationId(sessionId);
       }
@@ -189,7 +189,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     } catch {
       if (requestToken === requestTokenRef.current) {
         setFailedConversationLoad({ sessionId });
-        setError(sessionId === undefined ? "Không thể tải danh sách hội thoại." : "Không thể tải cuộc hội thoại này.");
+        setError(sessionId === undefined ? "Unable to load conversations." : "Unable to load this conversation.");
       }
     } finally {
       if (requestToken === requestTokenRef.current) {
@@ -286,7 +286,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setFailedPromptState(null);
         setIsLoading(true);
         setChatTurn("pending");
-        setStreamingStatus("Đang gửi yêu cầu...");
+        setStreamingStatus("Sending request...");
       });
 
       let hasRevealedText = false;
@@ -315,7 +315,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
           },
           (metadata, serverConvId) => {
             if (requestToken !== requestTokenRef.current) return;
-            // Metadata chứa toàn bộ câu trả lời, bao gồm cả phần chưa hiển thị.
+            // Metadata contains the full answer, including any text not yet displayed.
             buffer.cancel();
             if (serverConvId) setConversationId(serverConvId);
             setIsLoading(false);
@@ -355,7 +355,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
         setMessages((prev) => prev.filter(m => m.id !== optimisticUserMessage.id && m.id !== assistantMessageId));
         setChatTurn(null);
         setFailedPromptState({ prompt: userPrompt, payload });
-        setError(requestError instanceof Error ? requestError.message : "Không thể gửi câu hỏi.");
+        setError(requestError instanceof Error ? requestError.message : "Unable to send question.");
       } finally {
         buffer.cancel();
         controller.signal.removeEventListener("abort", buffer.cancel);

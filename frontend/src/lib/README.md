@@ -1,22 +1,22 @@
 # lib — API Clients & Utilities
 
-`frontend/src/lib/` chứa logic không trực tiếp là UI: API client, parser, formatter và helper dùng chung.
+`frontend/src/lib/` contains non-UI logic: API clients, parsers, formatters, and shared helpers.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 lib/
-├── api/    # Hàm gọi backend API
-└── utils/  # Helper format/parse/citation/etc.
+├── api/    # Backend API functions
+└── utils/  # Formatting/parsing/citation helpers
 ```
 
 ---
 
-## API layer
+## API Layer
 
-API layer là nơi duy nhất nên biết chi tiết endpoint backend:
+The API layer is the only place that should know backend endpoint details:
 
 ```txt
 React page/component
@@ -28,29 +28,29 @@ fetch/EventSource/stream parser
 FastAPI backend
 ```
 
-Parser trong `chat.ts` xử lý [các frame SSE của API chat](../../../backend/README.md#chat-streaming-contract).
+The parser in `chat.ts` handles [chat API SSE frames](../../../backend/README.md#chat-streaming-contract).
 
-### Làm mới phiên đăng nhập
+### Session Token Refresh
 
-`client.ts` cung cấp `authenticatedFetch` dùng chung cho API JSON và `streamChat`.
-Khi nhận HTTP 401, client gửi `POST /api/v1/auth/refresh` với
-`{ "refresh_token": "..." }`, lưu cả `access_token` và `refresh_token` mới vào
-localStorage, rồi thử lại request gốc tối đa một lần. Các request đồng thời trong
-cùng trang dùng chung một refresh đang chạy; 401 đến muộn dùng token đã xoay
-thay vì xoay lại. Login, register và refresh không được tự động thử lại.
+`client.ts` provides a shared `authenticatedFetch` used by JSON API calls and `streamChat`.
+On HTTP 401, the client sends `POST /api/v1/auth/refresh` with
+`{ "refresh_token": "..." }`, persists both the new `access_token` and `refresh_token`
+in localStorage, and retries the original request at most once. Concurrent requests on the
+same page share a single in-flight refresh; late 401s reuse the already rotated token
+instead of refreshing again. Login, register, and refresh endpoints are never retried automatically.
 
-Nếu thiếu refresh token, endpoint refresh từ chối phiên bằng HTTP 401/403 hoặc
-trả dữ liệu token không hợp lệ, client xóa token và phát sự kiện `auth:expired`.
-Lỗi mạng, timeout/abort hoặc lỗi server khi refresh được trả về cho caller nhưng
-giữ nguyên cặp token để không đăng xuất người dùng vì sự cố tạm thời.
-`ConversationStoreProvider` gọi `logout` hiện có để xóa hội thoại và trạng thái
-request, sau đó chuyển về `/login`. Kết quả refresh đang chờ không được khôi phục
-token nếu phiên đã bị đăng xuất hoặc thay đổi.
+If the refresh token is missing, the refresh endpoint rejects the session with HTTP 401/403,
+or returns invalid token data, the client clears the tokens and dispatches `auth:expired`.
+Network errors, timeouts/aborts, and server errors during refresh are returned to the caller while
+keeping the existing token pair so users are not logged out by transient failures.
+`ConversationStoreProvider` calls the existing `logout` handler to clear conversation and request
+state, then redirects to `/login`. An in-flight refresh result never restores tokens if the
+session has already been logged out or changed.
 
 ---
 
-## Quy ước
+## Conventions
 
-- Không hardcode logic endpoint trong component nếu có thể gom vào `lib/api`.
-- Giữ hàm xử lý dữ liệu thuần và dễ kiểm thử. Tách thao tác tải tệp qua trình duyệt khỏi hàm tạo nội dung.
-- Nếu backend schema đổi, cập nhật cả `src/types/`.
+- Avoid hardcoding endpoint logic in components when it can live in `lib/api`.
+- Keep data processing helpers pure and easy to test. Separate browser download actions from content generation.
+- When the backend schema changes, update `src/types/` as well.

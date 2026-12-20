@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   build: {
-    // Phục vụ font KaTeX cùng origin ngay cả khi CSP chặn URL data:.
+    // Serve KaTeX fonts from the same origin even when CSP blocks data: URLs.
     assetsInlineLimit: (filePath) => {
       if (filePath.includes("/katex/dist/fonts/")) return false;
     },

@@ -34,19 +34,19 @@ it("keeps loading through an invisible frame and preserves it in the answer", as
   try {
     act(() => root.render(<MemoryRouter><ConversationStoreProvider><Chat /></ConversationStoreProvider></MemoryRouter>));
     let sending!: Promise<void>;
-    act(() => { sending = store.sendPrompt("Câu hỏi"); });
+    act(() => { sending = store.sendPrompt("Question"); });
 
     act(() => { publishToken("\u200b"); frame(0); });
     expect(store.messages.at(-1)?.content).toBe("\u200b");
     expect(store.isLoading).toBe(true);
-    expect(container.textContent).toContain("Đang gửi yêu cầu...");
+    expect(container.textContent).toContain("Sending request...");
     expect(container.querySelector(".puq-cursor")).toBeNull();
 
-    act(() => { publishToken("Xin chào"); frame(16); });
-    expect(store.messages.at(-1)?.content).toBe("\u200bXin chào");
+    act(() => { publishToken("Hello"); frame(16); });
+    expect(store.messages.at(-1)?.content).toBe("\u200bHello");
     expect(store.isLoading).toBe(false);
-    expect(container.textContent).toContain("\u200bXin chào");
-    expect(container.textContent).not.toContain("Đang gửi yêu cầu...");
+    expect(container.textContent).toContain("\u200bHello");
+    expect(container.textContent).not.toContain("Sending request...");
     expect(container.querySelector(".puq-cursor")).not.toBeNull();
 
     await act(async () => { finishStream(); await sending; });

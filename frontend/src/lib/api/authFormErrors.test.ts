@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readAuthFormErrors } from "./authFormErrors";
 
-const fallback = "Đăng ký thất bại. Vui lòng thử lại.";
+const fallback = "Registration failed. Please try again.";
 
-describe("lỗi biểu mẫu tài khoản", () => {
-  it("gắn lỗi 422 vào các trường đã biết mà không hiển thị dữ liệu gửi đi", async () => {
+describe("auth form errors", () => {
+  it("maps 422 errors onto known fields without echoing submitted input", async () => {
     const response = Response.json({
       detail: [
-        { loc: ["body", "username"], msg: "Value error, Username không hợp lệ" },
+        { loc: ["body", "username"], msg: "Value error, Invalid username" },
         { loc: ["body", "password"], input: "synthetic-password" },
       ],
     }, { status: 422 });
@@ -15,29 +15,29 @@ describe("lỗi biểu mẫu tài khoản", () => {
     await expect(readAuthFormErrors(response, fallback, ["username", "email", "password"]))
       .resolves.toEqual({
         fields: {
-          username: "Tên người dùng phải có từ 3 đến 50 ký tự, chỉ gồm chữ cái, số và dấu gạch dưới.",
-          password: "Mật khẩu phải có ít nhất 8 ký tự.",
+          username: "Username must be 3 to 50 characters long and contain only letters, numbers, and underscores.",
+          password: "Password must be at least 8 characters long.",
         },
       });
   });
 
-  it("giữ lỗi cấp biểu mẫu khi phản hồi 422 còn lỗi không xác định được trường", async () => {
+  it("keeps a form-level error when a 422 response includes an unrecognized field", async () => {
     const response = Response.json({
       detail: [{ loc: ["body", "email"] }, { loc: ["body", "unknown"] }, null],
     }, { status: 422 });
 
     await expect(readAuthFormErrors(response, fallback, ["email"]))
-      .resolves.toEqual({ fields: { email: "Nhập địa chỉ email hợp lệ." }, message: fallback });
+      .resolves.toEqual({ fields: { email: "Enter a valid email address." }, message: fallback });
   });
 
-  it("hiển thị lỗi trùng tài khoản dạng chuỗi ở cấp biểu mẫu", async () => {
-    const response = Response.json({ detail: "Email đã được đăng ký" }, { status: 409 });
+  it("displays duplicate-account string errors at the form level", async () => {
+    const response = Response.json({ detail: "Email is already registered" }, { status: 409 });
 
     await expect(readAuthFormErrors(response, fallback, ["email"]))
-      .resolves.toEqual({ fields: {}, message: "Email đã được đăng ký" });
+      .resolves.toEqual({ fields: {}, message: "Email is already registered" });
   });
 
-  it("dùng thông báo thử lại nếu phản hồi không phải JSON", async () => {
+  it("uses the fallback message when the response is not JSON", async () => {
     const response = new Response("<h1>Service unavailable</h1>", { status: 503 });
 
     await expect(readAuthFormErrors(response, fallback, ["email"]))

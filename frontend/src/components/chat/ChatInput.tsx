@@ -50,31 +50,31 @@ export default function ChatInput({
       {contextPill && (
         <div className="flex items-center gap-2 border-b border-slate-200 px-2 pb-1 text-sm text-slate-700">
           <span className="min-w-0 flex-1 break-words">
-            Ngữ cảnh: {contextPill.title}
+            Context: {contextPill.title}
           </span>
           <button
             type="button"
             onClick={onClearContextPill}
             className="min-h-11 shrink-0 rounded-md px-2 font-semibold text-teal-800 hover:bg-teal-50"
           >
-            Gỡ bỏ
+            Remove
           </button>
         </div>
       )}
 
       <div className="flex items-center gap-2">
         <input
-          aria-label="Câu hỏi"
+          aria-label="Question"
           ref={inputRef}
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder={contextPill ? "Hỏi về bài giảng này…" : "Đặt câu hỏi về bài giảng…"}
+          placeholder={contextPill ? "Ask about this lecture…" : "Ask a question about a lecture…"}
           className="min-h-11 min-w-0 flex-1 rounded-md bg-transparent px-2 text-base text-slate-900 placeholder:text-slate-500 focus-visible:-outline-offset-2"
           readOnly={blocked}
         />
         <button
           type="submit"
-          aria-label="Gửi câu hỏi"
+          aria-label="Send question"
           disabled={blocked || !value.trim()}
           className="puq-button puq-button-primary h-11 w-11 shrink-0 px-0 disabled:border-slate-100 disabled:bg-slate-100 disabled:text-slate-500 disabled:opacity-100"
         >

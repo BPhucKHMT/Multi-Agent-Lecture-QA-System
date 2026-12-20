@@ -3,7 +3,7 @@ import { buildCitationItems, buildCitationItemsFromContext } from "./citation";
 
 describe("buildCitationItems", () => {
   it("parses [n] citations and replaces existing t query param", () => {
-    const items = buildCitationItems("Noi dung [0] va [1]", {
+    const items = buildCitationItems("Content [0] and [1]", {
       video_url: ["https://youtube.com/watch?v=a", "https://youtu.be/b?t=2"],
       title: ["Video A", "Video B"],
       filename: ["a.txt", "b.txt"],
@@ -37,7 +37,7 @@ describe("buildCitationItems", () => {
   });
 
   it("appends t query param for URL without existing query", () => {
-    const items = buildCitationItems("Noi dung [0]", {
+    const items = buildCitationItems("Content [0]", {
       video_url: ["https://youtu.be/b"],
       title: ["Video B"],
       filename: ["b.txt"],
@@ -61,7 +61,7 @@ describe("buildCitationItems", () => {
   });
 
   it("returns out_of_range warning when citation has no video", () => {
-    const items = buildCitationItems("Chi co [2]", {
+    const items = buildCitationItems("Only [2]", {
       video_url: ["https://youtube.com/watch?v=a"],
       title: ["Video A"],
       filename: ["a.txt"],
@@ -86,7 +86,7 @@ describe("buildCitationItems", () => {
   });
 
   it("rejects citation URL with unsafe protocol", () => {
-    const items = buildCitationItems("Noi dung [0]", {
+    const items = buildCitationItems("Content [0]", {
       video_url: ["javascript:alert(1)"],
       title: ["Unsafe"],
       filename: ["unsafe.txt"],
@@ -112,9 +112,9 @@ describe("buildCitationItems", () => {
 });
 
 it("retains the indexed source when a video URL is unavailable", () => {
-  expect(buildCitationItems("Đọc thêm [0]", {
+  expect(buildCitationItems("Read more [0]", {
     video_url: [""],
-    title: ["Bài giảng CNN"],
+    title: ["CNN Lecture"],
     filename: ["cnn.txt"],
     start_timestamp: ["00:01:05"],
     end_timestamp: ["00:02:00"],
@@ -122,7 +122,7 @@ it("retains the indexed source when a video URL is unavailable", () => {
   })).toEqual([{
     index: 0,
     marker: "[0]",
-    title: "Bài giảng CNN",
+    title: "CNN Lecture",
     filename: "cnn.txt",
     start_timestamp: "00:01:05",
     end_timestamp: "00:02:00",
@@ -131,14 +131,14 @@ it("retains the indexed source when a video URL is unavailable", () => {
     warning: "missing_url",
   }]);
 
-  expect(buildCitationItemsFromContext("Đọc thêm [0]", [{
-    title: "Bài giảng CNN",
+  expect(buildCitationItemsFromContext("Read more [0]", [{
+    title: "CNN Lecture",
     filename: "cnn.txt",
     start_timestamp: "00:01:05",
     end_timestamp: "00:02:00",
     video_url: "",
   }])[0]).toMatchObject({
-    title: "Bài giảng CNN",
+    title: "CNN Lecture",
     start_timestamp: "00:01:05",
     video_url: "",
     warning: "missing_url",
@@ -146,7 +146,7 @@ it("retains the indexed source when a video URL is unavailable", () => {
 });
 
 it("keeps legacy shorthand citation URLs usable", () => {
-  const text = "Đọc [0] và [1].";
+  const text = "Read [0] and [1].";
   const first = { video_url: "example.test/lecture" };
   const second = { video_url: "//example.test/other" };
   const metadata = {

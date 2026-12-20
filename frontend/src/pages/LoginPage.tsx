@@ -6,7 +6,7 @@ import { useConversationStore } from "../store/conversationStore";
 import { readAuthFormErrors, type AuthFormErrors } from "../lib/api/authFormErrors";
 import { resolveApiUrl } from "../lib/api/client";
 
-const loginFailure = "Đăng nhập thất bại. Vui lòng thử lại.";
+const loginFailure = "Sign in failed. Please try again.";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -15,12 +15,12 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<AuthFormErrors>({ fields: {} });
   const [loading, setLoading] = useState(false);
   const errorMessage = errors.message ||
-    (Object.keys(errors.fields).length ? "Vui lòng kiểm tra các trường được đánh dấu." : "");
+    (Object.keys(errors.fields).length ? "Please check the highlighted fields." : "");
   const navigate = useNavigate();
   const { login } = useConversationStore();
   const location = useLocation();
 
-  // Nhận tin nhắn từ RegisterPage nếu có
+  // Receive optional status message passed from RegisterPage
   const successMessage = location.state?.message;
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -48,10 +48,10 @@ export default function LoginPage() {
 
       const data = await response.json();
 
-      // Sử dụng hàm login từ store để làm sạch state và tải dữ liệu mới
+      // Use the store's login helper to reset state and load fresh data
       await login(data.access_token, data.refresh_token);
 
-      // Chuyển hướng sang Gateway
+      // Redirect to Gateway
       navigate("/gateway");
     } catch {
       setErrors({ fields: {}, message: loginFailure });
@@ -63,7 +63,7 @@ export default function LoginPage() {
   return (
     <AuthLayout>
       <h1 id="login-heading" className="mb-6 text-2xl font-bold tracking-tight sm:text-3xl">
-        Đăng nhập
+        Sign in
       </h1>
 
       {successMessage && (
@@ -79,7 +79,7 @@ export default function LoginPage() {
         onSubmit={onSubmit}
       >
         <div>
-          <label htmlFor="login-email" className="mb-1.5 block text-sm font-semibold text-slate-900">Email đăng nhập</label>
+          <label htmlFor="login-email" className="mb-1.5 block text-sm font-semibold text-slate-900">Email address</label>
           <input
             id="login-email"
             name="email"
@@ -99,7 +99,7 @@ export default function LoginPage() {
         </div>
 
         <div>
-          <label htmlFor="login-password" className="mb-1.5 block text-sm font-semibold text-slate-900">Mật khẩu</label>
+          <label htmlFor="login-password" className="mb-1.5 block text-sm font-semibold text-slate-900">Password</label>
           <span className="relative block">
             <input
               id="login-password"
@@ -114,7 +114,7 @@ export default function LoginPage() {
             />
             <button
               type="button"
-              aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+              aria-label={showPassword ? "Hide password" : "Show password"}
               aria-controls="login-password"
               onClick={() => setShowPassword((current) => !current)}
               className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-md text-slate-600 hover:bg-slate-50 focus-visible:-outline-offset-2"
@@ -130,7 +130,7 @@ export default function LoginPage() {
             aria-disabled={loading}
             className="puq-button puq-button-primary w-full aria-disabled:cursor-wait aria-disabled:opacity-70"
           >
-            {loading ? "Đang xác thực..." : "Đăng nhập"}
+            {loading ? "Signing in..." : "Sign in"}
           </button>
           <div id="login-error" role="alert">
             {errorMessage && <p className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{errorMessage}</p>}
@@ -139,7 +139,7 @@ export default function LoginPage() {
       </form>
 
       <p className="mt-6 border-t border-slate-200 pt-4 text-sm leading-6 text-slate-600">
-        Chưa có tài khoản? <Link to="/register" className="font-semibold text-teal-800 underline underline-offset-4 hover:text-teal-950">Đăng ký</Link>
+        Don't have an account? <Link to="/register" className="font-semibold text-teal-800 underline underline-offset-4 hover:text-teal-950">Sign up</Link>
       </p>
     </AuthLayout>
   );

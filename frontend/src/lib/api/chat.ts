@@ -132,7 +132,7 @@ export async function streamChat(
     }
 
     const reader = response.body?.getReader();
-    if (!reader) throw new Error("Không đọc được luồng chat.");
+    if (!reader) throw new Error("Unable to read chat stream.");
 
     const decoder = new TextDecoder();
     let buffer = "";
@@ -164,17 +164,17 @@ export async function streamChat(
             return;
           }
           if (data === "[DONE]") {
-            throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
+            throw new Error("Chat stream was interrupted. Please try again.");
           }
 
           const event = JSON.parse(data) as ChatStreamEvent;
           if (event.type === "error") {
-            throw new Error(event.content || "Lỗi xử lý luồng chat.");
+            throw new Error(event.content || "Error processing chat stream.");
           }
           if (event.type === "metadata") {
             const result = finalChatResponse(event.response);
             if (final || typeof event.conversation_id !== "string" || !event.conversation_id || !result) {
-              throw new Error("Kết quả chat không hợp lệ. Vui lòng thử lại.");
+              throw new Error("Invalid chat response. Please try again.");
             }
             final = { response: result, conversationId: event.conversation_id };
           } else if (event.type === "token") {
@@ -187,7 +187,7 @@ export async function streamChat(
         }
       }
 
-      throw new Error("Luồng chat bị gián đoạn. Vui lòng thử lại.");
+      throw new Error("Chat stream was interrupted. Please try again.");
     } finally {
       signal?.removeEventListener("abort", cancelReader);
       cancelReader();
@@ -195,7 +195,7 @@ export async function streamChat(
     }
   } catch (error) {
     if (!signal?.aborted) {
-      onError(error instanceof Error ? error : new Error("Lỗi xử lý luồng chat."));
+      onError(error instanceof Error ? error : new Error("Error processing chat stream."));
     }
   }
 }
@@ -213,7 +213,7 @@ export async function deleteChatSession(sessionId: string, signal?: AbortSignal)
   try {
     await apiClient.delete(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`, signal);
   } catch (error) {
-    // Danh sách có thể còn giữ một hội thoại đã xóa ở tab khác.
+    // The list may still contain a conversation deleted in another tab.
     if (!(error instanceof ApiRequestError && error.status === 404)) throw error;
   }
 }

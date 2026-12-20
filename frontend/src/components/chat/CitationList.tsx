@@ -15,7 +15,7 @@ export default function CitationList({ response }: CitationListProps) {
 
   return (
     <div className="border-t border-slate-200 pt-4">
-      <p className="mb-2 text-xs font-semibold text-slate-600">Nguồn tham khảo từ bài giảng</p>
+      <p className="mb-2 text-xs font-semibold text-slate-600">Lecture references</p>
       <ul className="space-y-1">
         {citations.map((citation, index) => (
           <li key={`${citation.marker}-${index}`}>
@@ -27,12 +27,12 @@ export default function CitationList({ response }: CitationListProps) {
             >
               <Play aria-hidden="true" className="h-4 w-4 shrink-0" />
               <span className="min-w-0 break-words font-medium">
-                {citation.marker} {citation.title || "Video bài giảng"}
+                {citation.marker} {citation.title || "Lecture video"}
               </span>
               <span className="ml-auto shrink-0 text-xs tabular-nums text-slate-600">
                 {citation.start_timestamp}
               </span>
-              <span className="sr-only"> (mở trong thẻ mới)</span>
+              <span className="sr-only"> (opens in a new tab)</span>
             </a>
           </li>
         ))}

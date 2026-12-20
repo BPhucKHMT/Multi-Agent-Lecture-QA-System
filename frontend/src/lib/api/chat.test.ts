@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { normalizeRagResponse, streamChat } from "./chat";
 
-const mathResponse = (content: string, goal = "Tìm x") => ({
-  type: "math", text: "Lời giải",
+const mathResponse = (content: string, goal = "Find x") => ({
+  type: "math", text: "Solution",
   math_data: {
     goal, steps: [{ title: "", content }],
-    verification: { status: "warning", details: "Chưa kiểm chứng." },
+    verification: { status: "warning", details: "Not verified." },
   },
 });
 
 const quizResponse = (fields: Record<string, unknown> = {}) => ({
-  type: "quiz", text: "Câu hỏi", quizzes: [{
-    question: "Đáp án nào đúng?", options: ["A", "B"], video_url: "", timestamp: "", ...fields,
+  type: "quiz", text: "Question", quizzes: [{
+    question: "Which answer is correct?", options: ["A", "B"], video_url: "", timestamp: "", ...fields,
   }],
 });
 
@@ -42,17 +42,17 @@ describe("normalizeRagResponse", () => {
 
   it("keeps safe legacy citations and falls back to text for invalid rich metadata", () => {
     const result = normalizeRagResponse({
-      text: "Câu trả lời [0]",
+      text: "Answer [0]",
       type: "math",
       video_url: ["https://example.test"],
-      title: ["Bài giảng"],
+      title: ["Lecture"],
       start_timestamp: [{ invalid: true }],
-      math_data: { goal: "Giải bài toán", steps: [null] },
+      math_data: { goal: "Solve problem", steps: [null] },
     });
     expect(result).toMatchObject({
-      text: "Câu trả lời [0]",
+      text: "Answer [0]",
       video_url: ["https://example.test"],
-      title: ["Bài giảng"],
+      title: ["Lecture"],
       start_timestamp: [""],
       end_timestamp: [""],
       math_data: undefined,
@@ -60,17 +60,17 @@ describe("normalizeRagResponse", () => {
   });
 
   it("keeps legacy text when rich metadata is blank or unselectable", () => {
-    expect(normalizeRagResponse(mathResponse(" "))).toMatchObject({ text: "Lời giải", math_data: undefined });
+    expect(normalizeRagResponse(mathResponse(" "))).toMatchObject({ text: "Solution", math_data: undefined });
     expect(normalizeRagResponse(quizResponse({ options: ["", "B"] }))).toMatchObject({
-      text: "Câu hỏi", quizzes: undefined,
+      text: "Question", quizzes: undefined,
     });
   });
 
   it("preserves display strings and exact grading values for legacy quizzes", () => {
     const payload = quizResponse({
-      question: "Đáp án nào đúng? اِختر",
-      options: ["Sai", "S\u200dai", " Đu\u0301ng "],
-      correct_answer: "Sai",
+      question: "Which answer is correct? اِختر",
+      options: ["False", "F\u200dalse", " Tr\u0301ue "],
+      correct_answer: "False",
     });
     expect(normalizeRagResponse(payload).quizzes).toEqual(payload.quizzes);
     const invalid = quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" });
@@ -110,7 +110,7 @@ it("preserves the exact Quiz choice in SSE and history and ignores invisible opt
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)));
 
   try {
-    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    await streamChat({ conversation_id: "c1", user_message: "Ask" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
     expect(error).not.toHaveBeenCalled();
     expect(metadata).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ quizzes: [expected] }), "c1");
     const history = normalizeRagResponse(response);
@@ -123,10 +123,10 @@ it("preserves the exact Quiz choice in SSE and history and ignores invisible opt
 });
 
 it.each([
-  { type: "math", text: "Kết quả lỗi" },
-  { type: "math", text: "Lời giải", math_data: {
-    goal: "Mục tiêu",
-    steps: [{ title: "Bước 1", content: "Nội dung" }],
+  { type: "math", text: "Error result" },
+  { type: "math", text: "Solution", math_data: {
+    goal: "Goal",
+    steps: [{ title: "Step 1", content: "Content" }],
     verification: { status: "success", details: { invalid: true } },
   } },
   mathResponse(" \n "),
@@ -139,32 +139,32 @@ it.each([
   { type: "direct", text: "\u200B\uFEFF" },
   { type: "direct", text: "\u2060" },
   { type: "direct", text: "\u200e\u200f" },
-  { type: "quiz", text: "Câu hỏi", quizzes: [{ question: "Hỏi?", options: [null] }] },
+  { type: "quiz", text: "Question", quizzes: [{ question: "Question?", options: [null] }] },
   quizResponse({ question: "" }),
   quizResponse({ options: [" ", "B"] }),
   quizResponse({ options: [] }),
   quizResponse({ question: "\uFEFF\u0085" }),
   quizResponse({ question: "\u200B" }),
-  quizResponse({ options: ["\u200B", "Sai"] }),
+  quizResponse({ options: ["\u200B", "False"] }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u200B" }),
   quizResponse({ question: "\u2060" }),
-  quizResponse({ options: ["\u2060", "Sai"] }),
+  quizResponse({ options: ["\u2060", "False"] }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u2060" }),
   quizResponse({ question: "\u200e" }),
-  quizResponse({ options: ["\u200f", "Sai"] }),
+  quizResponse({ options: ["\u200f", "False"] }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u202a\u202c" }),
   quizResponse({ question: "\u200d" }),
-  quizResponse({ options: ["\u200c", "Sai"] }),
+  quizResponse({ options: ["\u200c", "False"] }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: "\u200c\u200d" }),
   quizResponse({ video_url: "https://example.test:443\u0085" }),
   quizResponse({ video_url: "example.test/lecture", timestamp: "01:30" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "01:70" }),
   quizResponse({ question_type: "short_answer", options: [], correct_answer: " " }),
-  { type: "rag", text: "Trả lời [0]", video_url: ["https://example.test"], title: ["Bài giảng"] },
-  tutorResponse(["javascript:alert(1)"], "Đọc bài giảng."),
-  tutorResponse(["example.test/video"], "Đọc bài giảng [0]."),
-  tutorResponse(["//example.test/video"], "Đọc bài giảng [0]."),
-  tutorResponse(["https://example.test:443\u0085"], "Đọc bài giảng [0]."),
+  { type: "rag", text: "Answer [0]", video_url: ["https://example.test"], title: ["Lecture"] },
+  tutorResponse(["javascript:alert(1)"], "Read the lecture."),
+  tutorResponse(["example.test/video"], "Read the lecture [0]."),
+  tutorResponse(["//example.test/video"], "Read the lecture [0]."),
+  tutorResponse(["https://example.test:443\u0085"], "Read the lecture [0]."),
 ])("rejects unusable final metadata even when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };
@@ -173,7 +173,7 @@ it.each([
   const error = vi.fn();
 
   try {
-    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    await streamChat({ conversation_id: "c1", user_message: "Ask" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
     expect(metadata).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledOnce();
   } finally {
@@ -185,18 +185,18 @@ it.each([
   mathResponse("$x=1$"),
   quizResponse(),
   quizResponse({ correct_answer: "B" }),
-  quizResponse({ options: ["Sai", "S\u200dai"], correct_answer: "Sai" }),
-  quizResponse({ options: ["Đúng", " Đúng ", "Sai"], correct_answer: "C" }),
-  quizResponse({ question: "Chọn \u2067Đúng\u2069", options: ["\u200eĐúng", "S\u200dai"], correct_answer: "\u200fĐúng" }),
+  quizResponse({ options: ["False", "F\u200dalse"], correct_answer: "False" }),
+  quizResponse({ options: ["True", " True ", "False"], correct_answer: "C" }),
+  quizResponse({ question: "Choose \u2067True\u2069", options: ["\u200eTrue", "F\u200dalse"], correct_answer: "\u200fTrue" }),
   quizResponse({ question: "\u2067اِختر\u2069", options: ["نَعَ\u200Dم", "لا"], correct_answer: "نَعَ\u200Dم" }),
-  quizResponse({ question_type: "short_answer", options: [], correct_answer: "Phép cộng" }),
+  quizResponse({ question_type: "short_answer", options: [], correct_answer: "Addition" }),
   quizResponse({ video_url: "https://example.test/lecture", timestamp: "1:20" }),
-  tutorResponse(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n"),
-  tutorResponse(["https://example.test/video"], "Dùng $a[42]$ rồi xem bài giảng [0]."),
-  tutorResponse(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0]."),
-  tutorResponse(["https://example.test/video?price=$5"], "Giá $5, đọc [0]."),
-  tutorResponse(["https://example.test/video"], "Xem [https://example.test/a?$filter=x] rồi đọc [0] và đặt $a[42]$."),
-  tutorResponse([], "Đọc bài giảng [2]."),
+  tutorResponse(["", "https://example.test/video"], "Use `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n"),
+  tutorResponse(["https://example.test/video"], "Use $a[42]$ then see lecture [0]."),
+  tutorResponse(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nPrice $5, read [0]."),
+  tutorResponse(["https://example.test/video?price=$5"], "Price $5, read [0]."),
+  tutorResponse(["https://example.test/video"], "See [https://example.test/a?$filter=x] then read [0] and set $a[42]$."),
+  tutorResponse([], "Read the lecture [2]."),
 ])("completes usable metadata when followed by [DONE]", async (response) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   const frame = { type: "metadata", conversation_id: "c1", response };
@@ -205,7 +205,7 @@ it.each([
   const error = vi.fn();
 
   try {
-    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    await streamChat({ conversation_id: "c1", user_message: "Ask" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
     expect(metadata).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(response), "c1");
     expect(error).not.toHaveBeenCalled();
   } finally {
@@ -225,11 +225,11 @@ it("lets a healthy chat stream outlive the API request timeout", async () => {
   const error = vi.fn();
 
   try {
-    const request = streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
-    send('{"type":"token","content":"Đang trả lời"}');
+    const request = streamChat({ conversation_id: "c1", user_message: "Ask" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    send('{"type":"token","content":"Responding"}');
     await vi.advanceTimersByTimeAsync(20);
     if (!error.mock.calls.length) {
-      send('{"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Đã xong"}}');
+      send('{"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Done"}}');
       send("[DONE]");
     }
     await request;
@@ -245,7 +245,7 @@ it("lets a healthy chat stream outlive the API request timeout", async () => {
 it("reports an error frame from a successful HTTP streaming response", async () => {
   vi.stubGlobal("localStorage", { getItem: () => null });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
-    new Response('data: {"type":"error","content":"Agent bị lỗi"}\n\ndata: [DONE]\n\n', {
+    new Response('data: {"type":"error","content":"Agent error"}\n\ndata: [DONE]\n\n', {
       status: 200,
       headers: { "Content-Type": "text/event-stream" },
     }),
@@ -254,7 +254,7 @@ it("reports an error frame from a successful HTTP streaming response", async () 
   try {
     const errors: Error[] = [];
     await streamChat(
-      { conversation_id: "c1", user_message: "Tạo quiz" },
+      { conversation_id: "c1", user_message: "Create quiz" },
       () => {},
       () => {},
       () => {},
@@ -262,16 +262,16 @@ it("reports an error frame from a successful HTTP streaming response", async () 
       (error) => { errors.push(error); },
     );
 
-    expect(errors.map((error) => error.message)).toEqual(["Agent bị lỗi"]);
+    expect(errors.map((error) => error.message)).toEqual(["Agent error"]);
   } finally {
     vi.unstubAllGlobals();
   }
 });
 
 it.each([
-  'data: {"type":"status","status":"Đang chuẩn bị"}\n\n',
-  'data: {"type":"token","content":"Chưa xong"}\n\n',
-  'data: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Đã lưu"}}\n\n',
+  'data: {"type":"status","status":"Preparing"}\n\n',
+  'data: {"type":"token","content":"Not finished"}\n\n',
+  'data: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Saved"}}\n\n',
   'data: [DONE]\n\n',
 ])("rejects an incomplete chat stream (%s)", async (body) => {
   vi.stubGlobal("localStorage", { getItem: () => null });
@@ -280,7 +280,7 @@ it.each([
   const error = vi.fn();
 
   try {
-    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
+    await streamChat({ conversation_id: "c1", user_message: "Ask" }, vi.fn(), metadata, vi.fn(), vi.fn(), error);
     expect(metadata).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledOnce();
   } finally {
@@ -292,8 +292,8 @@ it("submits metadata only after the complete terminal frame and releases the rea
   vi.stubGlobal("localStorage", { getItem: () => null });
   const encoder = new TextEncoder();
   const input = encoder.encode(
-    'data: {"type":"token","content":"Chào"}\r\n\r\n' +
-    'data: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Chào"}}\r\n\r\n' +
+    'data: {"type":"token","content":"Hello"}\r\n\r\n' +
+    'data: {"type":"metadata","conversation_id":"c1","response":{"type":"direct","text":"Hello"}}\r\n\r\n' +
     'data: [DONE]\r\n\r\n',
   );
   let offset = 0;
@@ -312,9 +312,9 @@ it("submits metadata only after the complete terminal frame and releases the rea
   const error = vi.fn();
 
   try {
-    await streamChat({ conversation_id: "c1", user_message: "Hỏi" }, token, metadata, vi.fn(), vi.fn(), error);
-    expect(token).toHaveBeenCalledExactlyOnceWith("Chào");
-    expect(metadata).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "Chào" }), "c1");
+    await streamChat({ conversation_id: "c1", user_message: "Ask" }, token, metadata, vi.fn(), vi.fn(), error);
+    expect(token).toHaveBeenCalledExactlyOnceWith("Hello");
+    expect(metadata).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "Hello" }), "c1");
     expect(error).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledOnce();
     expect(body.locked).toBe(false);
@@ -329,7 +329,7 @@ it("cancels the reader and suppresses retry errors after a context change", asyn
   const cancel = vi.fn();
   const body = new ReadableStream<Uint8Array>({
     start(stream) {
-      stream.enqueue(new TextEncoder().encode('data: {"type":"token","content":"Đang trả lời"}\n\n'));
+      stream.enqueue(new TextEncoder().encode('data: {"type":"token","content":"Responding"}\n\n'));
     },
     cancel,
   });
@@ -340,7 +340,7 @@ it("cancels the reader and suppresses retry errors after a context change", asyn
 
   try {
     await streamChat(
-      { conversation_id: "c1", user_message: "Hỏi" },
+      { conversation_id: "c1", user_message: "Ask" },
       () => controller.abort(),
       metadata, vi.fn(), vi.fn(), error, controller.signal,
     );

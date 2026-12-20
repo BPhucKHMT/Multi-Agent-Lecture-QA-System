@@ -5,7 +5,7 @@ import AuthLayout from "../app/layouts/AuthLayout";
 import { authFieldHints, readAuthFormErrors, type AuthFormErrors } from "../lib/api/authFormErrors";
 import { resolveApiUrl } from "../lib/api/client";
 
-const registrationFailure = "Đăng ký thất bại. Vui lòng thử lại.";
+const registrationFailure = "Registration failed. Please try again.";
 
 export default function RegisterPage() {
   const [username, setUsername] = useState("");
@@ -16,7 +16,7 @@ export default function RegisterPage() {
   const [errors, setErrors] = useState<AuthFormErrors>({ fields: {} });
   const [loading, setLoading] = useState(false);
   const errorMessage = errors.message ||
-    (Object.keys(errors.fields).length ? "Vui lòng kiểm tra các trường được đánh dấu." : "");
+    (Object.keys(errors.fields).length ? "Please check the highlighted fields." : "");
   const navigate = useNavigate();
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -25,7 +25,7 @@ export default function RegisterPage() {
     setErrors({ fields: {} });
 
     if (password !== confirmPassword) {
-      setErrors({ fields: { confirmPassword: "Nhập lại mật khẩu trùng với mật khẩu đã chọn." } });
+      setErrors({ fields: { confirmPassword: "Re-enter the same password you chose." } });
       return;
     }
 
@@ -50,8 +50,8 @@ export default function RegisterPage() {
 
       await response.json();
 
-      // Đăng ký thành công, chuyển hướng về trang login
-      navigate("/login", { state: { message: "Đăng ký thành công! Vui lòng đăng nhập." } });
+      // Registration succeeded; redirect to the login page
+      navigate("/login", { state: { message: "Registration successful! Please sign in." } });
     } catch {
       setErrors({ fields: {}, message: registrationFailure });
     } finally {
@@ -62,7 +62,7 @@ export default function RegisterPage() {
   return (
     <AuthLayout>
       <h1 id="register-heading" className="mb-6 text-2xl font-bold tracking-tight sm:text-3xl">
-        Tạo tài khoản mới
+        Create an account
       </h1>
 
       <form
@@ -72,7 +72,7 @@ export default function RegisterPage() {
         onSubmit={onSubmit}
       >
         <div>
-          <label htmlFor="register-username" className="mb-1.5 block text-sm font-semibold text-slate-900">Tên người dùng</label>
+          <label htmlFor="register-username" className="mb-1.5 block text-sm font-semibold text-slate-900">Username</label>
           <input
             id="register-username"
             name="username"
@@ -114,7 +114,7 @@ export default function RegisterPage() {
         </div>
 
         <div>
-          <label htmlFor="register-password" className="mb-1.5 block text-sm font-semibold text-slate-900">Mật khẩu</label>
+          <label htmlFor="register-password" className="mb-1.5 block text-sm font-semibold text-slate-900">Password</label>
           <span className="relative block">
             <input
               id="register-password"
@@ -132,7 +132,7 @@ export default function RegisterPage() {
             />
             <button
               type="button"
-              aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+              aria-label={showPassword ? "Hide password" : "Show password"}
               aria-controls="register-password register-confirmPassword"
               onClick={() => setShowPassword((current) => !current)}
               className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-md text-slate-600 hover:bg-slate-50 focus-visible:-outline-offset-2"
@@ -148,7 +148,7 @@ export default function RegisterPage() {
         </div>
 
         <div>
-          <label htmlFor="register-confirmPassword" className="mb-1.5 block text-sm font-semibold text-slate-900">Xác nhận mật khẩu</label>
+          <label htmlFor="register-confirmPassword" className="mb-1.5 block text-sm font-semibold text-slate-900">Confirm password</label>
           <input
             id="register-confirmPassword"
             name="confirmPassword"
@@ -173,7 +173,7 @@ export default function RegisterPage() {
             aria-disabled={loading}
             className="puq-button puq-button-primary w-full aria-disabled:cursor-wait aria-disabled:opacity-70"
           >
-            {loading ? "Đang đăng ký..." : "Đăng ký"}
+            {loading ? "Signing up..." : "Sign up"}
           </button>
           <div id="register-error" role="alert">
             {errorMessage && <p className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{errorMessage}</p>}
@@ -182,7 +182,7 @@ export default function RegisterPage() {
       </form>
 
       <p className="mt-6 border-t border-slate-200 pt-4 text-sm leading-6 text-slate-600">
-        Đã có tài khoản? <Link to="/login" className="font-semibold text-teal-800 underline underline-offset-4 hover:text-teal-950">Đăng nhập ngay</Link>
+        Already have an account? <Link to="/login" className="font-semibold text-teal-800 underline underline-offset-4 hover:text-teal-950">Sign in</Link>
       </p>
     </AuthLayout>
   );

@@ -18,7 +18,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
       </main>
 
       <footer className="px-4 pb-6 text-center text-xs leading-5 text-slate-600">
-        © 2024 PUQ Chatbot. Bảo lưu mọi quyền.
+        © 2024 PUQ Chatbot. All rights reserved.
       </footer>
     </div>
   );

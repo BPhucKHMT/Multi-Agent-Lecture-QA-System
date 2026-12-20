@@ -1,21 +1,21 @@
 # pages — Route-Level Screens
 
-`frontend/src/pages/` chứa các màn hình cấp route/page của ứng dụng.
+`frontend/src/pages/` contains route-level screens for the application.
 
 ---
 
-## Vai trò
+## Role
 
-Page chịu trách nhiệm:
+Pages are responsible for:
 
-- bố cục cấp màn hình;
-- gọi store/API ở mức workflow;
-- nối các component lại với nhau;
-- xử lý loading/error cấp trang.
+- screen-level layout;
+- invoking store/API workflows;
+- wiring components together;
+- handling page-level loading and error states.
 
 ---
 
-## Luồng page thường gặp
+## Typical Page Flow
 
 ```txt
 Route
@@ -33,8 +33,8 @@ Store/API update
 
 ---
 
-## Quy ước
+## Conventions
 
-- Không để page phình quá lớn; tách UI nhỏ sang `components/`.
-- Không duplicate API logic giữa nhiều page; đưa vào `lib/api` hoặc store.
-- Page text/empty state/error state viết tiếng Việt.
+- Keep pages focused; extract smaller UI pieces into `components/`.
+- Avoid duplicating API logic across pages; place it in `lib/api` or the store.
+- Write page text, empty states, and error states in English.

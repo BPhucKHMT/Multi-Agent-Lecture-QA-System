@@ -1,7 +1,7 @@
 export const authFieldHints = {
-  username: "Tên người dùng phải có từ 3 đến 50 ký tự, chỉ gồm chữ cái, số và dấu gạch dưới.",
-  email: "Nhập địa chỉ email hợp lệ.",
-  password: "Mật khẩu phải có ít nhất 8 ký tự.",
+  username: "Username must be 3 to 50 characters long and contain only letters, numbers, and underscores.",
+  email: "Enter a valid email address.",
+  password: "Password must be at least 8 characters long.",
 };
 
 type ApiField = keyof typeof authFieldHints;

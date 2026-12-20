@@ -33,15 +33,15 @@ function MessageLoading({ status, compact = false }: { status: string; compact?:
 export default function MessageList({ messages, isLoading = false, streamingStatus }: MessageListProps) {
   if (messages.length === 0) {
     if (isLoading) {
-      return <MessageLoading status={streamingStatus || "Đang tải cuộc hội thoại…"} />;
+      return <MessageLoading status={streamingStatus || "Loading conversation…"} />;
     }
 
     return (
       <div className="mx-auto max-w-sm py-10 text-center sm:py-16">
         <MessagesSquare aria-hidden="true" className="mx-auto mb-4 h-7 w-7 text-teal-800" />
-        <h2 className="text-xl font-bold tracking-tight">Bắt đầu trò chuyện</h2>
+        <h2 className="text-xl font-bold tracking-tight">Start a conversation</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-          Đặt câu hỏi về bài giảng để nhận câu trả lời kèm trích dẫn từ video.
+          Ask a question about a lecture to get answers with video citations.
         </p>
       </div>
     );
@@ -53,7 +53,7 @@ export default function MessageList({ messages, isLoading = false, streamingStat
         if (message.role === "user") {
           return (
             <div key={message.id} className="max-w-[90%] self-end rounded-xl bg-slate-100 px-4 py-3 sm:max-w-[75%]">
-              <span className="sr-only">Bạn</span>
+              <span className="sr-only">You</span>
               <p className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{message.content}</p>
             </div>
           );
@@ -81,7 +81,7 @@ export default function MessageList({ messages, isLoading = false, streamingStat
             </p>
 
             {isWaiting ? (
-              <MessageLoading status={streamingStatus || "Đang tạo câu trả lời…"} compact />
+              <MessageLoading status={streamingStatus || "Generating response…"} compact />
             ) : (
               <>
                 {message.response?.type === "quiz" && message.response.quizzes ? (
@@ -104,7 +104,7 @@ export default function MessageList({ messages, isLoading = false, streamingStat
                     onClick={() => downloadStudyNotes(message.content, notesResponse)}
                   >
                     <Download aria-hidden="true" className="h-4 w-4 shrink-0" />
-                    Tải ghi chú
+                    Download notes
                   </button>
                 )}
               </>

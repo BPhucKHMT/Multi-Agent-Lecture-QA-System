@@ -1,10 +1,10 @@
 # frontend/src — Application Source
 
-`frontend/src/` chứa source code chính của React app.
+`frontend/src/` contains the main source code for the React app.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 src/
@@ -20,7 +20,7 @@ src/
 
 ---
 
-## Luồng render chính
+## Main Render Flow
 
 ```txt
 main.tsx
@@ -31,17 +31,17 @@ Page
   ↓
 Components
   ↓
-API client trong lib/api
+API client in lib/api
   ↓
 FastAPI backend
 ```
 
 ---
 
-## Quy ước
+## Conventions
 
-- Page xử lý layout cấp màn hình.
-- Component xử lý UI nhỏ/tái sử dụng.
-- API call để trong `lib/api`.
-- Type chung để trong `types`.
-- Store dùng cho state cần chia sẻ giữa nhiều component/page.
+- Pages handle screen-level layout.
+- Components handle small, reusable UI pieces.
+- API calls live in `lib/api`.
+- Shared types live in `types`.
+- Store holds state shared across multiple components or pages.
