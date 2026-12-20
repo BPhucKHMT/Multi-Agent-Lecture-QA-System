@@ -57,6 +57,9 @@ frontend/
 │   │   └── utils/
 │   │       ├── citation.ts          # Citation formatting
 │   │       ├── citation.test.ts     # Test citation
+│   │       ├── markdown.ts          # Xử lý Markdown khi xuất ghi chú
+│   │       ├── studyNotes.ts        # Tạo và tải tệp ghi chú
+│   │       ├── studyNotes.test.ts   # Kiểm thử nội dung tệp ghi chú
 │   │       ├── timestamp.ts         # Timestamp formatting
 │   │       └── timestamp.test.ts    # Test timestamp
 │   ├── pages/

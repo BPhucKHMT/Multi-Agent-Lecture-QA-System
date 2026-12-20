@@ -52,5 +52,5 @@ token nếu phiên đã bị đăng xuất hoặc thay đổi.
 ## Quy ước
 
 - Không hardcode logic endpoint trong component nếu có thể gom vào `lib/api`.
-- Utility phải thuần, dễ test.
+- Giữ hàm xử lý dữ liệu thuần và dễ kiểm thử. Tách thao tác tải tệp qua trình duyệt khỏi hàm tạo nội dung.
 - Nếu backend schema đổi, cập nhật cả `src/types/`.

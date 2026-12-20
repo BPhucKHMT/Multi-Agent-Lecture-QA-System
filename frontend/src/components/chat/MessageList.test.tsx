@@ -48,3 +48,34 @@ describe("assistant Markdown", () => {
     expect(html).toMatch(/<pre><code[^>]*>\$5\n<\/code><\/pre>/);
   });
 });
+
+describe("study notes action", () => {
+  const response = {
+    type: "direct" as const,
+    text: "Công thức là $x^2$.",
+    video_url: [], title: [], filename: [], start_timestamp: [], end_timestamp: [], confidence: [],
+  };
+  const answer = { id: "final", role: "assistant" as const, content: response.text, response };
+
+  it("offers a labeled button on a completed answer even while another reply loads", () => {
+    const html = renderToStaticMarkup(<MessageList messages={[
+      answer,
+      { id: "pending", role: "assistant", content: "", isStreaming: true },
+    ]} isLoading />);
+
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*>.*?Tải ghi chú<\/button>/);
+    expect(html.match(/Tải ghi chú/g)).toHaveLength(1);
+  });
+
+  it.each([
+    ["user message", { ...answer, role: "user" as const }],
+    ["stream", { ...answer, isStreaming: true }],
+    ["error", { ...answer, response: { ...response, type: "error" as const } }],
+    ["empty answer", { ...answer, content: " \u200b" }],
+    ["synthetic or typewriter message", { ...answer, response: undefined }],
+  ])("hides the action for a %s", (_, message) => {
+    const html = renderToStaticMarkup(<MessageList messages={[message]} />);
+
+    expect(html).not.toContain("Tải ghi chú");
+  });
+});
