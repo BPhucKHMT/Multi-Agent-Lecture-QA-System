@@ -1,10 +1,10 @@
 # services — Backend Business Logic
 
-`backend/app/services/` chứa logic nghiệp vụ phía backend. Endpoint FastAPI gọi vào service để xử lý request, còn service có thể gọi DB, Redis hoặc AI engine trong `src/`.
+`backend/app/services/` contains backend business logic. FastAPI endpoints call into services to handle requests, while services interact with the DB, Redis, or the AI engine in `src/`.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 services/
@@ -16,44 +16,44 @@ services/
 
 ---
 
-## Chat service
+## Chat Service
 
-`chat.py` là file quan trọng nhất trong service layer.
+`chat.py` is the most important file in the service layer.
 
-Flow chính:
+Main flow:
 
 ```txt
-Tra lượt chat đã lưu trong PostgreSQL
-  ├─ Trùng mã lượt và câu hỏi trong cùng hội thoại → phát lại metadata chứa câu trả lời đã lưu
-  ├─ Trùng mã lượt trong cùng hội thoại nhưng khác câu hỏi → báo lỗi
-  └─ Lượt mới → đọc lịch sử phiên và tra cache theo ngữ cảnh
-                ├─ Hit → stream câu trả lời trong cache
-                └─ Miss → chạy LangGraph và stream tokens/context/status
+Look up saved chat turn in PostgreSQL
+  ├─ Same turn ID and question in the same conversation → replay metadata containing the saved answer
+  ├─ Same turn ID in the same conversation with a different question → return error
+  └─ New turn → load session history and check cache by context
+                ├─ Hit → stream cached answer
+                └─ Miss → run LangGraph and stream tokens/context/status
                 ↓
-                Kiểm tra phản hồi, commit cặp hỏi đáp trong một transaction
+                Validate response, commit Q&A pair in one transaction
                 ↓
-                Áp dụng điều kiện ghi cache cho câu trả lời mới sinh
+                Apply cache write eligibility rules to the newly generated answer
                 ↓
-                Gửi metadata cuối và [DONE]
+                Send final metadata and [DONE]
 ```
 
-Nếu lần thử lại thất bại, service kiểm tra lại PostgreSQL để phát lại câu
-trả lời hợp lệ mà một request song song đã lưu cho cùng lượt.
+If a retry fails, the service rechecks PostgreSQL to replay a valid answer
+that a concurrent request may have saved for the same turn.
 
-Xem [quy tắc cache chat](../core/cache/README.md) để biết cách xác định ngữ cảnh
-và điều kiện ghi, và [hợp đồng SSE](../../README.md#chat-streaming-contract)
-để biết định dạng frame.
+See [chat cache rules](../core/cache/README.md) for context scoping and write
+eligibility, and the [SSE contract](../../README.md#chat-streaming-contract)
+for frame formatting.
 
 ---
 
-## Tóm tắt video
+## Video Summarization
 
-- `summary.py` đối chiếu mã video với tên tệp bỏ phần mở rộng, có phân biệt chữ hoa và chữ thường. Theo thứ tự duyệt thư mục khóa học, API ưu tiên bản cuối cùng tìm thấy trong `processed_transcripts`. Nếu bản đó thiếu hoặc không dùng được, API thử bản đầu tiên tìm thấy trong `transcripts`. Tệp không đọc được, sai mã hóa UTF-8, rỗng hoặc chỉ có các khoảng thời gian dạng chuẩn chưa kèm nội dung đều không dùng được.
-- Mỗi yêu cầu đọc tệp trước khi tra cache. Cùng một lần đọc cung cấp dữ liệu để tính SHA-256 cho khóa cache theo mã video và để tạo prompt. Nếu khôi phục đúng các byte trước đó, API có thể dùng lại bản tóm tắt còn trong cache.
-- Redis giữ bản tóm tắt trong 7 ngày. Khi Redis không trả về bản tóm tắt hợp lệ, service tra cache trong tiến trình. Cache này giữ tối đa 128 mục và khi đầy sẽ loại mục có lần truy cập cuối xa nhất. Lỗi lệnh ghi Redis vẫn cho phép service trả kết quả vừa tạo.
+- `summary.py` matches the video ID against filenames without extensions, case-sensitively. Following the course directory walk order, the API prefers the last match found in `processed_transcripts`. If it is missing or unusable, the API tries the first match found in `transcripts`. Unreadable files, invalid UTF-8, empty files, or files containing only canonical timestamp ranges with no content are unusable.
+- Each request reads the file before checking cache. That same read computes the SHA-256 hash for the video-scoped cache key and builds the prompt. Restoring the exact previous bytes allows the API to reuse a cached summary.
+- Redis caches summaries for 7 days. When Redis does not return a valid summary, the service checks an in-process cache. That cache holds up to 128 entries and evicts the least recently accessed entry when full. Redis write errors still allow the service to return the newly generated result.
 
-## Nguyên tắc
+## Principles
 
-- Endpoint không nên chứa business logic phức tạp.
-- Service được phép biết DB model và integration details.
-- Với chat, không bỏ bước lưu DB kể cả khi cache hit.
+- Endpoints should not contain complex business logic.
+- Services may know DB models and integration details.
+- For chat, never skip DB persistence even on a cache hit.

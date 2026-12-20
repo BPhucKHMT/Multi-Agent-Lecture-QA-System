@@ -1,58 +1,58 @@
 # src — AI/RAG Engine
 
-`src/` chứa lõi AI của PUQ Q&A: LangGraph multi-agent workflow, retrieval pipeline, vectorstore, LLM factory và data ingestion. Backend FastAPI trong `backend/` gọi vào module này để tạo câu trả lời.
+`src/` contains the AI core of PUQ Q&A: the LangGraph multi-agent workflow, retrieval pipeline, vectorstore, LLM factory, and data ingestion. The FastAPI backend in `backend/` calls into this module to generate answers.
 
 ---
 
-## Cấu trúc thư mục chi tiết
+## Directory Structure
 
 ```txt
 src/
 ├── __init__.py
 ├── rag_core/                        # LangGraph workflow, supervisor, agents, tools
 │   ├── __init__.py
-│   ├── lang_graph_rag.py            # Graph chính + supervisor node + routing
-│   ├── state.py                     # State schema dùng trong graph
-│   ├── resource_manager.py          # Prewarm/cache resource nặng (embedding, reranker)
-│   ├── offline_rag.py               # Pipeline truy hồi và sinh câu trả lời Tutor
+│   ├── lang_graph_rag.py            # Main graph + supervisor node + routing
+│   ├── state.py                     # State schema used in the graph
+│   ├── resource_manager.py          # Prewarm/cache heavy resources (embedding, reranker)
+│   ├── offline_rag.py               # Tutor retrieval and answer generation pipeline
 │   ├── utils.py                     # Utilities
 │   ├── agents/
 │   │   ├── __init__.py
-│   │   ├── tutor.py                 # Agent RAG: trả lời từ kiến thức bài giảng + citation
-│   │   ├── coding.py                # Agent lập trình: sinh/chạy/tự sửa code trong sandbox
-│   │   ├── coding_retrieval.py      # Retrieval helper riêng cho coding agent
-│   │   ├── math.py                  # Agent toán: SymPy + LaTeX step-by-step
-│   │   ├── quiz.py                  # Agent quiz: tạo câu hỏi trắc nghiệm
-│   │   └── direct.py                # Agent direct: chào hỏi, câu hỏi tổng quát
+│   │   ├── tutor.py                 # RAG agent: answers from lecture knowledge + citations
+│   │   ├── coding.py                # Coding agent: generates/runs/self-corrects code in sandbox
+│   │   ├── coding_retrieval.py      # Dedicated retrieval helper for coding agent
+│   │   ├── math.py                  # Math agent: SymPy + step-by-step LaTeX
+│   │   ├── quiz.py                  # Quiz agent: generates multiple-choice questions
+│   │   └── direct.py                # Direct agent: greetings, general questions
 │   └── tools/
 │       ├── __init__.py
-│       └── sandbox.py               # Sandbox chạy code an toàn cho coding agent
+│       └── sandbox.py               # Safe code execution sandbox for coding agent
 ├── retrieval/                       # Hybrid search, BM25, reranker, text splitters
 │   ├── __init__.py
-│   ├── hybrid_search.py             # Kết hợp vector search + BM25 keyword search
-│   ├── keyword_search.py            # BM25 keyword search đơn lẻ
+│   ├── hybrid_search.py             # Combines vector search + BM25 keyword search
+│   ├── keyword_search.py            # Standalone BM25 keyword search
 │   ├── reranking.py                 # CrossEncoder reranking (Jina v2)
 │   └── text_splitters/
 │       ├── __init__.py
 │       ├── chunker.py               # Text chunking strategies
-│       └── README.md                # Chi tiết chunking
+│       └── README.md                # Chunking details
 ├── storage/                         # ChromaDB/vectorstore wrapper
 │   ├── __init__.py
-│   ├── vectorstore.py               # Quản lý ChromaDB persistent store
+│   ├── vectorstore.py               # Manages ChromaDB persistent store
 │   └── README.md
-├── generation/                      # LLM factory và model config
+├── generation/                      # LLM factory and model config
 │   ├── __init__.py
-│   ├── llm_model.py                 # Khởi tạo ChatOpenAI, model config
+│   ├── llm_model.py                 # Initializes ChatOpenAI, model config
 │   └── README.md
-├── data_pipeline/                   # Crawl/load/preprocess/chunk dữ liệu bài giảng
+├── data_pipeline/                   # Crawl/load/preprocess/chunk lecture data
 │   ├── __init__.py
-│   ├── combine_content.py           # Combine nội dung từ nhiều nguồn
+│   ├── combine_content.py           # Combines content from multiple sources
 │   ├── README.md
 │   └── data_loader/
 │       ├── __init__.py
 │       ├── coordinator.py           # Pipeline coordinator
 │       ├── file_loader.py           # File loading (PDF, DOCX, etc.)
-│       ├── keyframe_extractor.py    # Trích xuất keyframe từ video
+│       ├── keyframe_extractor.py    # Extracts keyframes from video
 │       ├── llm_utils.py             # LLM utility helpers
 │       ├── ocr_processor.py         # OCR processing (EasyOCR)
 │       ├── pipeline.py              # Main pipeline entry point
@@ -65,7 +65,7 @@ src/
 │       └── artifacts/
 │           └── data_extraction/
 │               └── SceneJSON/       # Scene detection output
-├── shared/                          # Shared config và logging
+├── shared/                          # Shared config and logging
 │   ├── __init__.py
 │   ├── config.py                    # Shared configuration
 │   └── logging.py                   # Shared logging setup
@@ -80,14 +80,14 @@ src/
 
 ---
 
-## Vai trò
+## Role
 
 ```txt
 backend/app/services/chat.py
 ↓
 src.rag_core.lang_graph_rag.workflow
 ↓
-Supervisor route agent
+Supervisor routes to agent
 ↓
 Tutor / Coding / Math / Quiz / Direct
 ↓
@@ -96,56 +96,56 @@ Retrieval + LLM + tools
 
 ---
 
-## Module quan trọng
+## Key Modules
 
-| File/thư mục | Mục đích |
+| File/directory | Purpose |
 |---|---|
-| `rag_core/lang_graph_rag.py` | Định nghĩa LangGraph supervisor workflow |
-| `rag_core/state.py` | State schema dùng trong graph |
-| `rag_core/agents/tutor.py` | Agent RAG kiến thức bài giảng |
-| `rag_core/agents/coding.py` | Agent lập trình + self-correction |
-| `rag_core/agents/math.py` | Agent toán + SymPy + LaTeX |
-| `rag_core/agents/quiz.py` | Agent tạo câu hỏi trắc nghiệm |
-| `rag_core/agents/direct.py` | Agent trả lời trực tiếp |
-| `rag_core/tools/sandbox.py` | Sandbox chạy code an toàn |
-| `rag_core/resource_manager.py` | Prewarm embedding/vector DB/reranker |
-| `retrieval/hybrid_search.py` | Kết hợp vector search và keyword search |
+| `rag_core/lang_graph_rag.py` | Defines the LangGraph supervisor workflow |
+| `rag_core/state.py` | State schema used in the graph |
+| `rag_core/agents/tutor.py` | Lecture knowledge RAG agent |
+| `rag_core/agents/coding.py` | Coding agent + self-correction |
+| `rag_core/agents/math.py` | Math agent + SymPy + LaTeX |
+| `rag_core/agents/quiz.py` | Quiz generation agent |
+| `rag_core/agents/direct.py` | Direct response agent |
+| `rag_core/tools/sandbox.py` | Safe code execution sandbox |
+| `rag_core/resource_manager.py` | Prewarms embedding/vector DB/reranker |
+| `retrieval/hybrid_search.py` | Combines vector search and keyword search |
 | `retrieval/reranking.py` | CrossEncoder reranking |
 | `retrieval/text_splitters/chunker.py` | Text chunking strategies |
-| `storage/vectorstore.py` | Quản lý ChromaDB persistent store |
-| `generation/llm_model.py` | Khởi tạo ChatOpenAI |
-| `data_pipeline/` | Tạo dữ liệu cho RAG từ transcript/video |
+| `storage/vectorstore.py` | Manages ChromaDB persistent store |
+| `generation/llm_model.py` | Initializes ChatOpenAI |
+| `data_pipeline/` | Builds RAG data from transcripts/videos |
 | `shared/config.py` | Shared configuration |
 | `shared/logging.py` | Shared logging setup |
 
 ---
 
-## Agent workflow
+## Agent Workflow
 
 ```txt
 User message
 ↓
 Supervisor
-├─ Tutor: RAG kiến thức bài giảng
-├─ Coding: hỗ trợ lập trình, sandbox/self-correction
-├─ Math: SymPy + diễn giải LaTeX
-├─ Quiz: tạo câu hỏi kiểm tra
-└─ Direct: chào hỏi/câu hỏi tổng quát
+├─ Tutor: lecture knowledge RAG
+├─ Coding: programming help, sandbox/self-correction
+├─ Math: SymPy + LaTeX explanation
+├─ Quiz: generates practice questions
+└─ Direct: greetings/general questions
 ```
 
 ---
 
-## Chạy/kiểm tra nhanh
+## Quick Run / Check
 
-Cài dependencies từ root:
+Install dependencies from the repository root:
 
 ```powershell
 pip install -r requirements.txt
 ```
 
-Xem [hướng dẫn chạy data pipeline và cập nhật transcript](data_pipeline/README.md).
+See the [data pipeline and transcript refresh guide](data_pipeline/README.md).
 
-Compile nhanh module AI:
+Quick compile check for the AI module:
 
 ```powershell
 python -m compileall src
@@ -153,25 +153,24 @@ python -m compileall src
 
 ---
 
-## Runtime data
+## Runtime Data
 
-`src/` không nên lưu runtime data lớn. Dữ liệu được lưu ở root `artifacts/`:
+`src/` should not store large runtime data. Data is stored under root `artifacts/`:
 
 ```txt
 artifacts/
 ├── data/          # Transcript/raw/processed content
 ├── chunks/        # Cached chunks
 ├── database_semantic/  # ChromaDB persistent vector database
-└── videos/        # Metadata + thumbnails video
+└── videos/        # Video metadata + thumbnails
 ```
 
 ---
 
-## Quy ước khi sửa `src/`
+## Conventions When Modifying `src/`
 
-- Prompt và câu trả lời ưu tiên tiếng Việt.
-- Comments/docstrings viết tiếng Việt.
-- Không thay đổi `rag_core/state.py` nếu chưa kiểm tra toàn bộ workflow.
-- Nếu sửa retrieval, kiểm tra citation và response streaming ở backend/frontend.
-- Nếu sửa data pipeline, đảm bảo `artifacts/` và ChromaDB vẫn tương thích.
-- Không đưa file backup (`.bak`, `.bak.*`), metadata hệ điều hành hoặc log cài đặt vào source control.
+- Keep prompts aligned with the target language and existing repository contracts.
+- Do not modify `rag_core/state.py` without checking the entire workflow.
+- If modifying retrieval, verify citations and streaming responses in backend/frontend.
+- If modifying the data pipeline, ensure `artifacts/` and ChromaDB remain compatible.
+- Do not commit backup files (`.bak`, `.bak.*`), OS metadata, or installation logs.

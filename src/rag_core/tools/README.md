@@ -1,16 +1,16 @@
 # tools — Agent Tools
 
-`src/rag_core/tools/` chứa công cụ mà các agent có thể gọi trong workflow.
+`src/rag_core/tools/` contains tools that agents can invoke inside the workflow.
 
 ---
 
-## Cấu trúc
+## Structure
 
 ```txt
 tools/
-└── sandbox.py  # Từ chối thực thi mã Python do mô hình sinh
+└── sandbox.py  # Denies execution of model-generated Python code
 ```
 
 ---
 
-Coding và Math gọi chung `execute_python_code`. Hàm từ chối thực thi vì dịch vụ chưa có môi trường cách ly riêng. Coding trả mã Python và thông báo chưa kiểm chứng. Math trả lời giải cùng trạng thái kiểm chứng `warning`.
+Coding and Math share `execute_python_code`. The function refuses execution because the service does not provide an isolated sandbox yet. Coding returns Python code along with an unverified notice. Math returns the solution along with verification status `warning`.

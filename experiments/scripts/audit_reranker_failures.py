@@ -115,7 +115,7 @@ def write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Xuất các query mà reranker làm first relevant rank tệ hơn baseline.")
+    parser = argparse.ArgumentParser(description="Export queries where the reranker worsens the first relevant rank versus baseline.")
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--reranked", type=Path, required=True)
     parser.add_argument("--qrels", type=Path, required=True)

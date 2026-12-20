@@ -1,10 +1,8 @@
 # RAG QABot — Multi-Agent Lecture QA System
 
-[Tiếng Việt](README_VI.md)
-
 PUQ Q&A is a lecture question-answering system for UIT students. It combines **Retrieval-Augmented Generation (RAG)**, a **LangGraph Multi-Agent Supervisor**, a FastAPI backend, a React frontend, PostgreSQL, and Redis semantic caching.
 
-The goal is to let users ask questions about lecture/video content, receive Vietnamese answers with citations, or switch to specialized tasks such as math solving, coding support, and quiz generation.
+The goal is to let users ask questions about lecture/video content, receive cited answers, or switch to specialized tasks such as math solving, coding support, and quiz generation. The underlying CS431 lecture video and transcript corpus (`experiments/data/`) remains in its original Vietnamese for reproducibility.
 
 ## Demo Preview
 
@@ -146,7 +144,7 @@ docker compose --profile pipeline-gpu run --rm pipeline-gpu
 
 The pipeline image contains heavy OCR/Whisper/video dependencies and is separated from the API deployment image.
 
-For existing corpora, follow the [transcript refresh and API cutover guide](src/data_pipeline/README.md#3-làm-mới-transcript-đã-index).
+For existing corpora, follow the [transcript refresh and API cutover guide](src/data_pipeline/README.md#3-refresh-indexed-transcripts).
 
 ### 5. Run Python tests in a local virtual environment
 
@@ -264,14 +262,14 @@ Create a test account at `/register`. Never commit credentials to this repositor
 
 ## Key Features
 
-- **Vietnamese RAG chat**: answer questions from lecture transcripts. Streamed replies appear as text arrives. Replies sent in one piece appear in full as soon as they arrive. If a reply is interrupted, select **Thử lại** in the error banner to retry the same question in the current conversation.
+- **RAG chat**: answer questions from lecture transcripts. Streamed replies appear as text arrives. Replies sent in one piece appear in full as soon as they arrive. If a reply is interrupted, select **Retry** in the error banner to retry the same question in the current conversation.
 - **Video citations**: return source links/timestamps when relevant context is found.
 - **Multi-Agent Supervisor**: routes requests to tutor, coding, math, quiz, or direct agents.
 - **Math Agent**: uses SymPy for calculation and explains results with LaTeX.
 - **Coding Agent**: generates, executes, and self-corrects code in a sandbox when appropriate.
-- **Lecture quizzes**: practice questions generated from learning content. If you miss any scored questions, select **Làm lại câu sai** in the completed quiz results to retry just those questions. The quiz keeps your other responses and updates the score after you answer the reopened questions. Only choice questions whose answer key matches a selectable option count toward the score. Select **Làm lại** to restart the whole quiz.
-- **Study notes**. In Chatspace, select **Tải ghi chú** below a successful, completed chatbot reply with visible text to download that reply as `ghi-chu-puq.md`. Quiz exports contain the original Markdown, including its existing links. Other exports keep the original Markdown and add a references section when the reply cites a lecture with a valid URL that explicitly starts with `http://` or `https://`. The references include start timestamps when available. Math exports also include the goal, solution steps, and verification details when available.
-- **Summary Hub**: search and browse lecture videos, then select one to summarize. On narrow or short screens, scroll the page to reach the catalog’s pagination controls. After selecting a lecture, use **Đến video đang chọn** to jump to its summary controls. After updating a transcript, request the summary again to see the updated version.
+- **Lecture quizzes**: practice questions generated from learning content. If you miss any scored questions, select **Retry wrong answers** in the completed quiz results to retry just those questions. The quiz keeps your other responses and updates the score after you answer the reopened questions. Only choice questions whose answer key matches a selectable option count toward the score. Select **Retry** to restart the whole quiz.
+- **Study notes**. In Chatspace, select **Download notes** below a successful, completed chatbot reply with visible text to download that reply as `ghi-chu-puq.md`. Quiz exports contain the original Markdown, including its existing links. Other exports keep the original Markdown and add a references section when the reply cites a lecture with a valid URL that explicitly starts with `http://` or `https://`. The references include start timestamps when available. Math exports also include the goal, solution steps, and verification details when available.
+- **Summary Hub**: search and browse lecture videos, then select one to summarize. On narrow or short screens, scroll the page to reach the catalog’s pagination controls. After selecting a lecture, use **Jump to selected video** to jump to its summary controls. After updating a transcript, request the summary again to see the updated version.
 - **Auth + History**: login, sessions, and chat history stored in PostgreSQL.
 - **Redis semantic cache**: exact/semantic response caching to reduce latency and token usage.
 
@@ -353,7 +351,7 @@ Copy `.env.example` to `.env`, then fill in real values.
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
-| `JWT_SECRET` | [JWT signing key requirements](backend/README.md#chạy-backend) |
+| `JWT_SECRET` | [JWT signing key requirements](backend/README.md#run-the-backend) |
 | `myAPIKey` | OpenAI API key for LLM/embedding |
 | `OPENAI_MODEL` | Main chat model |
 | `REDIS_URL` | Redis Stack URL, default `redis://localhost:6379/0` |
@@ -449,7 +447,7 @@ python -m compileall backend/app src
 ## Operational Notes
 
 - PostgreSQL is the **source of truth** for users, sessions, and chat history.
-- [Chat cache recovery and Redis permissions](backend/app/core/cache/README.md#vòng-đời-và-quyền-redis).
+- [Chat cache recovery and Redis permissions](backend/app/core/cache/README.md#lifecycle-and-redis-permissions).
 - See [how the backend uses Redis](backend/app/db/README.md#redis).
 - `artifacts/` stores large runtime data and is usually not fully committed.
 - [Backend startup and prewarm](backend/README.md#prewarm).

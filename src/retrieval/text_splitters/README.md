@@ -2,51 +2,50 @@
 
 ## Overview
 
-Chọn strategy qua `pipeline.chunk_strategy` trong `config.yaml`. Cấu hình mặc định của dự án dùng `timestamp_150_50`.
+Select the strategy via `pipeline.chunk_strategy` in `config.yaml`. The default project configuration uses `timestamp_150_50`.
 
 ## Available Strategies
 
 | Strategy | Description | Use Case |
 |----------|-------------|----------|
-| `recursive` | Chia đệ quy theo dấu phân cách, giữ vị trí trong transcript (700 ký tự, overlap 100) | Baseline, nhanh, không cần API |
-| `timestamp_150_50` | Sliding window 150 giây, overlap 50 giây | Lecture QA, ổn định theo thời gian |
-| `timestamp_90_30` | Sliding window 90 giây, overlap 30 giây | Các khóa học ngắn, query cục bộ |
-| `semantic` | Semantic boundary detection dựa trên embedding | Khi cần chunk theo ngữ nghĩa |
+| `recursive` | Recursive splitting by separators while preserving transcript positions (700 chars, 100 overlap) | Baseline, fast, no API required |
+| `timestamp_150_50` | 150-second sliding window, 50-second overlap | Lecture QA, temporally stable |
+| `timestamp_90_30` | 90-second sliding window, 30-second overlap | Short courses, localized queries |
+| `semantic` | Embedding-based semantic boundary detection | When semantic chunking is needed |
 
 ## Output
 
-Mỗi strategy ghi `artifacts/chunks/<playlist>/chunks_<strategy>.json`. Có thể đổi thư mục gốc bằng `PUQ_CHUNKS_DIR`.
+Each strategy writes `artifacts/chunks/<playlist>/chunks_<strategy>.json`. Override the root directory via `PUQ_CHUNKS_DIR`.
 
-Xem [hướng dẫn làm mới transcript](../../data_pipeline/README.md#3-làm-mới-transcript-đã-index) để biết cách pipeline chọn và xác minh artifact khi tái sử dụng chunk.
+See the [transcript refresh guide](../../data_pipeline/README.md#3-refresh-indexed-transcripts) for how the pipeline selects and verifies artifacts when reusing chunks.
 
-### Metadata fields
+### Metadata Fields
 
 - **Common**: `playlist`, `video_url`, `filename`, `title`, `chunk_id`, `start_timestamp`, `end_timestamp`
 - **Recursive**: `chunk_strategy="recursive"`
 - **Timestamp**: `chunk_strategy="timestamp_150_50"`, `window_seconds`, `overlap_seconds`, `start_seconds`, `end_seconds`
 
-## Running Pipeline
+## Running the Pipeline
 
 ```bash
 # Run chunking
 python -m src.data_pipeline.data_loader.file_loader
 
-# Hoặc chạy full pipeline
+# Or run the full pipeline
 python -m src.data_pipeline.data_loader.pipeline
 ```
 
-Lệnh chunk riêng không ghi đè artifact đã được pipeline quản lý. Dùng lệnh pipeline để cập nhật
-artifact đó hoặc đặt `PUQ_CHUNKS_DIR` sang thư mục khác để xuất chunks riêng.
+The standalone chunking command does not overwrite artifacts managed by the pipeline. Use the pipeline command to update those artifacts, or set `PUQ_CHUNKS_DIR` to another directory to export chunks separately.
 
 ## Development
 
-Thêm strategy mới:
+To add a new strategy:
 
-1. Tạo class mới kế thừa `BaseChunker` trong `src/retrieval/text_splitters/chunker.py`
-2. Implement method `chunk(self, documents, output_dir) -> List[dict]`
-3. Thêm logic trong `TranscriptChunker.__init__()` để xử lý strategy mới
-4. Bổ sung kiểm thử đường đi từ transcript đến chunk trong [test_pipeline_chunk_paths.py](../../../tests/data_pipeline/data_loader/test_pipeline_chunk_paths.py)
+1. Create a new class inheriting `BaseChunker` in `src/retrieval/text_splitters/chunker.py`
+2. Implement `chunk(self, documents, output_dir) -> List[dict]`
+3. Add logic in `TranscriptChunker.__init__()` to handle the new strategy
+4. Add transcript-to-chunk tests in [test_pipeline_chunk_paths.py](../../../tests/data_pipeline/data_loader/test_pipeline_chunk_paths.py)
 
 ## Notes
 
-- Nếu strategy không tồn tại, hệ thống sẽ fallback về `recursive` và in warning.
+- If the strategy does not exist, the system falls back to `recursive` and logs a warning.

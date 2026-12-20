@@ -93,9 +93,9 @@ def select_candidate_records(
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     if offset < 0:
-        raise ValueError("offset phải lớn hơn hoặc bằng 0")
+        raise ValueError("offset must be greater than or equal to 0")
     if limit is not None and limit < 1:
-        raise ValueError("limit phải lớn hơn 0")
+        raise ValueError("limit must be greater than 0")
 
     selected = []
     source_positions: dict[str, int] = {}
@@ -124,7 +124,7 @@ def ensure_required_runs_completed(rows: list[dict[str, Any]]) -> None:
         f"{row.get('skip_reason', row.get('status', 'unknown'))}"
         for row in failed
     )
-    raise RuntimeError(f"Reranker benchmark không hoàn tất: {details}")
+    raise RuntimeError(f"Reranker benchmark did not complete: {details}")
 
 
 def load_strategy_qrels(config: dict[str, Any], chunks: list[dict[str, Any]]) -> dict[str, Any]:

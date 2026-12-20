@@ -1,10 +1,12 @@
 # experiments — Benchmark & Evaluation
 
-`experiments/` chứa toàn bộ pipeline benchmark, evaluation và fine-tuning cho retrieval pipeline của PUQ Q&A. Mục tiêu: chọn cấu hình chunking + embedding + reranker tối ưu cho RAG lecture QA tiếng Việt.
+`experiments/` contains the benchmark, evaluation, and fine-tuning pipeline for the PUQ Q&A retrieval stack. The goal is to select the optimal chunking + embedding + reranker configuration for lecture QA.
+
+> **Note on historical corpus and run data:** `experiments/data/` and `experiments/runs/` retain the original Vietnamese CS431 (and related UIT course) lecture transcripts, ground-truth questions, and historical benchmark outputs for reproducibility.
 
 ---
 
-## Cấu trúc thư mục chi tiết
+## Directory Structure
 
 ```txt
 experiments/
@@ -58,14 +60,14 @@ experiments/
 │       └── timestamp_150_50_bge_m3_ft_v3.yaml
 ├── docs/
 │   ├── data/
-│   │   └── groundtruth.md          # Hướng dẫn tạo ground truth dataset (350 câu hỏi)
+│   │   └── groundtruth.md          # Guide for building the ground-truth dataset (350 questions)
 │   └── evaluation/
 │       ├── end_to_end_retrieval.md # 22-config retrieval benchmark (MAIN)
-│       ├── embedding.md            # So sánh 7 embedding models
-│       ├── reranker.md             # So sánh 6 reranker models
+│       ├── embedding.md            # Comparison of 7 embedding models
+│       ├── reranker.md             # Comparison of 6 reranker models
 │       ├── qa_metrics.md           # QA quality: BERTScore + RAGAS
 │       └── bge_m3_loss_curve.png   # Training loss curve
-├── indexes/                        # ChromaDB indexes đã build (gitignored)
+├── indexes/                        # Built ChromaDB indexes (gitignored)
 ├── runs/
 │   ├── e2e_reranked/               # End-to-end retrieval + rerank results
 │   ├── e2e_retrieval/              # Retrieval-only results
@@ -87,26 +89,26 @@ experiments/
 │   ├── benchmark_hybrid_retrieval.py    # Run hybrid search benchmark
 │   ├── benchmark_qa_metrics.py          # Run QA quality (BERTScore + RAGAS)
 │   ├── benchmark_rerankers.py           # Run reranker benchmark
-│   ├── build_index.py                   # Build ChromaDB index từ config
+│   ├── build_index.py                   # Build ChromaDB index from config
 │   ├── build_manifests.py               # Build chunk manifests
-│   ├── embedding_factory.py             # Factory cho embedding models
+│   ├── embedding_factory.py             # Factory for embedding models
 │   ├── finetune_embedding.py            # Fine-tune embedding model
 │   ├── finetune_reranker.py             # Fine-tune reranker model
 │   ├── generate_parent_child_chunks.py  # Generate parent-child chunks
-│   ├── generate_qrels.py                # Generate qrels từ ground truth
+│   ├── generate_qrels.py                # Generate qrels from ground truth
 │   ├── generate_semantic_chunks.py      # Generate semantic chunks
-│   ├── generate_synthetic_queries.py    # Generate synthetic queries cho GT
+│   ├── generate_synthetic_queries.py    # Generate synthetic queries for GT
 │   ├── generate_timestamp_90_30_chunks.py # Generate timestamp 90_30 chunks
 │   ├── prepare_chunk_strategy.py        # Prepare chunk strategy config
-│   ├── normalize_groundtruth.py         # Normalize ground truth JSONL
-│   ├── train_splits.py                  # Train/test split cho fine-tune
-│   ├── augment_queries.py               # Augment queries cho fine-tune
+│   ├── normalize_groundtruth.py         # Normalize ground-truth JSONL
+│   ├── train_splits.py                  # Train/test split for fine-tuning
+│   ├── augment_queries.py               # Augment queries for fine-tuning
 │   ├── audit_reranker_failures.py       # Audit reranker failures
 │   ├── audit_synthetic_queries.py       # Audit synthetic query quality
 │   ├── estimate_openai_embedding_cost.py # Estimate OpenAI embedding cost
 │   ├── estimate_semantic_chunking_openai_cost.py # Estimate semantic chunking cost
-│   ├── mine_hard_negatives.py           # Mine hard negatives cho fine-tune
-│   └── create_semantic_qrels.py         # Create qrels cho semantic chunks
+│   ├── mine_hard_negatives.py           # Mine hard negatives for fine-tuning
+│   └── create_semantic_qrels.py         # Create qrels for semantic chunks
 ├── src/
 │   ├── __init__.py
 │   ├── time_utils.py
@@ -140,21 +142,21 @@ experiments/
 │   ├── test_qa_metrics.py
 │   ├── test_qrels_overlap.py
 │   └── test_reranker_benchmark.py
-└── scratch/                         # Thử nghiệm nhanh, throwaway
+└── scratch/                         # Quick throwaway experiments
 ```
 
 ---
 
-## Cài đặt
+## Installation
 
 ```powershell
 pip install -r requirements.txt
-pip install -r requirements.pipeline.txt   # nếu cần fine-tune
+pip install -r requirements.pipeline.txt   # if fine-tuning is needed
 ```
 
 ---
 
-## Benchmark nhanh
+## Quick Benchmarks
 
 ### 1. Build ChromaDB index
 
@@ -162,13 +164,13 @@ pip install -r requirements.pipeline.txt   # nếu cần fine-tune
 python experiments/scripts/build_index.py --config experiments/configs/index/<config>.yaml
 ```
 
-Ví dụ:
+Example:
 
 ```powershell
 python experiments/scripts/build_index.py --config experiments/configs/index/timestamp_150_50_bge_m3_ft_v3.yaml
 ```
 
-### 2. Chạy end-to-end retrieval benchmark
+### 2. Run end-to-end retrieval benchmark
 
 ```powershell
 python experiments/scripts/benchmark_end_to_end_retrieval.py
@@ -176,19 +178,19 @@ python experiments/scripts/benchmark_end_to_end_retrieval.py
 
 Output: `experiments/runs/e2e_reranked/<timestamp>/`
 
-### 3. Chạy embedding benchmark
+### 3. Run embedding benchmark
 
 ```powershell
 python experiments/scripts/benchmark_embeddings.py --config experiments/configs/embedding/<config>.yaml
 ```
 
-### 4. Chạy reranker benchmark
+### 4. Run reranker benchmark
 
 ```powershell
 python experiments/scripts/benchmark_rerankers.py
 ```
 
-### 5. Chạy QA quality benchmark (BERTScore + RAGAS)
+### 5. Run QA quality benchmark (BERTScore + RAGAS)
 
 ```powershell
 python experiments/scripts/benchmark_qa_metrics.py
@@ -198,7 +200,7 @@ Output: `experiments/runs/qa_metrics/`
 
 ---
 
-## Kết quả benchmark chính
+## Key Benchmark Results
 
 ### Winner: C21 — Hybrid + Timestamp 150_50 Raw + BGE-M3 FT v3 + Jina Reranker
 
@@ -210,16 +212,16 @@ Output: `experiments/runs/qa_metrics/`
 | MRR@10 | **0.8085** | 0.7471 |
 | NDCG@10 | **0.6092** | 0.5205 |
 
-Chi tiết đầy đủ 22 configs: [docs/evaluation/end_to_end_retrieval.md](docs/evaluation/end_to_end_retrieval.md)
+Full 22-config details: [docs/evaluation/end_to_end_retrieval.md](docs/evaluation/end_to_end_retrieval.md)
 
 ---
 
-## Ground truth dataset
+## Ground-Truth Dataset
 
-Tạo ground truth 350 câu hỏi cho evaluation:
+Create the 350-question ground-truth dataset for evaluation:
 
 ```powershell
-# Xem hướng dẫn
+# View guide
 cat experiments/docs/data/groundtruth.md
 
 # Generate synthetic queries
@@ -228,19 +230,19 @@ python experiments/scripts/generate_synthetic_queries.py --config <config>.yaml
 # Normalize ground truth
 python experiments/scripts/normalize_groundtruth.py --input <raw.jsonl> --output <normalized.jsonl>
 
-# Generate qrels từ ground truth
+# Generate qrels from ground truth
 python experiments/scripts/generate_qrels.py --config <config>.yaml
 ```
 
 ---
 
-## Fine-tuning
+## Fine-Tuning
 
-### Fine-tune embedding model (BGE-M3)
+### Fine-tune the embedding model (BGE-M3)
 
-Pipeline: synthetic query generation → hard negative mining → train/val split → contrastive fine-tuning.
+Pipeline: synthetic query generation -> hard negative mining -> train/val split -> contrastive fine-tuning.
 
-**Bước 1 — Tạo synthetic queries**:
+**Step 1 — Generate synthetic queries**:
 
 ```powershell
 python experiments/scripts/generate_synthetic_queries.py --workers 8
@@ -248,21 +250,21 @@ python experiments/scripts/generate_synthetic_queries.py --workers 8
 
 Output: `experiments/data/finetune/synthetic_queries.jsonl`
 
-**Bước 2 — Augment queries** (paraphrase):
+**Step 2 — Augment queries** (paraphrase):
 
 ```powershell
 python experiments/scripts/augment_queries.py --workers 4
 ```
 
-**Bước 3 — Train/val split**:
+**Step 3 — Train/val split**:
 
 ```powershell
 python experiments/scripts/train_splits.py
 ```
 
-Output: `train_queries.jsonl` (25,194 mẫu) + `val_queries.jsonl` (1,338 mẫu)
+Output: `train_queries.jsonl` (25,194 samples) + `val_queries.jsonl` (1,338 samples)
 
-**Bước 4 — Mine hard negatives** (Agent 3: cosine similarity top-5):
+**Step 4 — Mine hard negatives** (Agent 3: cosine similarity top-5):
 
 ```powershell
 python experiments/scripts/mine_hard_negatives.py --batch-size 128
@@ -270,7 +272,7 @@ python experiments/scripts/mine_hard_negatives.py --batch-size 128
 
 Output: `train_hard_negatives.jsonl` + `val_hard_negatives.jsonl`
 
-**Bước 5 — Fine-tune** (CLI args, không dùng config YAML):
+**Step 5 — Fine-tune** (CLI args, no YAML config):
 
 ```powershell
 python experiments/scripts/finetune_embedding.py `
@@ -286,7 +288,7 @@ python experiments/scripts/finetune_embedding.py `
 
 Output: `experiments/runs/finetune/embedding/<timestamp>/`
 
-Chi tiết đầy đủ: [docs/data_finetune/finetune_embedding.md](docs/data_finetune/finetune_embedding.md)
+Full details: [docs/data_finetune/finetune_embedding.md](docs/data_finetune/finetune_embedding.md)
 
 ### Fine-tune reranker
 
@@ -298,7 +300,7 @@ Output: `experiments/runs/finetune/reranker/<timestamp>/`
 
 ---
 
-## Unit tests
+## Unit Tests
 
 ```powershell
 python -m pytest experiments/tests/
@@ -306,12 +308,12 @@ python -m pytest experiments/tests/
 
 ---
 
-## Liên kết tài liệu
+## Documentation Links
 
-| Document | Nội dung |
+| Document | Contents |
 |---|---|
 | [docs/evaluation/end_to_end_retrieval.md](docs/evaluation/end_to_end_retrieval.md) | 22-config retrieval benchmark, winner analysis |
-| [docs/evaluation/embedding.md](docs/evaluation/embedding.md) | So sánh 7 embedding models |
-| [docs/evaluation/reranker.md](docs/evaluation/reranker.md) | So sánh 6 reranker models |
+| [docs/evaluation/embedding.md](docs/evaluation/embedding.md) | Comparison of 7 embedding models |
+| [docs/evaluation/reranker.md](docs/evaluation/reranker.md) | Comparison of 6 reranker models |
 | [docs/evaluation/qa_metrics.md](docs/evaluation/qa_metrics.md) | QA quality: BERTScore + RAGAS |
-| [docs/data/groundtruth.md](docs/data/groundtruth.md) | Hướng dẫn tạo ground truth dataset |
+| [docs/data/groundtruth.md](docs/data/groundtruth.md) | Guide for building the ground-truth dataset |

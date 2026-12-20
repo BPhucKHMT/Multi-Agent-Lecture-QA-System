@@ -29,7 +29,7 @@ def build_config(
         unknown = set(pool_sizes) - configured
         if unknown:
             raise ValueError(
-                f"Candidate pools không có trong config: {sorted(unknown)}"
+                f"Candidate pools not found in config: {sorted(unknown)}"
             )
         for lane in config["lanes"].values():
             lane["candidate_pool_sizes"] = [

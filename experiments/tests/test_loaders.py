@@ -11,7 +11,7 @@ def write_chunk_file(path: Path, video_id: str = "video_a") -> None:
         json.dumps(
             [
                 {
-                    "page_content": "Nội dung chunk",
+                    "page_content": "Chunk content",
                     "metadata": {
                         "filename": video_id,
                         "video_url": "https://youtu.be/a",
@@ -36,7 +36,7 @@ def test_load_chunks_reads_recursive_chunk_files(tmp_path: Path):
     assert chunks == [
         {
             "doc_id": "video_a_10_40",
-            "text": "Nội dung chunk",
+            "text": "Chunk content",
             "metadata": {
                 "filename": "video_a",
                 "video_url": "https://youtu.be/a",

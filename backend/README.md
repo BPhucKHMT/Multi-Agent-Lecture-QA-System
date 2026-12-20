@@ -1,10 +1,10 @@
 # backend — FastAPI Service
 
-`backend/` là FastAPI service chính của PUQ Q&A: auth, chat streaming, video management, PostgreSQL persistence, Redis semantic cache. Service này gọi vào `src/rag_core` để tạo câu trả lời AI.
+`backend/` is the main FastAPI service for PUQ Q&A: auth, chat streaming, video management, PostgreSQL persistence, and Redis semantic caching. This service calls into `src/rag_core` to generate AI answers.
 
 ---
 
-## Cấu trúc thư mục chi tiết
+## Directory Structure
 
 ```txt
 backend/
@@ -47,7 +47,7 @@ backend/
 │   ├── db/
 │   │   ├── __init__.py
 │   │   ├── README.md
-│   │   ├── session.py        # SQLAlchemy DB session đồng bộ
+│   │   ├── session.py        # Synchronous SQLAlchemy DB session
 │   │   └── redis.py          # Redis client
 │   ├── models/
 │   │   ├── __init__.py
@@ -69,7 +69,7 @@ backend/
 
 ---
 
-## Dependencies chính
+## Key Dependencies
 
 - FastAPI 0.115.0 + uvicorn
 - SQLAlchemy 2.0 + psycopg2 + Alembic (PostgreSQL)
@@ -80,83 +80,86 @@ backend/
 
 ---
 
-## API endpoints
+## API Endpoints
 
-| Endpoint | Mô tả |
+| Endpoint | Description |
 |---|---|
-| `POST /api/v1/auth/register` | Trả `201 Created` khi tạo tài khoản. Trả `409 Conflict` nếu email hoặc tên đăng nhập đã được sử dụng, kể cả khi yêu cầu đăng ký gửi đồng thời. Trường `detail` cho biết trường bị trùng. |
-| `POST /api/v1/auth/login` | Đăng nhập, nhận access + refresh token |
-| `POST /api/v1/auth/refresh` | Làm mới access token |
-| `POST /api/v1/auth/logout` | Đăng xuất |
-| `POST /api/v1/chat/stream` | Stream phản hồi chat qua SSE |
-| `GET /api/v1/chat/history` | Đọc lịch sử của một hội thoại |
-| `GET /api/v1/chat/sessions` | Liệt kê hội thoại theo hoạt động gần nhất |
-| `DELETE /api/v1/chat/sessions/{session_id}` | Xóa toàn bộ tin nhắn của hội thoại thuộc người dùng hiện tại |
-| `GET /api/v1/videos` | Danh sách video bài giảng |
-| `POST /api/v1/videos/summary` | Tóm tắt video bài giảng. Xem hợp đồng API tại `/docs`. |
+| `POST /api/v1/auth/register` | Returns `201 Created` when an account is created. Returns `409 Conflict` if the email or username is already in use, including under concurrent registration requests. The `detail` field identifies the duplicate field. |
+| `POST /api/v1/auth/login` | Sign in and receive access + refresh tokens |
+| `POST /api/v1/auth/refresh` | Refresh access token |
+| `POST /api/v1/auth/logout` | Sign out |
+| `POST /api/v1/chat/stream` | Stream chat responses over SSE |
+| `GET /api/v1/chat/history` | Read message history for a conversation |
+| `GET /api/v1/chat/sessions` | List conversations by most recent activity |
+| `DELETE /api/v1/chat/sessions/{session_id}` | Delete all messages in a conversation owned by the current user |
+| `GET /api/v1/videos` | List lecture videos |
+| `POST /api/v1/videos/summary` | Summarize a lecture video. See the API contract at `/docs`. |
 
 ---
 
-## Chat streaming contract
+## Chat Streaming Contract
 
-Để thử lại an toàn, gửi cùng `conversation_id`, `user_message` và `turn_id`.
-Khi gửi `turn_id`, request phải có `conversation_id`. Client cũ có thể
-bỏ `turn_id`. Nếu cũng bỏ `conversation_id`, server tạo mã hội thoại mới. Xem
-[ChatRequest](app/schemas/api.py) và [luồng xử lý chat](app/services/README.md#chat-service).
+For safe retries, send the same `conversation_id`, `user_message`, and `turn_id`.
+When sending `turn_id`, the request must include `conversation_id`. Older clients
+may omit `turn_id`. If `conversation_id` is also omitted, the server generates a
+new conversation ID. See [ChatRequest](app/schemas/api.py) and
+[chat service flow](app/services/README.md#chat-service).
 
-Mỗi frame SSE có dòng `data:` và kết thúc bằng một dòng trống. Các frame
-`status`, `token` và `context` có thể xen kẽ. Một luồng thành công có đúng
-một frame `metadata` hợp lệ theo sau bởi `data: [DONE]`.
+Each SSE frame starts with `data:` and ends with a blank line. `status`,
+`token`, and `context` frames may interleave. A successful stream contains
+exactly one valid `metadata` frame followed by `data: [DONE]`.
 
 ```text
-data: {"type":"metadata","conversation_id":"...","response":{"type":"direct","text":"Chào bạn!"}}
+data: {"type":"metadata","conversation_id":"...","response":{"type":"direct","text":"Hello!"}}
 
 data: [DONE]
 
 ```
 
-Khi xử lý thất bại, backend gửi frame JSON `{"type":"error","content":"..."}`
-rồi gửi `[DONE]`. Nếu luồng kết thúc trước khi nhận đủ metadata hợp lệ và
-`[DONE]`, client coi lượt chat là thất bại.
+When processing fails, the backend emits a JSON frame `{"type":"error","content":"..."}`
+followed by `[DONE]`. If the stream ends before receiving both valid metadata
+and `[DONE]`, the client treats the turn as failed.
 
-`GET /api/v1/chat/history?session_id=...` trả tối đa 50 tin nhắn mới nhất của
-hội thoại thuộc người dùng hiện tại theo thứ tự đọc. Nếu bỏ `session_id`,
-API chọn hội thoại có hoạt động gần nhất. Response tuân theo
-[ChatHistoryEntry](app/schemas/api.py).
+`GET /api/v1/chat/history?session_id=...` returns up to the 50 most recent
+messages in the current user's conversation in reading order. If `session_id`
+is omitted, the API selects the most recently active conversation. Responses
+follow [ChatHistoryEntry](app/schemas/api.py).
 
-`GET /api/v1/chat/sessions` trả tối đa 20 hội thoại theo hoạt động gần nhất.
-Tiêu đề và `created_at` lấy từ tin nhắn đầu tiên của mỗi hội thoại.
+`GET /api/v1/chat/sessions` returns up to 20 conversations ordered by most
+recent activity. Title and `created_at` come from the first message in each
+conversation.
 
-`DELETE /api/v1/chat/sessions/{session_id}` trả `204` sau khi xóa hoặc `404` nếu
-người dùng hiện tại không có hội thoại đó. Câu hỏi và câu trả lời của hội thoại
-đã xóa có thể vẫn nằm trong bộ nhớ đệm ngữ nghĩa Redis riêng của tài khoản đến
-khi mục cache hết hạn theo TTL cấu hình (mặc định 24 giờ). Người dùng khác không
-thể truy cập các mục cache này.
+`DELETE /api/v1/chat/sessions/{session_id}` returns `204` after deletion or
+`404` if the current user does not own that conversation. Questions and answers
+from a deleted conversation may remain in the account's private Redis semantic
+cache until the cache entries expire under the configured TTL (default 24 hours).
+Other users cannot access these cache entries.
 
-### Đo tải chat SSE cục bộ
+### Local SSE Chat Load Benchmark
 
-Từ thư mục gốc, dùng môi trường Python 3.12 đã cài dependencies backend.
+From the repository root, use a Python 3.12 environment with backend dependencies installed.
 
 ```bash
 python -m pip install -r requirements.test.txt
 python -m scripts.chat_concurrency_smoke
 ```
 
-Lệnh chạy ba đợt cho mỗi mức 1, 50 và 100 request đồng thời. Mỗi request dùng
-một tài khoản, JWT, phiên đăng nhập và hội thoại riêng. Mỗi vị trí đồng thời có
-client HTTP riêng. Có thể thử nhanh với `--concurrency 1 --rounds 1`. Mỗi request
-có hạn 10 giây.
+The command runs three rounds each at 1, 50, and 100 concurrent requests. Each
+request uses a separate account, JWT, login session, and conversation. Each
+concurrency slot has its own HTTP client. For a quick check, pass
+`--concurrency 1 --rounds 1`. Each request has a 10-second timeout.
 
-Uvicorn mở một cổng tạm trên `127.0.0.1` và chạy route thật với xác thực JWT,
-kiểm tra phiên, hạn mức chat, logic đọc/lưu hội thoại và đóng khung SSE thật.
-Mặc định dùng FakeRedis chạy Lua trong tiến trình với độ trễ 5 ms mỗi thao tác.
-Luồng sinh trả lời phát hai token cố định sau 75 ms và thêm 25 ms.
-Semantic cache, tracing, lifespan của ứng dụng chính, Redis từ xa, LangGraph,
-truy hồi và nhà cung cấp mô hình nằm ngoài phép đo.
+Uvicorn binds an ephemeral port on `127.0.0.1` and runs the real route with JWT
+authentication, session checks, chat rate limiting, history read/write logic,
+and real SSE framing. By default it uses FakeRedis running Lua in-process with
+5 ms delay per operation. The generation stream emits two fixed tokens after
+75 ms and another 25 ms. Semantic cache, tracing, main app lifespan, remote
+Redis, LangGraph, retrieval, and model providers are outside this measurement.
 
-Trên Linux, chạy hai lệnh sau bằng tài khoản thường để so sánh ở cùng mức tải.
-`--postgres-bin` trỏ đến thư mục chứa `initdb`, `pg_ctl` và `postgres`. Với
-gói giải nén thủ công, đặt `LD_LIBRARY_PATH` trỏ đến các thư viện đã giải nén.
+On Linux, run the two commands below as an unprivileged user to compare at the
+same load. `--postgres-bin` points to the directory containing `initdb`,
+`pg_ctl`, and `postgres`. For manually extracted packages, set
+`LD_LIBRARY_PATH` to the extracted libraries.
 
 ```bash
 python -m scripts.chat_concurrency_smoke --concurrency 50 100 --rounds 3
@@ -164,78 +167,90 @@ python -m scripts.chat_concurrency_smoke --concurrency 50 100 --rounds 3 \
   --postgres-bin /usr/lib/postgresql/14/bin
 ```
 
-Chế độ mặc định dùng session giả với lịch sử rỗng và độ trễ 10 ms cho mỗi
-thao tác mô phỏng. Chế độ PostgreSQL tạo và dọn một cụm tạm dùng cổng loopback,
-khởi tạo schema của ứng dụng, chạy Alembic lên `head` và dùng pool thật của
-backend (5 kết nối, tối đa 10 kết nối bổ sung, bật kiểm tra trước khi dùng).
-Mỗi lượt bắt đầu với hội thoại mới. Việc tạo tài khoản, phiên và lượt làm nóng
-nằm ngoài thời gian đo. Các con số mô tả tải cục bộ với các fixture trên.
+Default mode uses a fake session with empty history and 10 ms delay per
+simulated operation. PostgreSQL mode creates and cleans up a temporary cluster
+on loopback, initializes the app schema, runs Alembic to `head`, and uses the
+backend's real pool (5 connections, up to 10 overflow, pre-ping enabled). Each
+turn starts with a new conversation. Account creation, session setup, and warmup
+are excluded from measured timings. The numbers describe local load with those
+fixtures.
 
-Để so sánh FakeRedis và Redis thật, giữ `--postgres-bin` ở cả hai lượt chạy
-và thêm `--redis-server /usr/bin/redis-server` ở lượt Redis thật. Đổi thứ tự
-hai chế độ khi lặp lại phép đo. Lệnh tự khởi động và dọn Redis tạm. Redis chỉ
-nghe trên Unix socket riêng và tắt ghi dữ liệu xuống đĩa.
-Chế độ này dùng client Redis của backend cho kiểm tra thu hồi JWT và Lua hạn
-mức chat. JSON ghi chế độ Redis, giao thức kết nối và phiên bản Redis thật.
-`simulated_delays_ms.redis_operation` là `null` khi dùng Redis thật.
+To compare FakeRedis and real Redis, keep `--postgres-bin` on both runs and add
+`--redis-server /usr/bin/redis-server` on the real Redis run. Alternate the
+order of the two modes when repeating measurements. The command starts and
+cleans up a temporary Redis instance listening only on a private Unix socket
+with disk persistence disabled. This mode uses the backend Redis client for JWT
+revocation checks and chat rate-limit Lua scripts. The JSON records the Redis
+mode, connection protocol, and real Redis version.
+`simulated_delays_ms.redis_operation` is `null` when using real Redis.
 
-JSON tổng hợp mã HTTP, kết quả SSE, tổng thời gian các đợt đã đo và số lượt
-thành công mỗi giây. p50/p95 của token đầu tiên chỉ tính lượt đã nhận token có
-nội dung. p50/p95 hoàn tất chỉ tính lượt có câu trả lời hợp lệ, metadata đúng hội
-thoại, `[DONE]` và kết thúc HTTP body. Lệnh trả mã khác 0 nếu có lượt thất bại.
-`history_*_schedule_ms` đo từ lúc gọi hàm chuyển công việc sang worker đến khi
-worker bắt đầu. `history_*_worker_ms` đo thời gian thực thi đọc hoặc lưu lịch sử.
-`pool_checkout_ms` có trong chế độ PostgreSQL và đo thời gian lấy kết nối qua
-SQLAlchemy, gồm thời gian chờ pool, kiểm tra kết nối và mở kết nối mới khi cần.
+The JSON aggregates HTTP status codes, SSE outcomes, total elapsed time across
+measured rounds, and successful turns per second. First-token p50/p95 only
+includes turns that received a content token. Completion p50/p95 only includes
+turns with a valid answer, conversation-matched metadata, `[DONE]`, and a
+complete HTTP body. The command exits non-zero if any turn fails.
+`history_*_schedule_ms` measures from calling the worker offload function until
+the worker starts. `history_*_worker_ms` measures the history read or write
+execution time. `pool_checkout_ms` is present in PostgreSQL mode and measures
+SQLAlchemy connection checkout time, including pool wait, ping check, and
+opening a new connection when needed.
 
 ---
 
-## Chạy backend
+## Run the Backend
 
-Cấu hình `JWT_SECRET` trước khi chạy API. [Hướng dẫn chạy trực tiếp](../README.md#step-2-configure-environment-variables)
+Configure `JWT_SECRET` before running the API. [Local setup guide](../README.md#step-2-configure-environment-variables)
 
-Khi khởi động, API yêu cầu `JWT_SECRET` ký và xác minh được JWT với
-`JWT_ALGORITHM`. API từ chối giá trị trống, giá trị giữ chỗ và khóa mẫu đã
-công khai. Với HMAC, `HS256`, `HS384` và `HS512` cần khóa bí mật dài tối thiểu
-lần lượt 32, 48 và 64 byte khi mã hóa UTF-8. API từ chối khóa công khai ở
-định dạng PEM hoặc SSH và chứng chỉ X.509 ở dạng PEM hoặc DER mã hóa Base64
-khi dùng HMAC.
+At startup, the API requires `JWT_SECRET` to be able to sign and verify JWTs
+with `JWT_ALGORITHM`. The API rejects empty values, placeholder values, and
+publicly known sample keys. For HMAC, `HS256`, `HS384`, and `HS512` require
+secret keys of at least 32, 48, and 64 UTF-8 bytes respectively. The API
+rejects PEM or SSH public keys and PEM or Base64-encoded DER X.509 certificates
+when using HMAC.
 
-Khi thay khóa ký, access token và refresh token đã cấp bằng khóa cũ mất hiệu
-lực. Người dùng cần đăng nhập lại.
+When rotating the signing key, access and refresh tokens issued with the old key
+become invalid. Users must sign in again.
 
-Backend import trực tiếp AI engine. Cài dependencies CPU từ thư mục gốc
-bằng `pip install -r requirements.cpu.txt`, sau đó làm theo hướng dẫn
-[chạy migration](../README.md#step-3-run-database-migrations) và
-[khởi động backend](../README.md#step-4-run-the-services).
+The backend imports the AI engine directly. Install CPU dependencies from the
+repository root with `pip install -r requirements.cpu.txt`, then follow the
+guides to [run migrations](../README.md#step-3-run-database-migrations) and
+[start the backend](../README.md#step-4-run-the-services).
 
 ### Prewarm
 
-Backend nhận request trong khi RAG prewarm chạy nền. Prewarm tạo embedding cục bộ cho một truy vấn Chroma rồi chấm một cặp truy vấn và tài liệu bằng reranker cục bộ. Nếu prewarm lỗi, backend ghi log và tiếp tục nhận request. Khi shutdown, worker kiểm tra tín hiệu dừng giữa các bước prewarm RAG.
+The backend accepts requests while RAG prewarm runs in the background. Prewarm
+creates a local embedding for a Chroma query and scores a query-document pair
+with the local reranker. If prewarm fails, the backend logs the error and
+continues accepting requests. During shutdown, the worker checks the stop signal
+between RAG prewarm steps.
 
-Xem [cách lấy tài nguyên RAG trong request](../src/rag_core/README.md#tài-nguyên-rag-dùng-chung).
+See [how requests obtain RAG resources](../src/rag_core/README.md#shared-rag-resources).
 
-### Kiểm tra trạng thái
+### Health Checks
 
-- `GET /health` báo tiến trình API đang chạy.
-- `GET /health/ready` trả `200` khi PostgreSQL (`SELECT 1`), Redis (`PING`) và RAG prewarm đều đạt. Khi có lỗi hoặc prewarm chưa xong, endpoint trả `503` và trường `checks` đánh dấu từng kiểm tra bằng `true` hoặc `false`.
+- `GET /health` reports that the API process is running.
+- `GET /health/ready` returns `200` when PostgreSQL (`SELECT 1`), Redis (`PING`), and RAG prewarm all succeed. If any check fails or prewarm has not finished, the endpoint returns `503` with `checks` marking each check `true` or `false`.
 
-Docker Compose dùng `/health/ready` cho cả API CPU và GPU, với 5 phút khởi động trước khi tính lần kiểm tra thất bại. Frontend chờ API của profile đang bật trong lúc khởi động. Nếu API bị đánh dấu `unhealthy`, Compose cảnh báo và có thể vẫn khởi động frontend vì dependency theo profile là tùy chọn. Lệnh `up --no-deps` bỏ qua bước chờ này.
+Docker Compose uses `/health/ready` for both CPU and GPU API services, with a
+5-minute start period before failed checks count. The frontend waits for the
+enabled profile's API during startup. If the API is marked `unhealthy`, Compose
+warns and may still start the frontend because the profile dependency is
+optional. `up --no-deps` skips this wait.
 
 ---
 
 ## Database
 
-- PostgreSQL là **source of truth** cho user, session và chat history.
-- Alembic quản lý migrations trong `backend/alembic/`.
-- [Khôi phục cache chat và quyền Redis](app/core/cache/README.md#vòng-đời-và-quyền-redis).
-- Xem [các chức năng dùng Redis](app/db/README.md#redis).
+- PostgreSQL is the **source of truth** for users, sessions, and chat history.
+- Alembic manages migrations in `backend/alembic/`.
+- [Chat cache recovery and Redis permissions](app/core/cache/README.md#lifecycle-and-redis-permissions).
+- See [features using Redis](app/db/README.md#redis).
 
 ---
 
-## Quy ước khi sửa backend
+## Conventions When Modifying Backend
 
-- Endpoint mới thêm vào `app/api/v1/endpoints/` và register trong `router.py`.
-- Service logic để trong `app/services/`, không nhét trực tiếp vào endpoint.
-- Pydantic schemas để trong `app/schemas/`.
-- Khi sửa chat stream, kiểm tra đủ event types: `status`, `token`, `context`, `metadata`, `error`, `[DONE]`.
+- Add new endpoints in `app/api/v1/endpoints/` and register them in `router.py`.
+- Keep service logic in `app/services/`, not directly inside endpoints.
+- Place Pydantic schemas in `app/schemas/`.
+- When modifying chat streaming, verify all event types: `status`, `token`, `context`, `metadata`, `error`, `[DONE]`.

@@ -72,7 +72,7 @@ class RuntimeBackendReranker:
         device: str | None,
     ) -> None:
         if batch_size < 1:
-            raise ValueError("batch_size phải lớn hơn 0")
+            raise ValueError("batch_size must be greater than 0")
         from src.retrieval.reranking import load_reranker as load_runtime_reranker
 
         self.name = name
@@ -130,7 +130,7 @@ def load_reranker(
             import FlagEmbedding  # noqa: F401
         except ModuleNotFoundError as error:
             return ModelLoadResult(name=name, status="skipped_dependency_missing", reason=str(error))
-        return ModelLoadResult(name=name, status="skipped_unsupported_adapter", reason="Layerwise FlagEmbedding adapter chưa được bật để tránh sai API.")
+        return ModelLoadResult(name=name, status="skipped_unsupported_adapter", reason="Layerwise FlagEmbedding adapter is disabled to avoid API mismatch.")
     try:
         return ModelLoadResult(
             name=name,
