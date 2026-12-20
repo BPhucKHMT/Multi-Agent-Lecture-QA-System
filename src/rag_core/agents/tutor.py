@@ -1,12 +1,12 @@
-"""Tutor Agent cho câu hỏi cần truy hồi bài giảng.
+"""Tutor Agent for questions requiring lecture retrieval.
 
-Module này là worker RAG chính trong LangGraph workflow. Agent nhận query từ
-Supervisor, lấy context qua RAG core, gọi answer chain để sinh JSON response và
-backfill metadata citation nếu LLM trả thiếu trường nguồn.
+Primary RAG worker in the LangGraph workflow. Receives the query from the
+Supervisor, fetches context via RAG core, invokes the answer chain to generate
+a JSON response, and backfills citation metadata if the LLM omits source fields.
 
-Response của agent phải giữ contract chung: `text`, các mảng citation
-`video_url/title/timestamp`, `confidence` và `type` để backend/frontend xử lý
-thống nhất.
+Responses preserve the shared contract: `text`, aligned citation arrays
+(`video_url`, `title`, `filename`, `start_timestamp`, `end_timestamp`),
+`confidence`, and `type` so backend and frontend handle them consistently.
 """
 
 import json
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 def _build_tutor_error_response(text: str) -> dict:
-    """Tạo response lỗi theo cùng schema với response RAG thành công."""
+    """Build an error response using the same schema as a successful RAG response."""
     return {
         "text": text,
         "video_url": [],
@@ -38,7 +38,7 @@ def _build_tutor_error_response(text: str) -> dict:
 
 
 def _extract_tutor_json_payload(raw):
-    """Parse JSON từ output LLM, kể cả khi model bọc trong markdown fence."""
+    """Parse JSON from LLM output, including when wrapped in markdown fences."""
     if isinstance(raw, dict):
         return raw
     if not isinstance(raw, str):
@@ -96,7 +96,7 @@ def _ensure_list_slot(data: dict, key: str, index: int, value: str) -> None:
 
 
 def _sync_citation_metadata_from_context(data: dict, context: str) -> dict:
-    """Backfill metadata cho citation [n] từ context docs nếu LLM trả thiếu."""
+    """Backfill metadata for citation [n] from context docs when omitted by the LLM."""
     if not isinstance(data, dict):
         return data
 
@@ -128,14 +128,14 @@ def _sync_citation_metadata_from_context(data: dict, context: str) -> dict:
 
 
 async def node_tutor(state: State):
-    """Chạy Tutor node: lấy query, retrieval context, sinh answer và chuẩn hóa citation."""
+    """Run the Tutor node: resolve query, retrieve context, generate answer, and normalize citations."""
     messages = state.get("messages", [])
     if not messages:
         return {"response": {}}
 
     last_message = messages[-1]
     current_turn_index = len(messages) - 1
-    # Supervisor fallback có thể thêm tool call sau tin nhắn mới nhất của người học.
+    # Supervisor fallback may append a tool call after the latest human message.
     for index in range(current_turn_index, -1, -1):
         if messages[index].type == "human":
             current_turn_index = index
@@ -161,7 +161,7 @@ async def node_tutor(state: State):
     if not query:
         query = messages[current_turn_index].content or last_message.content
     try:
-        # BƯỚC 1: RETRIEVAL (Có truyền history_str để rewrite query)
+        # STEP 1: RETRIEVAL (pass history_str for query rewriting)
         rag_core = await resource_manager.acquire_resource(resource_manager.get_rag_core)
         from langchain_core.runnables import RunnableLambda
 
@@ -190,7 +190,7 @@ async def node_tutor(state: State):
             len(context),
         )
 
-        # BƯỚC 2: GENERATION (Có truyền history_str vào prompt cuối)
+        # STEP 2: GENERATION (pass history_str into final prompt)
         answer_chain = rag_core.get_answer_chain()
         generation_start = time.perf_counter()
         with measure_rag_stage("answer"):
@@ -209,10 +209,10 @@ async def node_tutor(state: State):
             if not raw_content.strip():
                 return {
                     "response": _build_tutor_error_response(
-                        "Mô hình trả về output rỗng."
+                        "The model returned an empty output."
                     )
                 }
-            return {"response": _build_tutor_error_response("Không parse được JSON.")}
+            return {"response": _build_tutor_error_response("Failed to parse JSON response.")}
 
         data = repaired
         data = _sync_citation_metadata_from_context(data, context)
@@ -223,6 +223,6 @@ async def node_tutor(state: State):
         logger.error("Tutor failed (%s)", type(error).__name__)
         return {
             "response": _build_tutor_error_response(
-                "Không thể xử lý câu hỏi lúc này."
+                "Unable to process this question right now."
             )
         }

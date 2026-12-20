@@ -57,7 +57,7 @@ def test_get_reranker_singleton(monkeypatch):
 
 def test_async_waiters_share_initialization_failure_and_can_retry(monkeypatch):
     marker = object()
-    failure = RuntimeError("Không thể tải model")
+    failure = RuntimeError("Failed to load model")
     attempts = []
     finish_initialization = threading.Event()
 
@@ -152,7 +152,7 @@ def test_prewarm_runs_local_retrieval_and_reranker(monkeypatch):
 
         def invoke(self, query):
             self.invoke_calls.append(query)
-            return ["Tài liệu khởi động cho bộ tái xếp hạng."]
+            return ["Warmup document for the reranker."]
 
     class Reranker:
         def __init__(self):
@@ -164,18 +164,18 @@ def test_prewarm_runs_local_retrieval_and_reranker(monkeypatch):
 
     retriever = Retriever()
     reranker = Reranker()
-    # Các client giả không hỗ trợ bất kỳ lệnh gọi provider nào.
+    # Fake clients do not support real provider calls.
     monkeypatch.setattr(llm_model, "get_llm", object)
     monkeypatch.setattr(llm_model, "get_internal_llm", object)
     _stub_local_retrievers(monkeypatch, rm, retriever, reranker)
 
     rm.prewarm_all_resources()
 
-    assert retriever.invoke_calls == ["khởi động hệ thống"]
+    assert retriever.invoke_calls == ["system startup"]
     assert reranker.score_calls == [
         (
-            "khởi động hệ thống",
-            ["Tài liệu khởi động cho bộ tái xếp hạng."],
+            "system startup",
+            ["Warmup document for the reranker."],
         )
     ]
     assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 1.0
@@ -189,14 +189,14 @@ def test_failed_prewarm_allows_lazy_retry_without_marking_warm(monkeypatch):
     def build_rag_core():
         calls.append("build")
         if len(calls) == 1:
-            raise RuntimeError("Không thể tải model")
+            raise RuntimeError("Failed to load model")
         return marker
 
     _stub_local_retrievers(monkeypatch, rm, object(), object())
     monkeypatch.setattr(rm, "_build_rag_core", build_rag_core)
     rm.RAG_PREWARM_READY.set(1)
 
-    with pytest.raises(RuntimeError, match="Không thể tải model"):
+    with pytest.raises(RuntimeError, match="Failed to load model"):
         rm.prewarm_all_resources()
     assert REGISTRY.get_sample_value("puq_rag_prewarm_ready") == 0
     assert rm.get_rag_core() is marker

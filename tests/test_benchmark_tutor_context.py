@@ -11,9 +11,9 @@ from scripts.benchmark_tutor_context import (
 
 def test_citation_contract_requires_index_aligned_metadata_arrays():
     response = {
-        "text": "Không có citation.",
+        "text": "No citations.",
         "video_url": [],
-        "title": ["lệch"],
+        "title": ["mismatch"],
         "filename": [],
         "start_timestamp": [],
         "end_timestamp": [],
@@ -36,7 +36,7 @@ def test_select_questions_applies_offset_and_limit():
 
 def test_benchmark_question_marks_valid_tutor_payload_as_rag():
     response = {
-        "text": "Decision tree chia dữ liệu theo thuộc tính [0].",
+        "text": "Decision trees split data by features [0].",
         "video_url": ["https://example.test/video"],
         "title": ["Decision tree"],
         "filename": ["lecture.json"],
@@ -70,8 +70,8 @@ def test_benchmark_question_marks_valid_tutor_payload_as_rag():
             RagCore(),
             {
                 "id": "q1",
-                "question": "Decision tree là gì?",
-                "answer": "Mô hình cây quyết định.",
+                "question": "What is a decision tree?",
+                "answer": "A decision tree model.",
                 "evidence": [],
             },
             top_k=5,

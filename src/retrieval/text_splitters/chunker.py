@@ -11,12 +11,12 @@ from src.data_pipeline.data_loader.utils import load_config
 
 
 def load_chunk_config() -> tuple[str, dict]:
-    """Đọc cấu hình và chuẩn hóa tên strategy dùng cho file chunks."""
+    """Load config and normalize the strategy name used for chunk files."""
     try:
         config = load_config().get("pipeline", {})
         strategy = config.get("chunk_strategy", "recursive")
     except Exception as e:
-        print(f"[WARN] Không đọc được config.yaml, dùng recursive: {e}")
+        print(f"[WARN] Unable to read config.yaml, using recursive: {e}")
         return "recursive", {}
 
     if strategy.startswith("timestamp"):
@@ -30,11 +30,11 @@ def load_chunk_config() -> tuple[str, dict]:
 
 
 def chunk_output_path(output_dir: str, strategy: str) -> Path:
-    """Trả về đường dẫn chuẩn của file chunks cho strategy."""
+    """Return the canonical chunk file path for a strategy."""
     return Path(output_dir) / f"chunks_{strategy}.json"
 
 
-# Import timestamp utility (copy từ experiments/src/time_utils.py)
+# Timestamp utility (copied from experiments/src/time_utils.py)
 def timestamp_to_seconds(timestamp: Any) -> int:
     """Convert timestamp string (HH:MM:SS or MM:SS) to seconds."""
     if timestamp in (None, ""):
@@ -65,18 +65,18 @@ def verified_offsets(full_text: str, chunks: list[str]) -> list[tuple[int, int]]
     end = 0
     for chunk in chunks:
         if not chunk.strip():
-            raise ValueError("Chunk không có văn bản")
+            raise ValueError("Chunk contains no text")
         pattern = re.compile(r"\s+".join(re.escape(word) for word in chunk.split()))
         boundary = end
         while boundary < len(full_text) and full_text[boundary].isspace():
             boundary += 1
         match = pattern.match(full_text, boundary)
         if not match:
-            raise ValueError("Không xác minh được vị trí chunk trong transcript")
+            raise ValueError("Unable to verify chunk position in transcript")
         end = match.end()
         offsets.append(match.span())
     if full_text[end:].strip():
-        raise ValueError("Chunks không bao phủ toàn bộ transcript")
+        raise ValueError("Chunks do not cover the full transcript")
     return offsets
 
 
@@ -122,13 +122,13 @@ class BaseChunker:
 # Recursive Chunker (Baseline)
 # ==========================================================
 class RecursiveChunker(BaseChunker):
-    """Chia đệ quy theo dấu phân cách và giữ vị trí trong transcript."""
+    """Recursively split by separators while preserving transcript offsets."""
 
     strategy = "recursive"
 
     def __init__(self, chunk_size: int = 700, chunk_overlap: int = 100):
         if not 0 <= chunk_overlap <= chunk_size or chunk_size < 1:
-            raise ValueError("Kích thước chunk hoặc overlap không hợp lệ")
+            raise ValueError("Invalid chunk size or overlap")
         self.size = chunk_size
         self.overlap = chunk_overlap
 
@@ -321,7 +321,7 @@ class SemanticChunker(BaseChunker):
     def __init__(self, embedding_provider: str = "openai", bge_model_path: str = None):
         """
         Args:
-            embedding_provider: "openai" hoặc "bge"
+            embedding_provider: "openai" or "bge"
             bge_model_path: Path to finetuned BGE model (optional, only used when embedding_provider="bge")
         """
         self.embedding_provider = embedding_provider
@@ -329,7 +329,7 @@ class SemanticChunker(BaseChunker):
         self.text_splitter = self._create_splitter()
 
     def _create_splitter(self):
-        """Tạo SemanticChunker với embedding model phù hợp."""
+        """Create SemanticChunker with the configured embedding model."""
         from langchain_experimental.text_splitter import SemanticChunker
 
         load_dotenv()
@@ -352,7 +352,7 @@ class SemanticChunker(BaseChunker):
             except ImportError as e:
                 raise ImportError(f"Missing langchain-openai: {e}. Install: pip install langchain-openai")
         else:
-            # BGE finetuned model - dùng path từ config hoặc default
+            # BGE finetuned model - use path from config or default
             model_path = self.bge_model_path or Path("experiments/runs/finetune/embedding/20260616-120132")
 
             if not Path(model_path).exists():
@@ -405,7 +405,7 @@ class SemanticChunker(BaseChunker):
             except Exception as e:
                 print(f"[ERR] Semantic chunking failed for {filename}: {e}")
                 print(f"       Falling back to recursive chunker for this video.")
-                # Fallback: dùng recursive cho video này
+                # Fallback: use recursive chunker for this video
                 offsets = RecursiveChunker().split_spans(full_text)
                 split_docs = [
                     Document(page_content=full_text[first:last], metadata=doc.metadata)
@@ -446,9 +446,9 @@ class SemanticChunker(BaseChunker):
 # ==========================================================
 class TranscriptChunker:
     """
-    Factory class để chọn chunking strategy dựa trên config.
+    Factory class to select the chunking strategy from config.
 
-    Config từ config.yaml → pipeline section:
+    Config from config.yaml → pipeline section:
     - chunk_strategy: recursive | timestamp_150_50 | timestamp_90_30 | semantic
     - semantic_embedding_provider: openai | bge
     - bge_model_path: path to finetuned BGE model (optional)
@@ -477,7 +477,7 @@ class TranscriptChunker:
             self.chunker = TimestampChunker(window_seconds=int(window), overlap_seconds=int(overlap))
 
     def output_path(self, output_dir: str) -> Path:
-        """Trả về đường dẫn do chunker thực tế ghi."""
+        """Return the output path written by the active chunker."""
         return self.chunker.output_path(output_dir)
 
     def __call__(self, documents: List[dict], output_dir: str) -> List[dict]:

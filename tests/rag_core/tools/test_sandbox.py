@@ -13,4 +13,4 @@ def test_execute_python_code_refuses_benign_code_before_starting_subprocess(monk
     run.assert_not_called()
     assert result["success"] is False
     assert result["stdout"] == ""
-    assert "Chưa kiểm chứng" in result["stderr"]
+    assert "disabled" in result["stderr"]

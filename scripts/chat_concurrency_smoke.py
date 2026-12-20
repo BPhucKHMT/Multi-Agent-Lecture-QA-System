@@ -1,4 +1,4 @@
-"""Đo tải chat SSE trên ứng dụng FastAPI thử nghiệm chỉ nghe loopback."""
+"""Benchmark SSE chat load on a loopback-only test FastAPI app."""
 
 import argparse
 import asyncio
@@ -25,8 +25,8 @@ import uvicorn
 from fastapi import FastAPI
 
 CHAT_PATH = "/api/v1/chat/stream"
-QUESTION = "Câu hỏi thử nghiệm"
-ANSWER_PARTS = ("Câu trả lời", " thử nghiệm")
+QUESTION = "Test question"
+ANSWER_PARTS = ("Test", " answer")
 ANSWER = "".join(ANSWER_PARTS)
 DB_MS = 10
 REDIS_MS = 5
@@ -49,7 +49,7 @@ def build_app(users, sessions, fake_redis, *, mock_db):
     records = {deps.User: users, deps.UserSession: sessions}
 
     def new_db():
-        # Phiên giả riêng cho từng request, với bảng tài khoản và phiên chỉ đọc.
+        # Separate mock session per request with read-only user and session maps.
         db = Mock()
 
         def query(model):
@@ -304,7 +304,7 @@ async def serve_loopback(app):
                 while not server.started:
                     if runner.done():
                         await runner
-                        raise RuntimeError("Máy chủ loopback đã dừng khi khởi động.")
+                        raise RuntimeError("Loopback server exited during startup.")
                     await asyncio.sleep(0.01)
             yield f"http://127.0.0.1:{port}"
         finally:
@@ -344,7 +344,7 @@ async def run(levels, rounds, fake_redis, *, pool=None):
         results = await asyncio.gather(*(measure_stream(*request) for request in requests))
         return results, perf_counter() - started
 
-    # Gắn mẫu với request ở đầu ASGI để worker trả muộn vẫn thuộc mức tải ban đầu.
+    # Attach sample bucket at the ASGI entry so late workers stay tagged to their concurrency level.
     async def measured_app(scope, receive, send):
         marker = DB_SAMPLES.set(samples)
         try:
@@ -359,7 +359,7 @@ async def run(levels, rounds, fake_redis, *, pool=None):
     ):
         app = build_app(users, sessions, fake_redis, mock_db=pool is None)
         async with serve_loopback(measured_app) as origin, AsyncExitStack() as stack:
-            # Mỗi vị trí tải dùng một kết nối riêng, tránh tranh chấp pool phía client.
+            # One dedicated connection per concurrency slot to avoid client pool contention.
             clients = [
                 await stack.enter_async_context(httpx.AsyncClient(
                     base_url=origin, trust_env=False, timeout=REQUEST_TIMEOUT,
@@ -367,16 +367,16 @@ async def run(levels, rounds, fake_redis, *, pool=None):
                 ))
                 for _ in range(max(levels))
             ]
-            # Kiểm tra auth và làm nóng một lượt trước khi đo.
+            # Check auth and run one warmup turn before measuring.
             denied = await measure_stream(clients[0], None, "auth-check", "auth-check")
             if denied.http_status != 401:
-                raise RuntimeError(f"Kiểm tra xác thực không trả HTTP 401 ({denied.http_status}, {denied.outcome}).")
+                raise RuntimeError(f"Auth check did not return HTTP 401 ({denied.http_status}, {denied.outcome}).")
             (warmup,), _ = await batch(clients[:1])
             if warmup.outcome != "success":
-                raise RuntimeError(f"Lượt làm nóng thất bại ({warmup.http_status}, {warmup.outcome}).")
-            # Route vẫn có thể trả thành công khi Redis lỗi, nên kiểm tra khóa hạn mức đã được tạo.
+                raise RuntimeError(f"Warmup turn failed ({warmup.http_status}, {warmup.outcome}).")
+            # Route may still succeed when Redis fails, so verify the rate-limit key was created.
             if fake_redis is None and get_redis().dbsize() != 1:
-                raise RuntimeError("Lượt làm nóng chưa tạo khóa hạn mức Redis.")
+                raise RuntimeError("Warmup turn did not create the Redis rate-limit key.")
             for concurrency in levels:
                 samples = {
                     "history_load_schedule_ms": [], "history_load_worker_ms": [],
@@ -405,7 +405,7 @@ def run_postgres(levels, rounds, fake_redis):
     from backend.app.models.user import Base
 
     try:
-        # Khởi tạo bảng như lifespan thật rồi chạy các migration sẵn có.
+        # Create tables like real lifespan, then apply existing migrations.
         Base.metadata.create_all(engine)
         command.upgrade(Config(Path(__file__).resolve().parents[1] / "backend/alembic.ini"), "head")
         return asyncio.run(run(levels, rounds, fake_redis, pool=engine.pool))
@@ -417,11 +417,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--concurrency", type=int, choices=range(1, 101), metavar="1..100", nargs="+")
     parser.add_argument("--rounds", type=int, default=3)
-    parser.add_argument("--postgres-bin", type=Path, help="Thư mục chứa initdb và pg_ctl.")
-    parser.add_argument("--redis-server", type=Path, help="Đường dẫn đến tệp thực thi redis-server.")
+    parser.add_argument("--postgres-bin", type=Path, help="Directory containing initdb and pg_ctl.")
+    parser.add_argument("--redis-server", type=Path, help="Path to the redis-server executable.")
     args = parser.parse_args()
     if args.rounds < 1:
-        parser.error("Cần số đợt dương.")
+        parser.error("rounds must be positive.")
 
     levels = args.concurrency or (1, 50, 100)
     redis_version = None
@@ -439,7 +439,7 @@ def main():
 
             redis_socket = stack.enter_context(temporary_redis(args.redis_server))
 
-        # Cô lập cấu hình trước khi import route, kể cả khi có .env hoặc biến môi trường cục bộ.
+        # Isolate config before importing routes, even when local .env or env vars exist.
         with (
             patch("dotenv.main.DotEnv.dict", return_value={}),
             patch.dict("sys.modules", {

@@ -1,8 +1,8 @@
 """
 Description:
-- Module thu thập dữ liệu từ YouTube API
-- Lấy thông tin playlist và video
-- Lưu dữ liệu vào file JSON (metadata) và transcript (.txt)
+- YouTube API data collection module
+- Fetches playlist and video metadata
+- Saves metadata JSON and transcript (.txt) files
 """
 
 from googleapiclient.discovery import build
@@ -25,7 +25,7 @@ import subprocess
 import torch
 
 # --------------------------------------------------------
-# Khởi tạo YouTube API client
+# Initialize YouTube API client
 # --------------------------------------------------------
 load_dotenv()
 youtube_api_key = os.environ["YOUTUBE_API_KEY"]
@@ -37,7 +37,7 @@ youtube = build("youtube", "v3", developerKey=youtube_api_key)
 # --------------------------------------------------------
 def _resolve_device(device: Optional[str]) -> str:
     """
-    'auto' → ưu tiên cuda > mps > cpu
+    'auto' → prefer cuda > mps > cpu
     """
     device = (device or "auto").lower()
     if device != "auto":
@@ -56,10 +56,10 @@ def _resolve_device(device: Optional[str]) -> str:
 
 def _fmt_ts(t: float) -> str:
     """
-    Đổi giây -> H:MM:SS
-    - Ví dụ:   3.5s  -> 0:00:03
-               65s   -> 0:01:05
-               3661s -> 1:01:01
+    Convert seconds -> H:MM:SS
+    - Examples: 3.5s  -> 0:00:03
+                65s   -> 0:01:05
+                3661s -> 1:01:01
     """
     t = max(0.0, float(t))
     h = int(t // 3600)
@@ -73,7 +73,7 @@ def _fmt_ts(t: float) -> str:
 # --------------------------------------------------------
 class PlaylistMetadataFetch:
     def __init__(self, playlist_id: str):
-        """Khởi tạo với playlist_id"""
+        """Initialize with playlist_id"""
         self.playlist_id = playlist_id
         self.playlist_name: Optional[str] = None
         self.playlist: Optional[Dict[str, Any]] = None
@@ -81,22 +81,22 @@ class PlaylistMetadataFetch:
         self.playlist_data: Optional[Dict[str, Any]] = None
 
     def fetch_playlist_info(self) -> Dict[str, Any]:
-        """Lấy thông tin playlist"""
+        """Fetch playlist metadata"""
         try:
             self.playlist = (
                 youtube.playlists().list(part="snippet", id=self.playlist_id).execute()
             )
             if not self.playlist.get("items"):
                 raise ValueError(
-                    f"Playlist {self.playlist_id} không tồn tại hoặc bị private"
+                    f"Playlist {self.playlist_id} does not exist or is private"
                 )
             return self.playlist
         except Exception as e:
-            print(f"Lỗi khi lấy thông tin playlist {self.playlist_id}: {e}")
+            print(f"Error fetching playlist {self.playlist_id}: {e}")
             raise
 
     def fetch_videos_info(self) -> Dict[str, Any]:
-        """Lấy thông tin các videos trong playlist (hỗ trợ pagination)"""
+        """Fetch playlist videos (with pagination)"""
         all_videos: List[Dict[str, Any]] = []
         next_page_token: Optional[str] = None
 
@@ -123,11 +123,11 @@ class PlaylistMetadataFetch:
             return self.videos
 
         except Exception as e:
-            print(f"Lỗi khi lấy danh sách video: {e}")
+            print(f"Error fetching video list: {e}")
             raise
 
     def get_important_info(self) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-        """Trích các thông tin quan trọng từ playlist và video"""
+        """Extract key fields from playlist and videos"""
         self.fetch_playlist_info()
         self.fetch_videos_info()
         playlist_data = self.playlist["items"][0]["snippet"]
@@ -145,7 +145,7 @@ class PlaylistMetadataFetch:
             snippet = video["snippet"]
             video_id = snippet["resourceId"]["videoId"]
 
-            # Bỏ qua video bị xóa hoặc private
+            # Skip deleted or private videos
             if video_id == "Deleted video" or snippet["title"] == "Private video":
                 continue
 
@@ -160,11 +160,11 @@ class PlaylistMetadataFetch:
         return playlist_important_info, videos
 
     def convert_to_json_data(self) -> Dict[str, Any]:
-        """Chuyển dữ liệu thành định dạng chuẩn để lưu vào file JSON"""
+        """Convert fetched data into the standard JSON payload"""
         playlist_info, videos = self.get_important_info()
         playlist_title = playlist_info["title"]
 
-        # Tạo folder name an toàn
+        # Build a safe folder name
         folder_name = self._sanitize_folder_name(playlist_title)
 
         data = {**playlist_info, "total_videos": len(videos), "videos": videos}
@@ -174,35 +174,35 @@ class PlaylistMetadataFetch:
 
     @staticmethod
     def _sanitize_folder_name(name: str) -> str:
-        """Tạo tên folder an toàn từ tên playlist"""
-        # Loại bỏ ký tự đặc biệt
+        """Create a safe folder name from the playlist title"""
+        # Strip forbidden path characters
         name = re.sub(r'[<>:"/\\|?*]', "", name)
-        # Chuyển thành lowercase và thay space bằng dash
+        # Lowercase and replace spaces with hyphens
         name = name.lower().strip().replace(" ", "-")
-        # Loại bỏ dash liên tiếp
+        # Collapse consecutive hyphens
         name = re.sub(r"-+", "-", name)
-        # Giới hạn độ dài
+        # Limit length
         return name[:100]
 
 
 # --------------------------------------------------------
-# Transcript bằng YouTubeTranscriptAPI
+# Transcript via YouTubeTranscriptAPI
 # --------------------------------------------------------
 class TranscriptAPIFetcher:
     def __init__(self, preferred_langs: Optional[List[str]] = None):
         """
-        Fetch transcript cho video youtube bằng YouTubeTranscriptAPI
+        Fetch YouTube video transcripts via YouTubeTranscriptAPI
         """
         self.preferred_langs = preferred_langs or ["vi", "en"]
         self.transcript = None
 
     def fetch_transcript_from(self, video_id: str) -> Optional[List[Dict[str, Any]]]:
-        """Lấy transcript từ video_id"""
+        """Fetch transcript for a video_id"""
         api = YouTubeTranscriptApi()
         try:
             transcript_list = api.list(video_id)
 
-            # Ưu tiên manually-created (phụ đề thủ công)
+            # Prefer manually-created captions
             for lang in self.preferred_langs:
                 try:
                     transcript = transcript_list.find_manually_created_transcript(
@@ -213,7 +213,7 @@ class TranscriptAPIFetcher:
                 except NoTranscriptFound:
                     continue
 
-            # Ưu tiên generated (phụ đề tự động)
+            # Next prefer auto-generated captions
             for lang in self.preferred_langs:
                 try:
                     transcript = transcript_list.find_generated_transcript([lang])
@@ -222,7 +222,7 @@ class TranscriptAPIFetcher:
                 except NoTranscriptFound:
                     continue
 
-            # Fallback: lấy bất kỳ phụ đề nào
+            # Fallback: accept any matching transcript
             try:
                 transcript = transcript_list.find_transcript(self.preferred_langs)
                 self.transcript = transcript
@@ -231,15 +231,15 @@ class TranscriptAPIFetcher:
                 return None
 
         except (TranscriptsDisabled, VideoUnavailable) as e:
-            print(f"Video {video_id} không có transcript: {e}")
+            print(f"Video {video_id} has no available transcript: {e}")
             return None
         except Exception as e:
-            print(f"Lỗi không xác định khi lấy transcript cho {video_id}: {e}")
+            print(f"Unexpected error fetching transcript for {video_id}: {e}")
             return None
 
 
 # --------------------------------------------------------
-# Transcript bằng Whisper (openai-whisper)
+# Transcript via Whisper (openai-whisper)
 # --------------------------------------------------------
 class TranscriptWhisperFetcher:
     def __init__(
@@ -251,10 +251,10 @@ class TranscriptWhisperFetcher:
         initial_prompt: Optional[str] = None,
     ):
         """
-        Fetch transcript bằng openai-whisper (local)
-        - Tải audio từ YouTube
-        - Transcribe toàn bộ audio
-        - Trả về text + segments (có timestamp)
+        Fetch transcripts locally with openai-whisper:
+        - Download audio from YouTube
+        - Transcribe full audio
+        - Return text + timestamped segments
         """
         self.audio_dir = Path(audio_dir)
         self.audio_dir.mkdir(exist_ok=True)
@@ -262,15 +262,16 @@ class TranscriptWhisperFetcher:
         self.model_size = model_size
         self.language = language
         self.device = _resolve_device(device)
+        # Keep Vietnamese hint prompt for transcribing Vietnamese ML lecture audio.
         self.initial_prompt = initial_prompt or (
             "Chủ đề: học sâu, machine learning, logistic regression, CNN, ImageNet."
         )
 
         print(
-            f"🔧 Load Whisper (openai-whisper) model='{self.model_size}' trên {self.device}..."
+            f"🔧 Loading Whisper (openai-whisper) model='{self.model_size}' on {self.device}..."
         )
         self.model = whisper.load_model(self.model_size, device=self.device)
-        print("✅ Whisper model đã sẵn sàng!")
+        print("✅ Whisper model ready!")
 
     def _decode_options(self) -> Dict[str, Any]:
         opts: Dict[str, Any] = {
@@ -285,8 +286,8 @@ class TranscriptWhisperFetcher:
 
     def get_audio_from(self, video_id: str) -> Path:
         """
-        Tải audio từ YouTube và convert sang .wav
-        Trả về path file wav (trong self.audio_dir)
+        Download audio from YouTube and convert to .wav.
+        Returns the path to the wav file in self.audio_dir.
         """
         url = f"https://www.youtube.com/watch?v={video_id}"
         raw_outtmpl = str(self.audio_dir / f"{video_id}.%(ext)s")
@@ -300,35 +301,34 @@ class TranscriptWhisperFetcher:
             "proxy": "",
         }
 
-        print(f"📥 Tải audio từ YouTube: {url}")
+        print(f"📥 Downloading audio from YouTube: {url}")
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
 
-        # lấy file tải về (bất kỳ đuôi nào, nhưng tránh .wav nếu đã tồn tại)
+        # Locate downloaded file (any extension; prefer non-.wav if an old wav exists)
         raw_files = glob.glob(str(self.audio_dir / f"{video_id}.*"))
         if not raw_files:
             raise FileNotFoundError(
-                f"Không tìm thấy file audio sau khi tải: {video_id}"
+                f"Downloaded audio file not found for video: {video_id}"
             )
 
-        # Ưu tiên file KHÔNG phải .wav
+        # Prefer non-.wav source file
         raw_path: Optional[Path] = None
         for p in raw_files:
             if not p.lower().endswith(".wav"):
                 raw_path = Path(p)
                 break
         if raw_path is None:
-            # Nếu chỉ có .wav thì dùng luôn
             raw_path = Path(raw_files[0])
 
-        # Nếu đã có wav cũ thì xoá trước cho chắc
+        # Remove any stale wav file first
         if final_audio_path.exists():
             try:
                 final_audio_path.unlink()
             except Exception as e:
-                print(f"⚠ Không xoá được file wav cũ: {final_audio_path} - {e}")
+                print(f"⚠ Failed to remove old wav file: {final_audio_path} - {e}")
 
-        # convert sang wav 16k mono bằng subprocess
+        # Convert to 16kHz mono wav via ffmpeg
         cmd = [
             "ffmpeg",
             "-y",
@@ -340,7 +340,7 @@ class TranscriptWhisperFetcher:
             "1",
             str(final_audio_path),
         ]
-        print("🎬 Chạy lệnh ffmpeg:", " ".join(cmd))
+        print("🎬 Running ffmpeg:", " ".join(cmd))
         proc = subprocess.run(
             cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore"
         )
@@ -348,19 +348,19 @@ class TranscriptWhisperFetcher:
         if proc.returncode != 0:
             print("❌ ffmpeg error:")
             print(proc.stderr)
-            raise RuntimeError("ffmpeg failed khi convert audio sang wav")
+            raise RuntimeError("ffmpeg failed converting audio to wav")
 
-        # Xoá file gốc nếu khác wav
+        # Remove original file if distinct from wav
         try:
             if raw_path.exists() and raw_path != final_audio_path:
                 raw_path.unlink()
         except Exception as e:
-            print(f"⚠ Không xoá được file audio gốc: {raw_path} - {e}")
+            print(f"⚠ Failed to remove original audio file: {raw_path} - {e}")
 
         if not final_audio_path.exists():
-            raise FileNotFoundError("Không tạo được file WAV cho Whisper")
+            raise FileNotFoundError("Failed to create WAV file for Whisper")
 
-        print(f"🎧 Audio đã convert: {final_audio_path}")
+        print(f"🎧 Converted audio: {final_audio_path}")
         return final_audio_path
 
     def transcribe_audio_from(
@@ -369,11 +369,11 @@ class TranscriptWhisperFetcher:
         show_segments: bool = True,
     ) -> Dict[str, Any]:
         """
-        Transcribe 1 file audio bằng Whisper (openai-whisper)
+        Transcribe one audio file with Whisper (openai-whisper).
 
-        Return:
+        Returns:
             {
-              "text": "<plain text (mỗi segment 1 dòng)>",
+              "text": "<plain text (one segment per line)>",
               "segments": [
                   {"start": float, "end": float, "text": str},
                   ...
@@ -382,14 +382,14 @@ class TranscriptWhisperFetcher:
         """
         audio_path = Path(audio_path)
         if not audio_path.exists():
-            print(f"❌ Audio file không tồn tại: {audio_path}")
+            print(f"❌ Audio file does not exist: {audio_path}")
             return {"text": "", "segments": []}
 
-        print(f"📝 Bắt đầu transcribe: {audio_path}")
+        print(f"📝 Starting transcription: {audio_path}")
         try:
             result = self.model.transcribe(str(audio_path), **self._decode_options())
         except Exception as e:
-            print(f"❌ Lỗi khi transcribe {audio_path}: {e}")
+            print(f"❌ Error transcribing {audio_path}: {e}")
             return {"text": "", "segments": []}
 
         raw_segments = result.get("segments") or []
@@ -434,7 +434,7 @@ class TranscriptWhisperFetcher:
         show_segments: bool = True,
     ) -> Dict[str, Any]:
         """
-        Full pipeline: tải audio → transcribe → (option) xóa audio tạm
+        Full pipeline: download audio → transcribe → optionally remove temp audio
         """
         audio_path: Optional[Path] = None
         try:
@@ -445,16 +445,16 @@ class TranscriptWhisperFetcher:
             if cleanup and audio_path is not None and audio_path.exists():
                 try:
                     audio_path.unlink()
-                    print(f"🧹 Đã xóa file audio tạm: {audio_path}")
+                    print(f"🧹 Removed temporary audio file: {audio_path}")
                 except Exception as e:
-                    print(f"⚠ Không thể xóa file audio tạm: {e}")
+                    print(f"⚠ Failed to remove temporary audio file: {e}")
 
 
 # --------------------------------------------------------
 # Utility functions
 # --------------------------------------------------------
 def extract_playlist_id(url: str) -> Optional[str]:
-    """Trích xuất playlist ID từ URL"""
+    """Extract playlist ID from URL"""
     patterns = [
         r"list=([a-zA-Z0-9_-]+)",
         r"playlist\?list=([a-zA-Z0-9_-]+)",
@@ -465,7 +465,7 @@ def extract_playlist_id(url: str) -> Optional[str]:
         if match:
             return match.group(1)
 
-    # Nếu đã là ID thuần
+    # Already a bare playlist ID
     if re.match(r"^[a-zA-Z0-9_-]+$", url):
         return url
 
@@ -473,20 +473,20 @@ def extract_playlist_id(url: str) -> Optional[str]:
 
 
 def save_json(data: Dict[str, Any], file_path: Union[str, Path]) -> None:
-    """Lưu dữ liệu vào file JSON"""
+    """Save data to a JSON file"""
     try:
         file_path = Path(file_path)
         file_path.parent.mkdir(parents=True, exist_ok=True)
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
-        print(f"Đã lưu: {file_path}")
+        print(f"Saved: {file_path}")
     except Exception as e:
-        print(f"Lỗi khi lưu file {file_path}: {e}")
+        print(f"Error saving file {file_path}: {e}")
         raise
 
 
 def load_json(file_path: Union[str, Path]) -> Optional[Dict[str, Any]]:
-    """Đọc dữ liệu từ file JSON"""
+    """Read data from a JSON file"""
     file_path = Path(file_path)
     try:
         with open(file_path, "r", encoding="utf-8") as f:
@@ -494,12 +494,12 @@ def load_json(file_path: Union[str, Path]) -> Optional[Dict[str, Any]]:
     except FileNotFoundError:
         return None
     except Exception as e:
-        print(f"Lỗi khi đọc file {file_path}: {e}")
+        print(f"Error reading file {file_path}: {e}")
         return None
 
 
 # --------------------------------------------------------
-# Chuẩn hoá segments & format TXT
+# Segment normalization & TXT formatting
 # --------------------------------------------------------
 def normalize_api_segments(raw_segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
@@ -529,7 +529,7 @@ def normalize_whisper_segments(
 ) -> List[Dict[str, Any]]:
     """
     Whisper: [{'start':..., 'end':..., 'text':...}]
-    → format giống API: [{'start', 'end', 'text'}, ...]
+    → same format as API: [{'start', 'end', 'text'}, ...]
     """
     norm: List[Dict[str, Any]] = []
     for seg in raw_segments:
@@ -549,8 +549,8 @@ def normalize_whisper_segments(
 def segments_to_txt_with_timestamp(segments: List[Dict[str, Any]]) -> str:
     """
     Input:  [{'start':..., 'end':..., 'text':...}]
-    Output: string nhiều dòng (mỗi line một segment):
-      H:MM:SS - H:MM:SS, nội dung
+    Output: multi-line string (one segment per line):
+      H:MM:SS - H:MM:SS, content
     """
     lines: List[str] = []
     for seg in segments:

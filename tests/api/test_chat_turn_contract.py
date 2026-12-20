@@ -77,22 +77,22 @@ class Workflow:
 
 def test_api_retries_and_recovers_a_saved_turn(chat_api, monkeypatch):
     client, _, _ = chat_api
-    workflow = Workflow(None, "Câu trả lời đã lưu")
+    workflow = Workflow(None, "Saved answer")
     monkeypatch.setattr(service, "workflow", workflow)
-    payload = {"conversation_id": "first", "turn_id": str(uuid.uuid4()), "user_message": "Câu hỏi"}
+    payload = {"conversation_id": "first", "turn_id": str(uuid.uuid4()), "user_message": "Question"}
 
     failure = events(client.post("/chat/stream", json=payload))
     assert failure[0]["type"] == "error"
     success = events(client.post("/chat/stream", json=payload))
     assert success[-1] == "[DONE]"
-    assert success[-2]["response"]["text"] == "Câu trả lời đã lưu"
+    assert success[-2]["response"]["text"] == "Saved answer"
     assert events(client.post("/chat/stream", json=payload)) == success
-    different = events(client.post("/chat/stream", json={**payload, "user_message": "Khác"}))
+    different = events(client.post("/chat/stream", json={**payload, "user_message": "Different"}))
     assert different[-2]["type"] == "error"
-    assert workflow.inputs == [["Câu hỏi"], ["Câu hỏi"]]
+    assert workflow.inputs == [["Question"], ["Question"]]
     history = client.get("/chat/history", params={"session_id": "first"}).json()
     assert [(row["role"], row["content"]) for row in history] == [
-        ("user", "Câu hỏi"), ("assistant", "Câu trả lời đã lưu"),
+        ("user", "Question"), ("assistant", "Saved answer"),
     ]
     assert all(set(row) == {
         "id", "user_id", "session_id", "role", "content", "agent_type", "metadata_json", "created_at",
@@ -104,19 +104,19 @@ def test_api_history_returns_newest_page_of_one_session(chat_api, monkeypatch):
     client, engine, user_id = chat_api
     with Session(engine) as db:
         db.add_all([
-            ChatHistory(user_id=user_id, session_id="first", role="user", content=f"Tin {i}")
+            ChatHistory(user_id=user_id, session_id="first", role="user", content=f"Message {i}")
             for i in range(55)
-        ] + [ChatHistory(user_id=user_id, session_id="second", role="user", content="Phiên khác")])
+        ] + [ChatHistory(user_id=user_id, session_id="second", role="user", content="Other session")])
         db.commit()
 
-    assert [row["content"] for row in client.get("/chat/history").json()] == ["Phiên khác"]
+    assert [row["content"] for row in client.get("/chat/history").json()] == ["Other session"]
     first = client.get("/chat/history", params={"session_id": "first"}).json()
-    assert [row["content"] for row in first] == [f"Tin {i}" for i in range(5, 55)]
+    assert [row["content"] for row in first] == [f"Message {i}" for i in range(5, 55)]
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)
     monkeypatch.setattr(service, "MAX_HISTORY_MESSAGES", 4)
-    client.post("/chat/stream", json={"conversation_id": "first", "user_message": "Câu mới"})
-    assert workflow.inputs == [[*(f"Tin {i}" for i in range(51, 55)), "Câu mới"]]
+    client.post("/chat/stream", json={"conversation_id": "first", "user_message": "New question"})
+    assert workflow.inputs == [[*(f"Message {i}" for i in range(51, 55)), "New question"]]
 
 
 def test_api_deletes_only_the_current_users_session(chat_api):
@@ -131,9 +131,9 @@ def test_api_deletes_only_the_current_users_session(chat_api):
             for role in ("user", "assistant")
         ])
         db.add_all([
-            ChatHistory(user_id=user_id, session_id="keep", role="user", content="Phiên khác"),
-            ChatHistory(user_id=other_id, session_id=session_id, role="user", content="Cùng mã phiên"),
-            ChatHistory(user_id=other_id, session_id="private", role="user", content="Phiên riêng tư"),
+            ChatHistory(user_id=user_id, session_id="keep", role="user", content="Other session"),
+            ChatHistory(user_id=other_id, session_id=session_id, role="user", content="Same session id"),
+            ChatHistory(user_id=other_id, session_id="private", role="user", content="Private session"),
         ])
         db.commit()
 
@@ -152,7 +152,7 @@ def test_api_deletes_only_the_current_users_session(chat_api):
 
     with Session(engine) as db:
         assert {row.content for row in db.query(ChatHistory).all()} == {
-            "Phiên khác", "Cùng mã phiên", "Phiên riêng tư",
+            "Other session", "Same session id", "Private session",
         }
 
 
@@ -160,7 +160,7 @@ def test_api_deletes_only_the_current_users_session(chat_api):
 def test_api_does_not_restore_a_session_deleted_during_a_turn(chat_api, monkeypatch, history_limit):
     client, engine, user_id = chat_api
     with Session(engine) as db:
-        db.add(ChatHistory(user_id=user_id, session_id="first", role="user", content="Câu cũ"))
+        db.add(ChatHistory(user_id=user_id, session_id="first", role="user", content="Old message"))
         db.commit()
 
     class WorkflowWithDelete(Workflow):
@@ -170,16 +170,16 @@ def test_api_does_not_restore_a_session_deleted_during_a_turn(chat_api, monkeypa
             with Session(engine) as db:
                 assert service.delete_chat_session(db, user_id, "first")
 
-    workflow = WorkflowWithDelete("Không được lưu")
+    workflow = WorkflowWithDelete("Must not save")
     monkeypatch.setattr(service, "workflow", workflow)
     monkeypatch.setattr(service, "MAX_HISTORY_MESSAGES", history_limit)
     frames = events(client.post("/chat/stream", json={
-        "conversation_id": "first", "turn_id": "new", "user_message": "Câu mới",
+        "conversation_id": "first", "turn_id": "new", "user_message": "New question",
     }))
 
     assert frames[-2]["type"] == "error"
-    assert "đã bị xóa" in frames[-2]["content"]
-    expected_messages = ["Câu cũ", "Câu mới"] if history_limit else ["Câu mới"]
+    assert "deleted" in frames[-2]["content"]
+    expected_messages = ["Old message", "New question"] if history_limit else ["New question"]
     assert workflow.inputs == [expected_messages]
     assert client.get("/chat/sessions").json() == []
 
@@ -191,14 +191,14 @@ def test_api_sends_sse_error_on_history_failure(chat_api):
     def fail_history(*_args):
         raise RuntimeError("fixture history read failure")
 
-    frames = events(client.post("/chat/stream", json={"conversation_id": "first", "user_message": "Hỏi"}))
+    frames = events(client.post("/chat/stream", json={"conversation_id": "first", "user_message": "Ask"}))
     assert frames[0]["type"] == "error"
     assert len(frames) == 2 and frames[-1] == "[DONE]"
 
 
 def test_api_cache_hit_commit_failure_is_retriable(chat_api, monkeypatch):
     client, engine, user_id = chat_api
-    response = {"text": "Câu trả lời trong cache", "type": "direct"}
+    response = {"text": "Cached answer", "type": "direct"}
 
     class Cached:
         def __init__(self, _client):
@@ -213,7 +213,7 @@ def test_api_cache_hit_commit_failure_is_retriable(chat_api, monkeypatch):
     monkeypatch.setattr(service, "SEMANTIC_CACHE_ENABLED", True)
     monkeypatch.setattr(service, "SemanticCache", Cached)
     client.app.dependency_overrides[chat.get_redis_binary] = lambda: object()
-    payload = {"conversation_id": "first", "turn_id": str(uuid.uuid4()), "user_message": "Hỏi"}
+    payload = {"conversation_id": "first", "turn_id": str(uuid.uuid4()), "user_message": "Ask"}
 
     def fail_insert(_connection, _cursor, statement, *_args):
         if statement.startswith("INSERT INTO chat_history"):
@@ -241,10 +241,10 @@ def test_api_rejects_turn_id_without_conversation(chat_api, monkeypatch, convers
     workflow = Workflow()
     monkeypatch.setattr(service, "workflow", workflow)
 
-    result = client.post("/chat/stream", json={"turn_id": "one", "user_message": "Hỏi", **conversation})
+    result = client.post("/chat/stream", json={"turn_id": "one", "user_message": "Ask", **conversation})
 
     assert result.status_code == 422
-    assert "Cần cung cấp conversation_id khi gửi turn_id." in result.json()["detail"][0]["msg"]
+    assert "conversation_id is required when turn_id is provided." in result.json()["detail"][0]["msg"]
     assert not workflow.inputs
     with Session(engine) as db:
         assert db.query(ChatHistory).count() == 0
@@ -256,22 +256,22 @@ def test_api_preserves_turnless_chat_requests(chat_api, monkeypatch, conversatio
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)
 
-    first = events(client.post("/chat/stream", json={"user_message": "Câu hỏi", **conversation}))
+    first = events(client.post("/chat/stream", json={"user_message": "Question", **conversation}))
     session_id = first[-2]["conversation_id"]
     if conversation:
         assert session_id == conversation["conversation_id"]
     else:
         assert str(uuid.UUID(session_id)) == session_id
     assert first[-1] == "[DONE]"
-    assert workflow.inputs == [["Câu hỏi"]]
+    assert workflow.inputs == [["Question"]]
 
 
-def math_response(content, goal="Tìm x"):
+def math_response(content, goal="Find x"):
     return {
         "math_data": {
             "goal": goal,
             "steps": [{"title": "", "content": content}],
-            "verification": {"status": "warning", "details": "Chưa kiểm chứng."},
+            "verification": {"status": "warning", "details": "Not verified."},
         },
     }
 
@@ -279,7 +279,7 @@ def math_response(content, goal="Tìm x"):
 def quiz_response(**fields):
     return {
         "quizzes": [{
-            "question": "Phép tính nào đúng?", "options": ["A", "B"],
+            "question": "Which calculation is correct?", "options": ["A", "B"],
             "video_url": "", "timestamp": "", **fields,
         }],
     }
@@ -307,7 +307,7 @@ def tutor_response(urls, text):
     ("direct", {"text": "\u200b\ufeff"}),
     ("direct", {"text": "\u2060"}),
     ("direct", {"text": "\u200e\u200f"}),
-    ("quiz", {"quizzes": [{"question": "Hỏi?", "options": [{"bad": True}]}]}),
+    ("quiz", {"quizzes": [{"question": "Ask?", "options": [{"bad": True}]}]}),
     ("quiz", quiz_response(question=" ")),
     ("quiz", quiz_response(options=["", "B"])),
     ("quiz", quiz_response(options=[])),
@@ -315,11 +315,11 @@ def tutor_response(urls, text):
     ("quiz", quiz_response(video_url="https://example.test/video", timestamp="01:70")),
     ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer=" ")),
     ("tutor", {"type": "rag", "video_url": ["https://example.test"]}),
-    ("tutor", tutor_response([" "], "Đọc bài giảng [0].")),
-    ("tutor", tutor_response(["javascript:alert(1)"], "Đọc bài giảng.")),
-    ("tutor", tutor_response(["example.test/video"], "Đọc bài giảng [0].")),
-    ("tutor", tutor_response(["//example.test/video"], "Đọc bài giảng [0].")),
-    ("tutor", tutor_response(["https://example.test:443\u0085"], "Đọc bài giảng [0].")),
+    ("tutor", tutor_response([" "], "Read lecture [0].")),
+    ("tutor", tutor_response(["javascript:alert(1)"], "Read lecture.")),
+    ("tutor", tutor_response(["example.test/video"], "Read lecture [0].")),
+    ("tutor", tutor_response(["//example.test/video"], "Read lecture [0].")),
+    ("tutor", tutor_response(["https://example.test:443\u0085"], "Read lecture [0].")),
     ("quiz", quiz_response(question="\ufeff\u0085")),
     ("quiz", quiz_response(question="\u200b")),
     ("quiz", quiz_response(options=["\u200b", "Sai"])),
@@ -337,9 +337,9 @@ def tutor_response(urls, text):
 ])
 def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
-    workflow = Workflow({"type": route, "text": "Kết quả lỗi", **metadata}, "OK", route=route)
+    workflow = Workflow({"type": route, "text": "Error result", **metadata}, "OK", route=route)
     monkeypatch.setattr(service, "workflow", workflow)
-    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Ask"}
 
     frames = events(client.post("/chat/stream", json=payload))
     assert [frame["type"] for frame in frames[:-1]] == ["error"]
@@ -355,37 +355,37 @@ def test_api_rejects_unusable_answers_before_committing(chat_api, monkeypatch, r
     ("math", math_response("$x=1$")),
     ("quiz", quiz_response()),
     ("quiz", quiz_response(correct_answer="B")),
-    ("quiz", quiz_response(options=["Sai", "S\u200dai"], correct_answer="Sai")),
-    ("quiz", quiz_response(options=["Đúng", " Đúng ", "Sai"], correct_answer="C")),
-    ("quiz", quiz_response(question="Chọn \u2067Đúng\u2069", options=["\u200eĐúng", "S\u200dai"], correct_answer="\u200fĐúng")),
+    ("quiz", quiz_response(options=["False", "F\u200dalse"], correct_answer="False")),
+    ("quiz", quiz_response(options=["True", " True ", "False"], correct_answer="C")),
+    ("quiz", quiz_response(question="Select \u2067True\u2069", options=["\u200eTrue", "F\u200dalse"], correct_answer="\u200fTrue")),
     ("quiz", quiz_response(question="\u2067اِختر\u2069", options=["نَعَ\u200dم", "لا"], correct_answer="نَعَ\u200dم")),
-    ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="Phép cộng")),
+    ("quiz", quiz_response(question_type="short_answer", options=[], correct_answer="Addition")),
     ("quiz", quiz_response(options=[" A ", "B"], correct_answer="A ", video_url="https://example.test/video")),
-    ("tutor", tutor_response(["", "https://example.test/video"], "Dùng `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n")),
-    ("tutor", tutor_response(["https://example.test/video"], "- ```js\n  a[42]\n  ```\n\n> - ~~~js\n>   a[43]\n>   ~~~\n\nĐọc [0].")),
-    ("tutor", tutor_response(["https://example.test/video"], "Dùng $a[42]$ rồi xem bài giảng [0].")),
-    ("tutor", tutor_response(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nGiá $5, đọc [0].")),
-    ("tutor", tutor_response(["https://example.test/video?price=$5"], "Giá $5, đọc [0].")),
-    ("tutor", tutor_response(["https://example.test/video"], "Xem [https://example.test/a?$filter=x] rồi đọc [0] và đặt $a[42]$.")),
-    ("tutor", tutor_response([], "Đọc bài giảng [2].")),
+    ("tutor", tutor_response(["", "https://example.test/video"], "Use `a[100]` [1].\n\n~~~js\narr[200]\n~~~~\n\n    arr[300]\n")),
+    ("tutor", tutor_response(["https://example.test/video"], "- ```js\n  a[42]\n  ```\n\n> - ~~~js\n>   a[43]\n>   ~~~\n\nRead [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "Use $a[42]$ then read lecture [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "> - $$\n>   a[42]\n>   $$$\n\nPrice $5, read [0].")),
+    ("tutor", tutor_response(["https://example.test/video?price=$5"], "Price $5, read [0].")),
+    ("tutor", tutor_response(["https://example.test/video"], "See [https://example.test/a?$filter=x] then read [0] and set $a[42]$.")),
+    ("tutor", tutor_response([], "Read lecture [2].")),
 ])
 def test_api_commits_and_replays_usable_answers(chat_api, monkeypatch, route, metadata):
     client, _, _ = chat_api
-    response = {"type": route, "text": "Kết quả", **metadata}
+    response = {"type": route, "text": "Result", **metadata}
     workflow = Workflow(response, route=route)
     monkeypatch.setattr(service, "workflow", workflow)
-    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Ask"}
 
     frames = events(client.post("/chat/stream", json=payload))
     assert frames[-2]["response"] == response
     assert frames[-1] == "[DONE]"
     assert events(client.post("/chat/stream", json=payload)) == frames
-    assert workflow.inputs == [["Hỏi"]]
+    assert workflow.inputs == [["Ask"]]
 
 
 @pytest.mark.parametrize(("field", "expected_message"), [
-    ("num_questions", "Không xác định được số câu yêu cầu."),
-    ("options_per_question", "Không xác định được số lựa chọn yêu cầu."),
+    ("num_questions", "Could not determine the requested number of questions."),
+    ("options_per_question", "Could not determine the requested number of options."),
 ])
 def test_api_reports_deliberate_quiz_input_errors(chat_api, monkeypatch, field, expected_message):
     client, _, _ = chat_api
@@ -399,8 +399,8 @@ def test_api_reports_deliberate_quiz_input_errors(chat_api, monkeypatch, field, 
             yield {"event": "on_chain_end", "metadata": {"langgraph_node": "quiz"}, "data": {"output": output}}
 
     monkeypatch.setattr(service, "workflow", QuizWorkflow())
-    frames = events(client.post("/chat/stream", json={"user_message": "Tạo quiz"}))
-    assert frames == [{"type": "error", "content": f"Lỗi tạo quiz: {expected_message}"}, "[DONE]"]
+    frames = events(client.post("/chat/stream", json={"user_message": "Create quiz"}))
+    assert frames == [{"type": "error", "content": f"Quiz error: {expected_message}"}, "[DONE]"]
     assert client.get("/chat/history").json() == []
 
 
@@ -408,16 +408,16 @@ def test_api_refuses_to_replay_unusable_saved_metadata(chat_api, monkeypatch):
     client, engine, _ = chat_api
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)
-    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Ask"}
     assert events(client.post("/chat/stream", json=payload))[-2]["type"] == "metadata"
     with Session(engine) as db:
         assistant = db.query(ChatHistory).filter_by(role="assistant").one()
-        assistant.metadata_json = {"type": "math", "text": "Kết quả lỗi", **math_response("\ufeff")}
+        assistant.metadata_json = {"type": "math", "text": "Error result", **math_response("\ufeff")}
         db.commit()
 
     frames = events(client.post("/chat/stream", json=payload))
     assert [frame["type"] for frame in frames[:-1]] == ["error"]
-    assert workflow.inputs == [["Hỏi"]]
+    assert workflow.inputs == [["Ask"]]
 
 
 def test_api_ignores_unusable_cached_metadata(chat_api, monkeypatch):
@@ -428,7 +428,7 @@ def test_api_ignores_unusable_cached_metadata(chat_api, monkeypatch):
             pass
 
         async def get(self, _prompt, *, scope):
-            return tutor_response(["https://example.test:443\u0085"], "Kết quả lỗi"), None
+            return tutor_response(["https://example.test:443\u0085"], "Error result"), None
 
     workflow = Workflow("OK")
     monkeypatch.setattr(service, "workflow", workflow)
@@ -436,15 +436,15 @@ def test_api_ignores_unusable_cached_metadata(chat_api, monkeypatch):
     monkeypatch.setattr(service, "SemanticCache", InvalidCache)
     client.app.dependency_overrides[chat.get_redis_binary] = lambda: object()
 
-    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Ask"}
     assert events(client.post("/chat/stream", json=payload))[-2]["response"]["text"] == "OK"
-    assert workflow.inputs == [["Hỏi"]]
+    assert workflow.inputs == [["Ask"]]
 
 
 @pytest.mark.parametrize("key", ["conversation_id", "turn_id"])
 def test_api_rejects_an_id_wider_than_storage(chat_api, key):
     client, _, _ = chat_api
-    response = client.post("/chat/stream", json={"user_message": "Hỏi", key: "a" * 101})
+    response = client.post("/chat/stream", json={"user_message": "Ask", key: "a" * 101})
     assert response.status_code == 422
 
 
@@ -458,11 +458,11 @@ def test_api_concurrent_attempts_share_one_committed_answer(chat_api, monkeypatc
             yield {
                 "event": "on_chain_end",
                 "metadata": {"langgraph_node": "direct"},
-                "data": {"output": {"response": {"text": f"Đáp án {attempt}", "type": "direct"}}},
+                "data": {"output": {"response": {"text": f"Answer {attempt}", "type": "direct"}}},
             }
 
     monkeypatch.setattr(service, "workflow", ConcurrentWorkflow())
-    payload = {"conversation_id": "first", "turn_id": str(uuid.uuid4()), "user_message": "Câu hỏi"}
+    payload = {"conversation_id": "first", "turn_id": str(uuid.uuid4()), "user_message": "Question"}
 
     def send():
         with TestClient(client.app) as worker:
@@ -474,7 +474,7 @@ def test_api_concurrent_attempts_share_one_committed_answer(chat_api, monkeypatc
     assert first == second
     answer = first[-2]["response"]["text"]
     history = client.get("/chat/history", params={"session_id": "first"}).json()
-    assert [row["content"] for row in history] == ["Câu hỏi", answer]
+    assert [row["content"] for row in history] == ["Question", answer]
 
 
 @pytest.mark.parametrize("provider_raises", [False, True])
@@ -486,7 +486,7 @@ def test_api_overlapping_failed_retry_replays_the_committed_winner(chat_api, mon
     class OverlappingWorkflow:
         async def astream_events(self, *_args, **_kwargs):
             attempt = await asyncio.to_thread(both_generating.wait, 5)
-            response = {"text": "Đáp án đã lưu", "type": "direct"}
+            response = {"text": "Saved answer", "type": "direct"}
             if attempt == 1:
                 assert await asyncio.to_thread(winner_finished.wait, 10)
                 if provider_raises:
@@ -499,7 +499,7 @@ def test_api_overlapping_failed_retry_replays_the_committed_winner(chat_api, mon
             }
 
     monkeypatch.setattr(service, "workflow", OverlappingWorkflow())
-    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Hỏi"}
+    payload = {"conversation_id": "first", "turn_id": "one", "user_message": "Ask"}
 
     def send():
         with TestClient(client.app) as worker:
@@ -511,5 +511,5 @@ def test_api_overlapping_failed_retry_replays_the_committed_winner(chat_api, mon
         first, second = pool.map(lambda _: send(), range(2))
 
     assert first == second
-    assert first[-2]["response"]["text"] == "Đáp án đã lưu"
+    assert first[-2]["response"]["text"] == "Saved answer"
     assert len(client.get("/chat/history").json()) == 2

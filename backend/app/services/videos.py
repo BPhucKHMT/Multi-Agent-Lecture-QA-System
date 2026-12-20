@@ -1,5 +1,5 @@
 """
-Service quản lý danh sách video từ artifacts.
+Service managing the video catalog from artifacts.
 """
 
 import json as json_lib
@@ -38,7 +38,7 @@ def _normalize_video_title(stem: str) -> str:
 
 
 def _stable_video_uuid(key: str) -> uuid.UUID:
-    """Sinh UUID ổn định từ khóa nội bộ để khớp schema response."""
+    """Generate a stable UUID from an internal key to match the response schema."""
     return uuid.uuid5(_VIDEO_ID_NAMESPACE, key)
 
 
@@ -91,25 +91,25 @@ def _build_video_index() -> list[dict[str, Any]]:
     videos_dir = os.getenv("PUQ_VIDEOS_DIR", "artifacts/videos")
     videos_root = Path(videos_dir)
     if not videos_root.exists() or not videos_root.is_dir():
-        logger.warning(f"Thư mục videos không tồn tại: {videos_root}")
+        logger.warning(f"Videos directory does not exist: {videos_root}")
         return []
 
     deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
 
-    # Chế độ chỉ đọc từ metadata.json (Không quét file vật lý để tiết kiệm tài nguyên)
+    # Read only from metadata.json (do not scan physical video files to save resources)
     for metadata_file in videos_root.glob("*/metadata.json"):
         course_name = metadata_file.parent.name
         try:
             payload = json_lib.loads(metadata_file.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError, RecursionError) as exc:
             logger.warning(
-                "Lỗi đọc metadata tại %s: %s", metadata_file, type(exc).__name__
+                "Failed to read metadata at %s: %s", metadata_file, type(exc).__name__
             )
             continue
 
         videos = payload.get("videos") if isinstance(payload, dict) else None
         if not isinstance(videos, list):
-            logger.warning("Danh sách video không hợp lệ tại %s", metadata_file)
+            logger.warning("Invalid video list at %s", metadata_file)
             continue
 
         skipped = 0
@@ -125,7 +125,7 @@ def _build_video_index() -> list[dict[str, Any]]:
             parsed_url = _video_url(video.get("url"))
             video_url = str(parsed_url) if parsed_url is not None else None
             identity = (course_name, *_source_key(video_id, parsed_url, title))
-            # Ưu tiên bản sao có ID nguồn và URL hợp lệ, kể cả khi đảo thứ tự metadata.
+            # Prefer entries with a valid source ID and URL regardless of metadata ordering.
             rank = (video_id is None, video_url is None, normalized_title, video_url or "")
             if identity in deduped and deduped[identity]["_rank"] <= rank:
                 continue
@@ -140,7 +140,7 @@ def _build_video_index() -> list[dict[str, Any]]:
                 "course": course_name,
                 "thumbnail_url": thumbnail_url,
                 "video_url": video_url,
-                "file_name": None,  # Không dùng file local
+                "file_name": None,  # Do not use local files
                 "relative_path": None,
                 "file_size_mb": None,
                 "_rank": rank,
@@ -152,12 +152,12 @@ def _build_video_index() -> list[dict[str, Any]]:
 
         if skipped:
             logger.warning(
-                "Bỏ qua %d bản ghi video không hợp lệ tại %s", skipped, metadata_file
+                "Skipped %d invalid video records at %s", skipped, metadata_file
             )
 
     legacy_counts = Counter(item["_legacy_key"] for item in deduped.values())
     for identity, item in deduped.items():
-        # Giữ UUID cũ khi khóa theo tiêu đề chỉ trỏ tới một video.
+        # Preserve legacy UUID when the title key uniquely identifies one video.
         legacy_key = item["_legacy_key"]
         key = legacy_key if legacy_counts[legacy_key] == 1 else json_lib.dumps(identity)
         item["id"] = _stable_video_uuid(key)

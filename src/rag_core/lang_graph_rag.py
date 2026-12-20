@@ -1,17 +1,17 @@
 """LangGraph Multi-Agent Supervisor workflow.
 
-Module này là điểm điều phối chính của AI engine. Supervisor nhận lịch sử chat,
-chuẩn hóa input người dùng, chọn đúng một tool/agent chuyên trách rồi chuyển
-state sang node tương ứng.
+Main orchestrator of the AI engine. The supervisor receives chat history,
+normalizes user input, selects exactly one specialized tool/agent, and routes
+state to the corresponding node.
 
-Các nhánh xử lý chính:
-- Tutor: truy hồi bài giảng bằng RAG và trả citation.
-- Coding: sinh code Python, giải thích và ghi trạng thái kiểm chứng.
-- Math: diễn giải lời giải bằng LaTeX và ghi trạng thái kiểm chứng.
-- Quiz: tạo câu hỏi trắc nghiệm từ context bài giảng.
-- Direct: trả lời chào hỏi/câu hỏi xã giao không cần retrieval.
+Main branches:
+- Tutor: retrieve lecture context via RAG and return cited answers.
+- Coding: generate Python code, explain heavy training scripts, and report verification status.
+- Math: write LaTeX derivations and report verification status.
+- Quiz: generate practice questions from lecture context.
+- Direct: reply to greetings and casual questions without retrieval.
 
-Response cuối cùng được backend stream về frontend và lưu vào PostgreSQL.
+The backend streams the final response to the frontend and persists it in PostgreSQL.
 """
 
 
@@ -49,19 +49,19 @@ llm = get_supervisor_llm()
 
 @tool("AskTutor")
 def ask_tutor_tool(query: str, expand_query: bool = True) -> str:
-    """Dùng khi người dùng hỏi lý thuyết môn học cần truy hồi tri thức."""
+    """Use when the user asks academic or course theory questions requiring knowledge retrieval."""
     return query
 
 
 @tool("CodeAssistant")
 def code_assistant_tool(query: str) -> str:
-    """Dùng khi yêu cầu liên quan đến code hoặc sửa lỗi lập trình."""
+    """Use when the request involves writing, explaining, or debugging code."""
     return query
 
 
 @tool("MathSolver")
 def math_solver_tool(query: str) -> str:
-    """Dùng khi người dùng cần giải bài toán hoặc suy luận toán học."""
+    """Use when the user needs to solve a math problem or perform mathematical reasoning."""
     return query
 
 
@@ -80,7 +80,7 @@ def generate_quiz_tool(
     include_explanations: bool = True,
     tags: Optional[list[str]] = None,
 ) -> str:
-    """Dùng khi người dùng muốn tạo quiz/trắc nghiệm."""
+    """Use when the user wants to generate a quiz or practice questions."""
     details = {
         "query": query,
         "topic": topic,
@@ -100,7 +100,7 @@ def generate_quiz_tool(
 
 @tool("AskGeneral")
 def ask_general_tool(query: str) -> str:
-    """Dùng khi người dùng chào hỏi, tán gẫu, hoặc hỏi các câu hỏi chung ( ví dụ hôm nay ăn gì, chơi gì) không liên quan đến kiến thức ML, AI, toán hoặc lập trình."""
+    """Use for greetings, small talk, or general questions unrelated to ML, AI, math, or programming."""
     return query
 
 
@@ -113,35 +113,35 @@ SUPERVISOR_TOOLS = [
 ]
 
 SUPERVISOR_ROUTE_CRITERIA: dict[str, str] = {
-    "AskTutor": "Kiến thức học thuật hoặc lý thuyết cần truy hồi bài giảng; ưu tiên khi phân vân với AskGeneral.",
-    "MathSolver": "Bài toán, phép tính, chứng minh, đạo hàm, tích phân hoặc suy luận toán học.",
-    "CodeAssistant": "Viết, giải thích, sửa lỗi code hoặc câu hỏi về cú pháp lập trình.",
-    "GenerateQuiz": "Yêu cầu tạo quiz hoặc câu hỏi trắc nghiệm.",
-    "AskGeneral": "Chào hỏi, xã giao hoặc câu hỏi chung không cần truy hồi bài giảng.",
+    "AskTutor": "Academic knowledge or theory requiring lecture retrieval; prefer over AskGeneral when unsure.",
+    "MathSolver": "Math problems, calculations, proofs, derivatives, integrals, or mathematical reasoning.",
+    "CodeAssistant": "Writing, explaining, debugging code, or programming syntax questions.",
+    "GenerateQuiz": "Requests to generate a quiz or practice questions.",
+    "AskGeneral": "Greetings, small talk, or general questions that do not need lecture retrieval.",
 }
 
 SUPERVISOR_SYSTEM_PROMPT = (
-    "Bạn là một Supervisor (Bộ điều phối) thông minh. Nhiệm vụ của bạn là phân loại yêu cầu của người dùng.\n\n"
+    "You are an intelligent Supervisor router. Your job is to classify the user's request.\n\n"
 
-    "CÁC CÔNG CỤ CÓ SẴN:\n"
-    "1. AskTutor: Dùng khi hỏi về nội dung học thuật, lý thuyết liên quan đến AI, Machine Learning, Deep Learning "
-    "(ví dụ: diffusion model, loss function, transformers, CNN, LLM, attention, gradient descent, etc.) "
-    "hoặc bất kỳ kiến thức chuyên môn nào.\n"
-    "2. MathSolver: Dùng khi giải toán, tính toán công thức, đạo hàm, tích phân, chứng minh toán học.\n"
-    "3. CodeAssistant: Dùng khi viết code, sửa lỗi lập trình hoặc hỏi về cú pháp.\n"
-    "4. GenerateQuiz: Dùng khi người dùng muốn làm trắc nghiệm.\n"
-    "5. AskGeneral: CHỈ dùng cho chào hỏi, xã giao, hoặc hỏi về chatbot.\n\n"
+    "AVAILABLE TOOLS:\n"
+    "1. AskTutor: Use for academic content or theory related to AI, Machine Learning, Deep Learning "
+    "(e.g., diffusion model, loss function, transformers, CNN, LLM, attention, gradient descent, etc.) "
+    "or any domain knowledge.\n"
+    "2. MathSolver: Use for solving math problems, computing formulas, derivatives, integrals, or mathematical proofs.\n"
+    "3. CodeAssistant: Use for writing code, debugging, or programming syntax questions.\n"
+    "4. GenerateQuiz: Use when the user wants to generate a quiz or practice questions.\n"
+    "5. AskGeneral: Use ONLY for greetings, small talk, or questions about the chatbot.\n\n"
 
-    "QUY TẮC CỰC KỲ QUAN TRỌNG:\n"
-    "- Bạn là một bộ điều phối thuần túy. BẮT BUỘC phải gọi đúng 1 công cụ.\n"
-    "- KHÔNG được trả lời nội dung.\n"
-    "- Khi đã quyết định gọi công cụ, chỉ trả về tool call. Không viết câu trả lời giải thích thêm.\n\n"
+    "CRITICAL RULES:\n"
+    "- You are a pure router. You MUST call exactly one tool.\n"
+    "- Do NOT answer the user's question directly.\n"
+    "- Return only the tool call with no extra explanatory text.\n\n"
 
-    "QUY TẮC PHÂN LOẠI (ƯU TIÊN CAO):\n"
-    "- Nếu câu hỏi chứa thuật ngữ kỹ thuật (ví dụ: diffusion, transformer, CNN, loss, model, training, AI) "
-    "→ LUÔN chọn AskTutor.\n"
-    "- Nếu có bất kỳ nghi ngờ nào giữa AskTutor và AskGeneral → CHỌN AskTutor.\n"
-    "- AskGeneral CHỈ dùng khi KHÔNG có nội dung học thuật.\n"
+    "CLASSIFICATION RULES (HIGH PRIORITY):\n"
+    "- If the question contains technical terms (e.g., diffusion, transformer, CNN, loss, model, training, AI) "
+    "→ ALWAYS choose AskTutor.\n"
+    "- Whenever in doubt between AskTutor and AskGeneral → CHOOSE AskTutor.\n"
+    "- Choose AskGeneral ONLY when there is no academic content.\n"
 )
 
 supervisor_prompt = ChatPromptTemplate.from_messages(
@@ -224,7 +224,7 @@ async def node_supervisor(
     state: State,
     config: RunnableConfig | None = None,
 ):
-    """Điều phối bằng Jev qua Experiential Labs, fallback sang GPT-6 Luna nếu lỗi."""
+    """Route via Experiential Labs Jev, falling back to GPT-6 Luna on failure."""
     messages = state.get("messages", [])
 
     try:
@@ -318,23 +318,23 @@ async def node_supervisor(
         logger.error("Supervisor error: %s", type(error).__name__)
         return {
             "tool_calls": [
-                {"name": "AskGeneral", "args": {"query": "Lỗi hệ thống điều phối."}}
+                {"name": "AskGeneral", "args": {"query": "Supervisor routing error."}}
             ]
         }
 
 
 
 def router(state: State) -> str:
-    """Chuyển tool call của Supervisor thành tên node LangGraph kế tiếp."""
+    """Convert the Supervisor tool call into the next LangGraph node name."""
     messages = state.get("messages", [])
     last_message = messages[-1]
 
-    # Kiểm tra tool_calls
+    # Inspect tool_calls
     tool_calls = state.get("tool_calls")
     if not tool_calls and hasattr(last_message, "tool_calls"):
         tool_calls = getattr(last_message, "tool_calls", None)
 
-    decision = "direct" # Mặc định là General Talk
+    decision = "direct" # Default to general talk
 
     if tool_calls:
         tool_call = tool_calls[0]
@@ -365,7 +365,7 @@ async def node_coding_wrapper(
     state: State,
     config: RunnableConfig | None = None,
 ):
-    """Adapter giữa State chung của graph và Coding subgraph riêng."""
+    """Adapter between the shared graph State and the Coding subgraph."""
     args = _extract_tool_args_from_state(state, "CodeAssistant")
     query = args.get("query", "")
     invoke_kwargs = {"config": config} if config is not None else {}
@@ -379,7 +379,7 @@ async def node_math_wrapper(
     state: State,
     config: RunnableConfig | None = None,
 ):
-    """Adapter giữa State chung của graph và Math subgraph riêng."""
+    """Adapter between the shared graph State and the Math subgraph."""
     args = _extract_tool_args_from_state(state, "MathSolver")
     query = args.get("query", "")
     invoke_kwargs = {"config": config} if config is not None else {}
@@ -390,7 +390,7 @@ async def node_math_wrapper(
 graph = StateGraph(State)
 
 def timed_node(name: str, node_func):
-    """Bọc node để log thời gian chạy mà không đổi signature LangGraph."""
+    """Wrap a node to log execution duration without altering its LangGraph signature."""
     try:
         parameters = inspect.signature(node_func).parameters.values()
         accepts_config = any(
@@ -433,7 +433,7 @@ def timed_node(name: str, node_func):
                     "Agent node duration metric failed (%s)",
                     type(metric_error).__name__,
                 )
-            logger.info(f"[PERFORMANCE LOG] Node '{name}' thực thi mất {elapsed:.2f}s")
+            logger.info(f"[PERFORMANCE LOG] Node '{name}' executed in {elapsed:.2f}s")
     return wrapper
 
 graph.add_node("supervisor", timed_node("supervisor", node_supervisor))

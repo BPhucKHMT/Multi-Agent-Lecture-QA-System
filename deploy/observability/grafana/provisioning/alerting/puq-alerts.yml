@@ -7,7 +7,7 @@ groups:
     interval: 1m
     rules:
       - uid: puq-api-down
-        title: API PUQ không hoạt động
+        title: PUQ API down
         condition: B
         for: 2m
         noDataState: Alerting
@@ -54,13 +54,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: API không trả metrics
-          description: Target puq-api không còn ở trạng thái UP.
+          summary: API is not returning metrics
+          description: Target puq-api is no longer UP.
         labels:
           severity: critical
 
       - uid: puq-api-error-rate
-        title: Tỷ lệ lỗi API PUQ cao
+        title: High PUQ API error rate
         condition: B
         for: 5m
         noDataState: OK
@@ -107,13 +107,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: Tỷ lệ chat lỗi vượt 10%
-          description: Tỷ lệ outcome=error của chat vượt ngưỡng trong 5 phút.
+          summary: Chat error rate exceeds 10%
+          description: Chat outcome=error rate exceeded threshold over 5 minutes.
         labels:
           severity: warning
 
       - uid: puq-jev-429-rate
-        title: Tỷ lệ Jev HTTP 429 cao
+        title: High Jev HTTP 429 rate
         condition: B
         for: 5m
         noDataState: OK
@@ -160,13 +160,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: Jev bị HTTP 429 nhiều
-          description: Tỷ lệ POST Jev kết thúc với outcome=http_429 vượt 20%.
+          summary: Jev is hitting HTTP 429 frequently
+          description: Rate of Jev POST requests ending with outcome=http_429 exceeded 20%.
         labels:
           severity: warning
 
       - uid: puq-supervisor-fallback-rate
-        title: Tỷ lệ supervisor fallback cao
+        title: High supervisor fallback rate
         condition: B
         for: 5m
         noDataState: OK
@@ -213,13 +213,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: Supervisor chuyển Luna nhiều
-          description: Tỷ lệ fallback Jev sang Luna vượt 20% trong 15 phút.
+          summary: Supervisor is falling back to Luna frequently
+          description: Jev-to-Luna fallback rate exceeded 20% over 15 minutes.
         labels:
           severity: warning
 
       - uid: puq-chat-ttft-p95-high
-        title: TTFT p95 của chat PUQ cao
+        title: High PUQ chat TTFT p95
         condition: B
         for: 10m
         noDataState: OK
@@ -266,13 +266,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: TTFT p95 vượt 10 giây
-          description: Thời gian server tới token answer đầu tiên đang cao.
+          summary: TTFT p95 exceeds 10 seconds
+          description: Server time to first answer token is elevated.
         labels:
           severity: warning
 
       - uid: puq-linux-node-down
-        title: Target node exporter Linux không hoạt động
+        title: Linux node exporter target down
         condition: B
         for: 5m
         noDataState: OK
@@ -319,13 +319,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: node_exporter không trả metrics
-          description: Rule chỉ có dữ liệu khi job node-exporter được cấu hình.
+          summary: node_exporter is not returning metrics
+          description: Rule only has data when the node-exporter job is configured.
         labels:
           severity: warning
 
       - uid: puq-linux-cadvisor-down
-        title: Target cAdvisor Linux không hoạt động
+        title: Linux cAdvisor target down
         condition: B
         for: 5m
         noDataState: OK
@@ -372,13 +372,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: cAdvisor không trả metrics
-          description: Rule chỉ có dữ liệu khi job cadvisor được cấu hình.
+          summary: cAdvisor is not returning metrics
+          description: Rule only has data when the cadvisor job is configured.
         labels:
           severity: warning
 
       - uid: puq-dcgm-down
-        title: Target DCGM exporter Linux không hoạt động
+        title: Linux DCGM exporter target down
         condition: B
         for: 5m
         noDataState: OK
@@ -425,13 +425,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: DCGM exporter không trả metrics
-          description: Chỉ áp dụng khi profile nvidia-monitoring đang chạy.
+          summary: DCGM exporter is not returning metrics
+          description: Applies only when the nvidia-monitoring profile is running.
         labels:
           severity: warning
 
       - uid: puq-windows-exporter-down
-        title: Target Windows exporter không hoạt động
+        title: Windows exporter target down
         condition: B
         for: 5m
         noDataState: OK
@@ -478,8 +478,8 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: windows_exporter không trả metrics
-          description: Cài collector native trên Windows và cho phép truy cập :9182.
+          summary: windows_exporter is not returning metrics
+          description: Install the native collector on Windows and allow access to :9182.
         labels:
           severity: warning
 
@@ -531,8 +531,8 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: RAM Linux host vượt 90%
-          description: Số liệu chỉ có khi node_exporter Linux được bật.
+          summary: Linux host RAM exceeds 90%
+          description: Data is available only when Linux node_exporter is enabled.
         labels:
           severity: warning
 
@@ -584,8 +584,8 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: RAM Windows host vượt 90%
-          description: Dùng commit/limit từ windows_exporter native; không phải container Windows.
+          summary: Windows host RAM exceeds 90%
+          description: Uses commit/limit from native windows_exporter; not Windows containers.
         labels:
           severity: warning
 
@@ -637,13 +637,13 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: RAM container Linux vượt 90%
-          description: Cần cAdvisor và giới hạn memory của container để diễn giải chính xác.
+          summary: Linux container RAM exceeds 90%
+          description: Requires cAdvisor and container memory limits for accurate interpretation.
         labels:
           severity: warning
 
       - uid: puq-dcgm-xid-errors
-        title: Phát hiện lỗi XID GPU NVIDIA
+        title: NVIDIA GPU XID error detected
         condition: B
         for: 1m
         noDataState: OK
@@ -690,7 +690,7 @@ groups:
               refId: B
               type: classic_conditions
         annotations:
-          summary: DCGM báo XID error
-          description: DCGM_FI_DEV_XID_ERRORS là mã lỗi XID gần nhất; chỉ áp dụng khi DCGM exporter có dữ liệu.
+          summary: DCGM reported an XID error
+          description: DCGM_FI_DEV_XID_ERRORS is the latest XID error code; applies only when DCGM exporter has data.
         labels:
           severity: critical

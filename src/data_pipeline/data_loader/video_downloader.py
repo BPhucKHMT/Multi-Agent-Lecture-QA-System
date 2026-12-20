@@ -5,14 +5,14 @@ from pathlib import Path
 from typing import Dict, Any
 
 class VideoDownloader:
-    """Download videos từ YouTube playlist và lấy metadata kỹ thuật."""
+    """Download videos from a YouTube playlist and inspect technical metadata."""
     
     def __init__(self, output_root: str = "artifacts/videos"):
         self.output_root = Path(output_root)
 
     def download_videos(self, video_urls: dict[str, str], folder_name: str) -> Dict[str, Any]:
         """
-        Download các video cần cập nhật.
+        Download videos that need updating.
         """
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -31,22 +31,22 @@ class VideoDownloader:
             "--no-playlist", "--", *missing.values(),
         ]
             
-        print(f"🎬 Đang tải playlist vào: {output_dir}")
+        print(f"🎬 Downloading playlist into: {output_dir}")
         try:
             subprocess.run(cmd, check=True, capture_output=True, text=True, encoding='utf-8', errors='ignore')
             absent = [name for name in missing if not (output_dir / f"{name}.mp4").is_file()]
             if absent:
-                print(f"❌ Thiếu tệp video đã tải: {', '.join(absent)}")
+                print(f"❌ Missing downloaded video file(s): {', '.join(absent)}")
                 return {"status": "failed"}
             return {"status": "success", "output": output_dir}
         except (OSError, subprocess.CalledProcessError) as e:
-            print(f"❌ Lỗi tải video: {getattr(e, 'stderr', None) or e}")
+            print(f"❌ Video download error: {getattr(e, 'stderr', None) or e}")
             return {"status": "failed"}
 
     def get_frame_times(
         self, folder_name: str, requested: dict[str, set[int]], *, require_constant_spacing: bool = False,
     ) -> dict[str, dict[int, float]]:
-        """Đọc mốc trình chiếu của các frame OCR được yêu cầu."""
+        """Read presentation timestamps for the requested OCR frames."""
         video_dir = self.output_root / folder_name
         timelines = {}
         for video_id, indices in sorted(requested.items()):
@@ -61,7 +61,7 @@ class VideoDownloader:
                 )
                 data = json.loads(probe.stdout)
                 time_base = Fraction(data["streams"][0]["time_base"])
-                # FFprobe 4.4 có thể chỉ trả mốc trình chiếu trong pkt_pts.
+                # FFprobe 4.4 may only expose presentation timestamps in pkt_pts.
                 ticks = [frame["pts"] if "pts" in frame else frame["pkt_pts"] for frame in data["frames"]]
                 if (
                     probe.stderr or time_base <= 0 or not ticks or ticks[0] != 0
@@ -69,10 +69,10 @@ class VideoDownloader:
                     or any(current <= previous for previous, current in zip(ticks, ticks[1:]))
                     or not all(0 <= index < len(ticks) for index in indices)
                 ):
-                    raise ValueError("Mốc trình chiếu thiếu hoặc không hợp lệ")
+                    raise ValueError("Presentation timestamps are missing or invalid")
                 if require_constant_spacing and len({b - a for a, b in zip(ticks, ticks[1:])}) > 1:
-                    raise ValueError("Không thể trích xuất keyframe khi nhịp frame thay đổi")
+                    raise ValueError("Cannot extract keyframes when frame spacing varies")
                 timelines[video_id] = {index: float(ticks[index] * time_base) for index in indices}
             except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
-                print(f"⚠️ Không xác minh được mốc frame của {video_id}: {exc}")
+                print(f"⚠️ Failed to verify frame timestamps for {video_id}: {exc}")
         return timelines

@@ -1,2 +1,2 @@
-"""Các thành phần dùng chung (config, logging, utils)."""
+"""Shared utilities (config, logging, metrics, observability)."""
 

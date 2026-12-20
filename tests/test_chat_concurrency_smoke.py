@@ -103,12 +103,12 @@ def test_loopback_benchmark(mode, redis_mode, monkeypatch, tmp_path):
     if mode == "postgres":
         bin_dir = os.environ.get("PUQ_TEST_POSTGRES_BIN")
         if not bin_dir:
-            pytest.skip("Cần PUQ_TEST_POSTGRES_BIN để chạy PostgreSQL tạm")
+            pytest.skip("PUQ_TEST_POSTGRES_BIN is required to run temporary PostgreSQL")
         args = ["--postgres-bin", bin_dir]
     if redis_mode == "redis-server":
         executable = os.environ.get("TEST_REDIS_SERVER")
         if not executable:
-            pytest.skip("Cần TEST_REDIS_SERVER để chạy Redis tạm")
+            pytest.skip("TEST_REDIS_SERVER is required to run temporary Redis")
         args.extend(["--redis-server", executable])
 
     result = run_benchmark(*args)
@@ -151,5 +151,5 @@ def test_redis_start_failure(monkeypatch, tmp_path):
     result = run_benchmark("--redis-server", sys.executable)
     assert result.returncode != 0
     assert result.stdout == ""
-    assert "Redis đã dừng trước khi sẵn sàng" in result.stderr
+    assert "Redis exited before becoming ready" in result.stderr
     assert list(tmp_path.iterdir()) == []

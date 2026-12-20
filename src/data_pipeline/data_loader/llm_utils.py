@@ -13,14 +13,14 @@ def call_llm_api(
     require_complete: bool = False,
 ) -> Optional[str]:
     """
-    Hàm core gọi LLM qua LangChain để xử lý văn bản.
+    Core helper calling the LLM via LangChain for text processing.
     """
     if not text or not isinstance(text, str) or not text.strip():
         return text
 
     auth_token = os.getenv("myAPIKey", "")
     if not auth_token:
-        raise ValueError("Thiếu myAPIKey trong môi trường để gọi LLM API.")
+        raise ValueError("Missing myAPIKey in environment to call the LLM API.")
 
     from langchain_openai import ChatOpenAI
 
@@ -50,29 +50,29 @@ def call_llm_api(
         return None
 
     except Exception as e:
-        print(f"⚠️ Lỗi thực thi LLM API: {e}")
+        print(f"⚠️ LLM API execution error: {e}")
         return None
 
 def correct_transcript_spelling(text: str) -> Optional[str]:
-    """Chuyên dụng cho sửa lỗi chính tả Transcript (giữ timestamp)."""
+    """Proofread transcript spelling and technical terms while preserving timestamps."""
     system_prompt = (
-        "Bạn là AI chuyên sửa chính tả tiếng Việt và tiếng Anh cho bài giảng Machine Learning. "
-        "Hãy sửa lỗi chính tả và thuật ngữ kĩ thuật cho đoạn transcript sau. "
-        "YÊU CẦU: Giữ nguyên TUYỆT ĐỐI các mốc thời gian (timestamp) dạng H:MM:SS - H:MM:SS. "
-        "Không thêm bớt nội dung, không giải thích. Chỉ trả về văn bản đã sửa."
+        "You are an AI specializing in proofreading Vietnamese and English spelling for Machine Learning lectures. "
+        "Fix spelling mistakes and technical terms in the following transcript passage. "
+        "REQUIREMENT: Preserve all timestamps (H:MM:SS - H:MM:SS) EXACTLY as given. "
+        "Do not add or remove content, and do not add explanations. Return only the corrected text."
     )
     return call_llm_api(text, system_prompt, require_complete=True)
 
 def correct_ocr_text(text: str) -> Optional[str]:
-    """Chuyên dụng cho sửa lỗi nhận dạng OCR từ Slide bài giảng."""
+    """Fix OCR recognition errors from lecture slides."""
     if not text or len(text.strip()) < 5:
         return text
         
     system_prompt = (
-        "Bạn là AI chuyên sửa chính tả tiếng Việt và tiếng Anh cho nội dung Slide bài giảng (OCR). "
-        "Hãy sửa lỗi nhận dạng sai, khôi phục các từ bị dính hoặc thiếu dấu do OCR. "
-        "Đặc biệt chú trọng các thuật ngữ Machine Learning, Deep Learning và code. "
-        "Chỉ trả về đoạn văn bản đã sửa, không thêm giải thích."
+        "You are an AI specializing in proofreading Vietnamese and English OCR text from lecture slides. "
+        "Fix misrecognized characters and restore merged words or missing diacritics caused by OCR. "
+        "Pay special attention to Machine Learning, Deep Learning, and code terminology. "
+        "Return only the corrected text with no explanations."
     )
     history = [
         { "role": "user", "content": "Vietnam Nauonal University HCMC" },

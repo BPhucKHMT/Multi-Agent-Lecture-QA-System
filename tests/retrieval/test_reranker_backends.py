@@ -1,4 +1,4 @@
-"""Kiểm thử lựa chọn backend và hợp đồng scoring cho reranker."""
+"""Tests for reranker backend selection and scoring contract."""
 import concurrent.futures
 import importlib.util
 import os
@@ -46,11 +46,11 @@ def test_score_pairs_forwards_query_to_every_batch():
         batch_size=2,
     )
 
-    scores = reranker.score_pairs("query thật", ["a", "b", "c"])
+    scores = reranker.score_pairs("real query", ["a", "b", "c"])
 
     assert calls == [
-        ("query thật", ["a", "b"]),
-        ("query thật", ["c"]),
+        ("real query", ["a", "b"]),
+        ("real query", ["c"]),
     ]
     assert scores == [0.0, 1.0, 0.0]
 
@@ -424,13 +424,13 @@ def _model_dir_available() -> bool:
 def test_load_reranker_openvino_scores_real_pairs():
     pytest.importorskip("openvino")
     if not _model_dir_available():
-        pytest.skip("Cần model artifacts local (model_int8.onnx + tokenizer)")
+        pytest.skip("Requires local model artifacts (model_int8.onnx + tokenizer)")
     reranking = _load_reranking()
     reranker = reranking.load_reranker(backend="openvino", max_length=256)
     try:
         scores = reranker.score_pairs(
-            "Mô hình dịch máy hoạt động ra sao?",
-            ["Dịch máy huấn luyện bằng mạng nơ-ron.", "Hôm nay trời nắng đẹp."],
+            "How does a neural machine translation model work?",
+            ["Machine translation is trained with neural networks.", "The weather is sunny today."],
         )
         assert len(scores) == 2
         assert scores[0] > scores[1]
@@ -442,18 +442,18 @@ def test_load_reranker_openvino_scores_real_pairs():
 def test_openvino_scores_change_when_query_changes():
     pytest.importorskip("openvino")
     if not _model_dir_available():
-        pytest.skip("Cần model artifacts local (model_int8.onnx + tokenizer)")
+        pytest.skip("Requires local model artifacts (model_int8.onnx + tokenizer)")
 
     reranking = _load_reranking()
     reranker = reranking.load_reranker(backend="openvino", max_length=256)
     documents = [
-        "GAN gồm Generator và Discriminator đối nghịch nhau.",
-        "Decision tree chia dữ liệu theo thuộc tính.",
+        "GAN consists of an adversarial Generator and Discriminator.",
+        "Decision trees split data based on features.",
     ]
     try:
-        gan_scores = reranker.score_pairs("Discriminator trong GAN làm gì?", documents)
+        gan_scores = reranker.score_pairs("What does the Discriminator do in a GAN?", documents)
         tree_scores = reranker.score_pairs(
-            "Decision tree hoạt động thế nào?", documents
+            "How does a decision tree work?", documents
         )
     finally:
         del reranker
@@ -464,13 +464,13 @@ def test_openvino_scores_change_when_query_changes():
 def test_load_reranker_onnx_scores_real_pairs():
     pytest.importorskip("onnxruntime")
     if not _model_dir_available():
-        pytest.skip("Cần model artifacts local (model_int8.onnx + tokenizer)")
+        pytest.skip("Requires local model artifacts (model_int8.onnx + tokenizer)")
     reranking = _load_reranking()
     reranker = reranking.load_reranker(backend="onnx", max_length=256)
     try:
         scores = reranker.score_pairs(
-            "Mô hình dịch máy hoạt động ra sao?",
-            ["Dịch máy huấn luyện bằng mạng nơ-ron.", "Hôm nay trời nắng đẹp."],
+            "How does a neural machine translation model work?",
+            ["Machine translation is trained with neural networks.", "The weather is sunny today."],
         )
         assert len(scores) == 2
         assert scores[0] > scores[1]

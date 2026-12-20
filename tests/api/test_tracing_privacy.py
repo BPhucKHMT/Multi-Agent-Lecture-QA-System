@@ -441,7 +441,7 @@ def test_jev_trace_has_one_supervisor_child_without_private_contents(monkeypatch
     async def exercise():
         with client.start_as_current_observation(as_type="span", name="chat_stream"):
             return await graph.ainvoke(
-                {"messages": [HumanMessage(content="Xin chào")]},
+                {"messages": [HumanMessage(content="Hello")]},
                 config={"callbacks": [CallbackHandler(public_key=public_key)]},
             )
 
@@ -456,6 +456,6 @@ def test_jev_trace_has_one_supervisor_child_without_private_contents(monkeypatch
         assert jev_spans[0].parent.span_id == supervisors[0].context.span_id
         assert jev_spans[0].attributes["langfuse.observation.metadata.model"] == "jev-latest"
         assert result["tool_calls"][0]["name"] == "AskGeneral"
-        assert "Xin chào" not in repr(dict(jev_spans[0].attributes))
+        assert "Hello" not in repr(dict(jev_spans[0].attributes))
     finally:
         client.shutdown()

@@ -7,7 +7,7 @@ from sqlalchemy import pool
 
 from alembic import context
 
-# Thêm đường dẫn gốc để alembic tìm thấy module 'backend'
+# Add repo root path so alembic can locate the 'backend' module
 sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), '../../')))
 
 from backend.app.core.config import settings
@@ -17,7 +17,7 @@ from backend.app.models.user import Base
 # access to the values within the .ini file in use.
 config = context.config
 
-# Cập nhật sqlalchemy.url từ settings
+# Update sqlalchemy.url from settings
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
@@ -72,8 +72,8 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
 
-    # Sử dụng engine đã được cấu hình trong app nếu có thể, 
-    # hoặc tạo mới từ URL đã được inject
+    # Reuse the app-configured engine when available,
+    # or create a new one from the injected URL
     from backend.app.db.session import engine as app_engine
     
     with app_engine.connect() as connection:

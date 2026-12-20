@@ -38,7 +38,7 @@ def normalize_source_url(value: str) -> str | None:
 
 
 def _extract_tool_args_from_state(state: State, tool_name: str) -> dict:
-    """Trích xuất tham số của tool từ state hoặc messages."""
+    """Extract tool arguments from state or messages."""
     tool_calls = state.get("tool_calls") or []
     for tool_call in tool_calls:
         if tool_call.get("name") == tool_name:

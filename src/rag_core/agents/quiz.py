@@ -1,8 +1,9 @@
-"""Quiz Agent tạo câu hỏi trắc nghiệm từ context bài giảng.
+"""Quiz Agent that generates multiple-choice questions from lecture context.
 
-Agent này luôn retrieval trước khi sinh quiz để câu hỏi bám sát transcript/video
-thay vì model tự bịa kiến thức. Output gồm Markdown để hiển thị trực tiếp và
-metadata citation để frontend có thể render nguồn tham khảo.
+Always retrieves lecture chunks before generating a quiz so questions stay
+grounded in the transcripts/videos instead of hallucinating facts. Output
+includes Markdown for direct display and citation metadata so the frontend can
+render source references.
 """
 
 import json
@@ -31,43 +32,44 @@ logger = logging.getLogger(__name__)
 class QuizQuestion(BaseModel):
     question_type: Literal["multiple_choice", "true_false", "short_answer"] = Field(
         default="multiple_choice",
-        description="Dạng câu hỏi: trắc nghiệm, đúng/sai hoặc trả lời ngắn",
+        description="Question type: multiple choice, true/false, or short answer",
     )
-    question: str = Field(description="Nội dung câu hỏi")
+    question: str = Field(description="Question text")
     options: List[str] = Field(
         default_factory=list,
-        description="Các lựa chọn; rỗng với câu trả lời ngắn",
+        description="Answer options; empty list for short answer questions",
     )
-    correct_answer: str = Field(description="Đáp án tham khảo nội bộ")
-    explanation: str = Field(default="", description="Giải thích ngắn gọn bám sát transcript")
-    video_url: str = Field(default="", description="URL video tương ứng")
-    video_title: str = Field(default="", description="Tiêu đề bài giảng chứa kiến thức")
-    timestamp: str = Field(default="", description="Thời điểm trong video (HH:MM:SS)")
+    correct_answer: str = Field(description="Reference answer")
+    explanation: str = Field(default="", description="Brief explanation grounded in the transcript")
+    video_url: str = Field(default="", description="Corresponding video URL")
+    video_title: str = Field(default="", description="Lecture title containing the concept")
+    timestamp: str = Field(default="", description="Timestamp in the video (HH:MM:SS)")
 
 class QuizOutput(BaseModel):
-    quizzes: List[QuizQuestion] = Field(description="Danh sách các câu trắc nghiệm")
+    quizzes: List[QuizQuestion] = Field(description="List of quiz questions")
 
 
+_QUESTION_TYPE_MODIFIER = r"(?:(?:multiple[- ]choice|true[/ ]false|short[- ]answer)\s+)?"
 _QUESTION_COUNT_PATTERN = re.compile(
-    r"\b([1-9]\d*)\s*(?:câu(?:\s+hỏi)?|questions?)\b", re.IGNORECASE
+    rf"\b([1-9]\d*)\s*{_QUESTION_TYPE_MODIFIER}questions?\b", re.IGNORECASE
 )
 _REQUESTED_QUESTION_COUNT_PATTERN = re.compile(
-    r"\b(?:tạo|soạn|viết|chọn|lấy|create|generate|select|choose|pick)"
-    r"\s+(?:(?:ra|đúng|quiz|exactly)\s+)?([1-9]\d*)\s*"
-    r"(?:câu(?:\s+hỏi)?|questions?)\b",
+    r"\b(?:create|generate|write|select|choose|pick)"
+    rf"\s+(?:(?:a|quiz|exactly)\s+)?([1-9]\d*)\s*{_QUESTION_TYPE_MODIFIER}"
+    r"questions?\b",
     re.IGNORECASE,
 )
 _SOURCE_QUESTION_PREFIX_PATTERN = re.compile(
-    r"\b(?:từ|trong|bộ|danh\s+sách|ngân\s+hàng|from|among|bank\s+of)\s*$",
+    r"\b(?:from|among|in|bank\s+of|list\s+of)\s*$",
     re.IGNORECASE,
 )
 _OPTION_COUNT_PATTERN = re.compile(
-    r"\b([1-9]\d*)\s*(?:lựa\s*chọn|phương\s*án|options?|choices?)\b",
+    r"\b([1-9]\d*)\s*(?:options?|choices?)\b",
     re.IGNORECASE,
 )
 QUIZ_INPUT_ERRORS = {
-    "num_questions": "Lỗi tạo quiz: Không xác định được số câu yêu cầu.",
-    "options_per_question": "Lỗi tạo quiz: Không xác định được số lựa chọn yêu cầu.",
+    "num_questions": "Quiz error: Could not determine the requested number of questions.",
+    "options_per_question": "Quiz error: Could not determine the requested number of options.",
 }
 
 
@@ -165,9 +167,7 @@ def _quiz_settings(args: dict, query: str) -> dict:
         "mcq": "multiple_choice",
         "multiple-choice": "multiple_choice",
         "true/false": "true_false",
-        "đúng/sai": "true_false",
         "short answer": "short_answer",
-        "trả lời ngắn": "short_answer",
     }.get(question_type, question_type)
     if question_type not in {"multiple_choice", "true_false", "short_answer"}:
         question_type = "multiple_choice"
@@ -212,7 +212,7 @@ def _quiz_settings(args: dict, query: str) -> dict:
         "question_type": question_type,
         "num_questions": question_count,
         "difficulty": _text_setting(args, "difficulty"),
-        "language": _text_setting(args, "language", "vi"),
+        "language": _text_setting(args, "language", "en"),
         "options_per_question": option_count,
         "target_audience": _text_setting(args, "target_audience"),
         "include_answers": include_answers if isinstance(include_answers, bool) else True,
@@ -223,7 +223,7 @@ def _quiz_settings(args: dict, query: str) -> dict:
     }
 
 def _extract_quiz_json_payload(raw: str):
-    """Parse JSON quiz khi LLM trả raw JSON hoặc markdown fenced JSON."""
+    """Parse quiz JSON when the LLM returns raw JSON or markdown-fenced JSON."""
     if not isinstance(raw, str):
         return None
 
@@ -248,7 +248,7 @@ def _extract_quiz_json_payload(raw: str):
 
 
 async def node_quiz(state: State):
-    """Chạy Quiz node: truy hồi, sinh và chuẩn hóa quiz theo tool arguments."""
+    """Run the Quiz node: retrieve context, generate, and normalize quiz per tool arguments."""
     messages = state.get("messages", [])
     if not messages:
         return {"response": {}}
@@ -271,11 +271,11 @@ async def node_quiz(state: State):
             question_count = quiz_args.get("num_questions") or quiz_args.get("number_of_questions")
             difficulty = quiz_args.get("difficulty", "")
             if topic:
-                query = f"Tạo quiz về {topic}"
+                query = f"Create a quiz about {topic}"
                 if question_count:
-                    query += f", {question_count} câu"
+                    query += f", {question_count} questions"
                 if difficulty:
-                    query += f", độ khó {difficulty}"
+                    query += f", {difficulty} difficulty"
         break
 
     if not query:
@@ -310,7 +310,7 @@ async def node_quiz(state: State):
                 {
                     "content": doc.page_content,
                     "url": doc.metadata.get("video_url", ""),
-                    "title": doc.metadata.get("title", "Video bài giảng"),
+                    "title": doc.metadata.get("title", "Lecture video"),
                     "timestamp": doc.metadata.get("start_timestamp", ""),
                 }
                 for doc in reranked_docs
@@ -321,30 +321,30 @@ async def node_quiz(state: State):
     llm = get_llm()
     parser = JsonOutputParser(pydantic_object=QuizOutput)
     prompt = ChatPromptTemplate.from_template("""
-Bạn là chuyên gia khảo thí bài giảng. Dùng VIDEO TRANSCRIPT để tạo quiz kiểm tra hiểu biết và tư duy, không hỏi máy móc.
+You are a lecture assessment specialist. Use the VIDEO TRANSCRIPT (which may be in Vietnamese) to create a quiz that tests conceptual understanding and reasoning, not rote memorization.
 
-YÊU CẦU:
-- Tạo đúng số câu trong cài đặt; nếu num_questions là null, theo số nêu trong yêu cầu gốc; nếu người dùng không nêu số thì tạo 3 câu.
-- Dạng multiple_choice: tạo đúng options_per_question lựa chọn; nếu trường này là null, theo số trong yêu cầu gốc; nếu không yêu cầu số lựa chọn thì tạo 4 (A, B, C, D).
-- Dạng true_false: tạo đúng hai lựa chọn Đúng/Sai theo ngôn ngữ yêu cầu.
-- Dạng short_answer: options phải là mảng rỗng; không biến câu trả lời ngắn thành câu trắc nghiệm.
-- Dùng đúng difficulty, language, topic, target_audience và tags khi được cung cấp; nếu language là other, theo ngôn ngữ được nêu trong yêu cầu gốc.
-- Câu hỏi kiểm tra khái niệm, nguyên lý hoặc tư duy; tránh hỏi số liệu ghi nhớ máy móc.
-- Mỗi câu phải có video_url, video_title và timestamp chính xác từ transcript.
-- Luôn tạo correct_answer và explanation trong JSON nội bộ; hệ thống sẽ bỏ trường nào người dùng yêu cầu ẩn.
-- Giải thích ngắn gọn, tự nhiên; viết nội dung theo ngôn ngữ yêu cầu.
+REQUIREMENTS:
+- Generate the exact number of questions specified in settings; if num_questions is null, follow the count in the original request; if unspecified, generate 3 questions.
+- For multiple_choice: generate exactly options_per_question options; if null, follow the count in the original request; if unspecified, generate 4 (A, B, C, D).
+- For true_false: generate exactly two True/False options in the requested language.
+- For short_answer: options must be an empty array; do not turn short-answer questions into multiple-choice questions.
+- Apply difficulty, language, topic, target_audience, and tags when provided; if language is "other", follow the language named in the original request. Default to English when unspecified.
+- Test concepts, principles, and reasoning; avoid trivia or memorized numbers.
+- Every question must include the exact video_url, video_title, and timestamp from the transcript.
+- Always generate correct_answer and explanation in the internal JSON; the system strips fields the user asked to hide.
+- Keep explanations concise and natural; write content in the requested language (English by default).
 
-DỮ LIỆU TRANSCRIPT:
+TRANSCRIPT DATA:
 {context}
 
-Yêu cầu gốc của người dùng:
+Original user request:
 {query}
 
-Cài đặt quiz:
+Quiz settings:
 {quiz_settings}
 
 {format_instructions}
-Trả về JSON nguyên thủy theo format, không dùng markdown fence.
+Return raw JSON matching the schema without markdown fences.
 """)
 
     llm_chain = prompt | llm
@@ -377,16 +377,16 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                 raise ValueError("Invalid json output")
             result = QuizOutput.model_validate(repaired).model_dump()
         except Exception as fallback_error:
-            logger.error("Không thể sinh quiz (%s)", type(fallback_error).__name__)
-            return {"response": _quiz_error_response("Lỗi tạo quiz. Vui lòng thử lại.")}
+            logger.error("Failed to generate quiz (%s)", type(fallback_error).__name__)
+            return {"response": _quiz_error_response("Failed to generate quiz. Please try again.")}
 
     try:
         questions = result["quizzes"]
         expected_count = settings["num_questions"]
         if expected_count is not None and len(questions) != expected_count:
-            raise ValueError(f"Quiz phải có đúng {expected_count} câu hỏi")
+            raise ValueError(f"Quiz must contain exactly {expected_count} questions")
 
-        text_parts = ["### 📝 Bộ câu hỏi dựa trên bài giảng:\n"]
+        text_parts = ["### 📝 Lecture-based Quiz:\n"]
         urls = []
         titles = []
         timestamps = []
@@ -397,7 +397,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
         for index, question in enumerate(questions, 1):
             question_type = question.get("question_type", expected_type)
             if question_type != expected_type:
-                raise ValueError("Dạng câu hỏi được sinh không khớp yêu cầu")
+                raise ValueError("Generated question type does not match the request")
             options = question.get("options")
             if question_type == "short_answer":
                 options = []
@@ -406,26 +406,26 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                 or (expected_options is not None and len(options) != expected_options)
             ):
                 raise ValueError(
-                    f"Mỗi câu phải có đúng {expected_options} lựa chọn"
+                    f"Each question must have exactly {expected_options} options"
                     if expected_options is not None
-                    else "Câu hỏi nhiều lựa chọn phải có options dạng danh sách"
+                    else "Multiple-choice questions must provide options as a list"
                 )
             question["question_type"] = question_type
             question["options"] = options
             question = normalize_quiz_question(question)
             if question is None:
-                raise ValueError("Câu hỏi, lựa chọn hoặc nguồn quiz không hợp lệ")
+                raise ValueError("Invalid quiz question, options, or source metadata")
             if question_type != "short_answer":
                 correct_answer = _canonical_correct_answer(
                     question["options"], question.get("correct_answer")
                 )
                 if correct_answer is None:
-                    raise ValueError("Đáp án đúng phải trùng một trong các lựa chọn")
+                    raise ValueError("Correct answer must match one of the options")
                 question["correct_answer"] = correct_answer
-            text_parts.append(f"**Câu {index}:** {question['question']}\n")
+            text_parts.append(f"**Question {index}:** {question['question']}\n")
             text_parts.extend(f"- {strip_directional_overrides(option)}\n" for option in question["options"])
 
-            display_title = question.get("video_title") or "bài giảng"
+            display_title = question.get("video_title") or "lecture"
             timestamp = question["timestamp"]
             video_url = question["video_url"]
             if video_url:
@@ -436,13 +436,13 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
                     query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "t"]
                     query.append(("t", str(seconds)))
                     link = urlunsplit(parts._replace(query=urlencode(query)))
-                    display_title += f" tại {timestamp}"
-                text_parts.append(f"\n> 📖 *Gợi ý: Xem lại [{display_title}]({link})*\n")
+                    display_title += f" at {timestamp}"
+                text_parts.append(f"\n> 📖 *Hint: Review [{display_title}]({link})*\n")
             if settings["include_answers"]:
                 answer = strip_directional_overrides(question["correct_answer"])
-                text_parts.append(f"\n**Đáp án tham khảo:** {answer}\n")
+                text_parts.append(f"\n**Reference Answer:** {answer}\n")
             if settings["include_explanations"] and question.get("explanation"):
-                text_parts.append(f"\n**Giải thích:** {question['explanation']}\n")
+                text_parts.append(f"\n**Explanation:** {question['explanation']}\n")
             text_parts.append("\n---\n")
 
             public_question = dict(question)
@@ -454,7 +454,7 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
 
             if video_url and video_url not in urls:
                 urls.append(video_url)
-                titles.append(question.get("video_title") or f"Video bài giảng cho câu {index}")
+                titles.append(question.get("video_title") or f"Lecture video for question {index}")
                 timestamps.append(timestamp)
 
         data = {
@@ -469,6 +469,6 @@ Trả về JSON nguyên thủy theo format, không dùng markdown fence.
             "quizzes": public_questions,
         }
     except Exception as error:
-        data = _quiz_error_response(f"Lỗi tạo quiz: {error}")
+        data = _quiz_error_response(f"Quiz error: {error}")
 
     return {"response": data}

@@ -98,7 +98,7 @@ def test_login_access_refresh_and_logout_with_configured_secret(monkeypatch, alg
         with Session(engine) as db:
             yield db
 
-    # Giữ hành vi UUID, UTC và khóa tự tăng của PostgreSQL trong fixture SQLite.
+    # Preserve PostgreSQL UUID, UTC, and autoincrement semantics in the SQLite fixture.
     monkeypatch.setattr(UserSession.__table__.c.id, "type", _SQLiteSessionId())
     monkeypatch.setattr(UserSession.__table__.c.expires_at, "type", _SQLiteSessionExpiry())
     monkeypatch.setattr(AuditLog.__table__.c.id, "type", Integer())

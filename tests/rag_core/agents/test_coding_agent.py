@@ -15,7 +15,7 @@ class _SequenceLLM:
 
     async def ainvoke(self, _prompt):
         if not self._contents:
-            raise AssertionError("LLM bị gọi nhiều hơn số response đã cấu hình")
+            raise AssertionError("LLM was called more times than configured responses")
         return _FakeResponse(self._contents.pop(0))
 
 
@@ -35,7 +35,7 @@ def test_extract_code_handles_no_newline_before_closing_fence():
 
 
 def test_extract_code_falls_back_to_first_fenced_block():
-    text = "Trả lời:\n```javascript\nconsole.log('x')\n```"
+    text = "Answer:\n```javascript\nconsole.log('x')\n```"
     assert coding_agent.extract_code(text) == "console.log('x')"
 
 
@@ -45,18 +45,18 @@ def test_coding_agent_explains_unverified_training_code(monkeypatch):
         "model = tf.keras.Sequential([tf.keras.layers.Dense(1)])\n"
         "model.fit(x_train, y_train, epochs=50)"
     )
-    explanation = "model.fit huấn luyện mô hình dựa trên dữ liệu đầu vào."
+    explanation = "model.fit trains the model on the input data."
     llm = _SequenceLLM([f"```python\n{code}\n```", explanation])
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
 
     graph = coding_agent.build_coding_subgraph()
-    result = asyncio.run(graph.ainvoke({"query": "Viết code train linear model bằng TensorFlow"}))
+    result = asyncio.run(graph.ainvoke({"query": "Write code to train a linear model with TensorFlow"}))
 
     response = result["response"]
     assert f"```python\n{code}\n```" in response["text"]
     assert explanation in response["text"]
-    assert "Chưa kiểm chứng" in response["text"]
-    assert "chạy ở local" in response["text"]
+    assert "disabled" in response["text"]
+    assert "run locally" in response["text"]
     assert "solution.py" in response["text"]
     assert response["type"] == "coding"
 
@@ -76,15 +76,15 @@ def test_coding_agent_preserves_aligned_lecture_citations(monkeypatch):
     monkeypatch.setattr(coding_agent, "get_llm", lambda: llm)
 
     async def retrieve_context(_query):
-        return "Nội dung bài giảng", references
+        return "Lecture content", references
 
     monkeypatch.setattr(coding_retrieval, "retrieve_lecture_context", retrieve_context)
 
     graph = coding_agent.build_coding_subgraph()
-    result = asyncio.run(graph.ainvoke({"query": "Viết đoạn code in kết quả theo bài giảng"}))
+    result = asyncio.run(graph.ainvoke({"query": "Write a snippet that prints results based on the lecture"}))
 
     response = result["response"]
-    assert "Chưa kiểm chứng" in response["text"]
+    assert "disabled" in response["text"]
     assert response["video_url"] == ["https://video.example/lecture", ""]
     assert response["title"] == ["Linear regression", "Gradient descent"]
     assert response["filename"] == ["lecture.mp4", ""]

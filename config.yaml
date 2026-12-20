@@ -1,5 +1,5 @@
-# config.yaml - Cấu hình cho YouTube Data Coordinator
-# Danh sách playlist cần xử lý
+# config.yaml - Configuration for YouTube Data Coordinator
+# List of playlists to process
 playlists:
     # CS114
   - url: "https://www.youtube.com/playlist?list=PLb62OySGqC9wDaL2dnF_5J8f49e_YNi2f"
@@ -14,31 +14,31 @@ playlists:
   - url: https://www.youtube.com/playlist?list=PLb62OySGqC9yGRvUaSe-iWFuXYuM8X6_n
     enabled: true
 
-# Cài đặt chung
+# General settings
 settings:
-  # Thời gian nghỉ giữa 2 video (giây) để tránh YouTube block
+  # Sleep time between videos (seconds) to avoid YouTube blocking
   sleep_between_videos: 8.0
 
-  # Giới hạn số video xử lý mỗi playlist (null = xử lý hết)
+  # Max videos to process per playlist (null = process all)
   limit_per_playlist: null
 
 # Pipeline configuration - chunking strategy
 pipeline:
-  # Chiến lược chunking: recursive | timestamp_150_50 | timestamp_90_30 | semantic
+  # Chunking strategy: recursive | timestamp_150_50 | timestamp_90_30 | semantic
   chunk_strategy: timestamp_150_50
 
-  # Semantic embedding provider (chỉ dùng khi chunk_strategy=semantic)
+  # Semantic embedding provider (used only when chunk_strategy=semantic)
   # Options: openai | bge
   semantic_embedding_provider: bge
 
-  # BGE finetuned model path (chỉ dùng khi semantic_embedding_provider=bge)
-  # Nếu null hoặc không tồn tại, tự fallback sang OpenAI
+  # BGE fine-tuned model path (used only when semantic_embedding_provider=bge)
+  # If null or missing, falls back to OpenAI automatically
   bge_model_path: models/production/bge-m3-v3
 
   # Reranker model configuration
-  # HuggingFace model ID hoặc local path:
+  # HuggingFace model ID or local path:
   # - Local BGE finetuned: models/bge-reranker-finetuned
-  # - Jina v2 multilingual (tiếng Việt): jinaai/jina-reranker-v2-base-multilingual
+  # - Jina v2 multilingual (Vietnamese): jinaai/jina-reranker-v2-base-multilingual
   # - Jina v1 tiny: jinaai/jina-reranker-v1-tiny
   # - BGE base: BAAI/bge-reranker-base
   # Default: models/bge-reranker-finetuned

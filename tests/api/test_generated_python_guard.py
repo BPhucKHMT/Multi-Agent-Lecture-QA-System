@@ -26,10 +26,10 @@ def test_chat_stream_reports_generated_python_as_unverified(
 ):
     code = "print(6 * 7)"
     replies = [f"```python\n{code}\n```"]
-    steps = [{"title": "Nhân", "content": "$6 \\times 7 = 42$"}]
+    steps = [{"title": "Multiply", "content": "$6 \\times 7 = 42$"}]
     if agent is math:
         replies.append(json.dumps({
-            "text": "Kết quả là $42$.", "goal": "Tính tích", "steps": steps
+            "text": "The result is $42$.", "goal": "Compute product", "steps": steps
         }))
 
     prompts = []
@@ -59,7 +59,7 @@ def test_chat_stream_reports_generated_python_as_unverified(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            return await client.post("/api/v1/chat/stream", json={"user_message": "Tính 6 nhân 7"})
+            return await client.post("/api/v1/chat/stream", json={"user_message": "Compute 6 times 7"})
 
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
@@ -100,10 +100,10 @@ def test_chat_stream_reports_generated_python_as_unverified(
 
     if agent is coding:
         assert f"```python\n{code}\n```" in result["text"]
-        assert "Chưa kiểm chứng" in result["text"]
+        assert "disabled" in result["text"]
     else:
-        assert "Chưa có kết quả kiểm chứng bằng máy tính." in prompts[-1]
+        assert "No computed verification result available." in prompts[-1]
         assert result["math_data"]["steps"] == steps
         verification = result["math_data"]["verification"]
         assert verification["status"] == "warning"
-        assert "Chưa kiểm chứng" in verification["details"]
+        assert "disabled" in verification["details"]

@@ -40,7 +40,7 @@ return 1
 
 
 def get_redis_dep() -> redis_lib.Redis:
-    """FastAPI dependency cho Redis client."""
+    """FastAPI dependency for the Redis client."""
     return get_redis()
 
 
@@ -50,8 +50,8 @@ def get_current_user(
     redis: redis_lib.Redis = Depends(get_redis_dep),
 ) -> User:
     """
-    Xác thực Access Token và trả về user hiện tại.
-    Bắt buộc có Access Token hợp lệ.
+    Validate the Access Token and return the current user.
+    Requires a valid Access Token.
     """
 
     credentials_exc = HTTPException(
@@ -77,7 +77,7 @@ def get_current_user(
     except JWTError:
         raise credentials_exc
 
-    # Kiểm tra JTI có trong blacklist không (đã logout / bị revoke)
+    # Check whether the JTI is blacklisted (logged out / revoked)
     if is_jti_blacklisted(redis, jti):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -103,14 +103,14 @@ def get_current_user(
         db.expunge(user)
         return user
     finally:
-        # Trả kết nối về pool trước khi các dependency tiếp theo cần worker.
+        # Return connection to the pool before downstream dependencies need a worker.
         db.rollback()
 
 
 async def get_admin_user(
     current_user: User = Depends(get_current_user),
 ) -> User:
-    """Chỉ cho phép admin truy cập."""
+    """Allow admin users only."""
     if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -125,7 +125,7 @@ def limit_chat_rate(
     db: Session = Depends(get_db),
     redis_client: redis_lib.Redis = Depends(get_redis_dep),
 ) -> ChatRequest:
-    """Giới hạn chat theo tài khoản đã xác thực bằng cửa sổ trượt Redis."""
+    """Rate-limit chat per authenticated account using a Redis sliding window."""
     if body.turn_id is not None:
         try:
             saved = _saved_turn_response(
@@ -157,8 +157,8 @@ def limit_chat_rate(
             _ADMIT_CHAT_REQUEST, 1, key, cutoff, limit, now, member, window_seconds
         )
     except redis_lib.RedisError:
-        # Vẫn cho phép chat khi Redis không kiểm tra được hạn mức.
-        logger.error("Lỗi Redis khi kiểm tra hạn mức chat")
+        # Still allow chat when Redis cannot verify the quota.
+        logger.error("Redis error while checking chat rate limit")
         return body
 
     if admitted:
@@ -166,5 +166,5 @@ def limit_chat_rate(
 
     raise HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        detail="Bạn đã vượt quá giới hạn gửi 10 tin nhắn trong 10 phút. Vui lòng thử lại sau.",
+        detail="You have exceeded the limit of 10 messages per 10 minutes. Please try again later.",
     )

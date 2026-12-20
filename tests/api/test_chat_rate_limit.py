@@ -22,7 +22,7 @@ from backend.app.core.config import settings
 from backend.app.core.security import create_access_token
 from backend.app.models.user import ChatHistory
 
-CHAT_MESSAGE = "Câu hỏi thử nghiệm"
+CHAT_MESSAGE = "Test question"
 
 
 @pytest.fixture
@@ -111,7 +111,7 @@ def test_chat_quota_is_per_account_across_addresses_and_sessions(chat_quota):
     for _ in range(10):
         assert quota.send(quota.alice).status_code == 200
 
-    # Tài khoản khác dùng chung địa chỉ vẫn gửi được tin nhắn.
+    # Another account sharing the same IP can still send messages.
     assert quota.send(quota.bob).status_code == 200
 
     keys = quota.redis.keys()
@@ -136,7 +136,7 @@ def test_chat_quota_is_per_account_across_addresses_and_sessions(chat_quota):
     assert response.status_code == 429
     assert "Retry-After" not in response.headers
     assert response.json() == {
-        "detail": "Bạn đã vượt quá giới hạn gửi 10 tin nhắn trong 10 phút. Vui lòng thử lại sau.",
+        "detail": "You have exceeded the limit of 10 messages per 10 minutes. Please try again later.",
     }
 
     quota.clock.now += 587.5
@@ -171,7 +171,7 @@ def test_saved_turn_replays_free_at_full_quota(chat_quota):
     for _ in range(3):
         assert quota.send(quota.alice, payload=turn).status_code == 200
         assert quota.send(quota.alice_other_session, payload=turn).status_code == 200
-    assert quota.send(quota.alice, payload={**turn, "user_message": "Câu hỏi khác"}).status_code == 429
+    assert quota.send(quota.alice, payload={**turn, "user_message": "Another question"}).status_code == 429
     assert quota.send(quota.bob, payload=turn).status_code == 200
     assert quota.send(quota.alice, payload={**turn, "conversation_id": "second"}).status_code == 429
 
@@ -195,7 +195,7 @@ def test_chat_continues_when_redis_cannot_check_quota(chat_quota, monkeypatch, c
     assert response.text == "data: [DONE]\n\n"
     [record] = [record for record in caplog.records if record.name == deps.__name__]
     assert record.levelno == logging.ERROR
-    assert record.getMessage() == "Lỗi Redis khi kiểm tra hạn mức chat"
+    assert record.getMessage() == "Redis error while checking chat rate limit"
     assert record.exc_info is None
 
 

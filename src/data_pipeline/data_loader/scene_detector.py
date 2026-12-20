@@ -8,7 +8,7 @@ from typing import List, Dict, Any
 from .utils import atomic_write, read_scenes
 
 class SceneDetector:
-    """Phát hiện scene boundaries bằng TransNetV2 hoặc fallback."""
+    """Detect scene boundaries using TransNetV2 or an OpenCV fallback."""
 
     def __init__(self, output_root: str = "artifacts/data_extraction/SceneJSON"):
         self.output_root = Path(output_root)
@@ -20,19 +20,19 @@ class SceneDetector:
         if self.model is not None:
             return
 
-        print("🧠 Đang load model TransNetV2...")
+        print("🧠 Loading TransNetV2 model...")
 
         transnet_path = Path(os.getenv("TRANSNET_V2_PATH", "artifacts/data_extraction/TransNetV2"))
         if not transnet_path.exists():
-            print(f"⚠️ Không tìm thấy TRANSNET_V2_PATH: {transnet_path}")
+            print(f"⚠️ TRANSNET_V2_PATH not found: {transnet_path}")
             self.model = "fallback"
             return
 
         tf_inference_path = transnet_path / "inference" / "transnetv2.py"
         tf_weights_path = transnet_path / "inference" / "transnetv2-weights"
         if not tf_inference_path.exists() or not tf_weights_path.exists():
-            print(f"⚠️ Không tìm thấy TransNetV2 TensorFlow artifact trong {transnet_path}")
-            print("   Sử dụng fallback OpenCV.")
+            print(f"⚠️ TransNetV2 TensorFlow artifact not found in {transnet_path}")
+            print("   Using OpenCV fallback.")
             self.model = "fallback"
             return
 
@@ -44,14 +44,14 @@ class SceneDetector:
             spec.loader.exec_module(module)
 
             self.model = module.TransNetV2(model_dir=str(tf_weights_path))
-            print(f"✅ Đã load TransNetV2 TensorFlow từ {tf_weights_path}")
+            print(f"✅ Loaded TransNetV2 TensorFlow from {tf_weights_path}")
         except Exception as e:
-            print(f"⚠️ Không load được TransNetV2 TensorFlow: {e}")
-            print("   Sử dụng fallback OpenCV.")
+            print(f"⚠️ Failed to load TransNetV2 TensorFlow: {e}")
+            print("   Using OpenCV fallback.")
             self.model = "fallback"
 
     def _extract_all_frames(self, video_path: str) -> np.ndarray:
-        """Đọc toàn bộ frame video ở kích thước TransNetV2 yêu cầu."""
+        """Read all video frames resized to TransNetV2 input dimensions."""
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             raise ValueError(f"Cannot open video: {video_path}")
@@ -72,8 +72,8 @@ class SceneDetector:
 
     def detect_scenes(self, video_path: str) -> List[List[int]]:
         """
-        Detect scene boundaries cho 1 video.
-        Return: List các cặp [start_frame, end_frame]
+        Detect scene boundaries for one video.
+        Returns: list of [start_frame, end_frame] pairs
         """
         self._load_model()
 
@@ -87,13 +87,13 @@ class SceneDetector:
             return self.model.predictions_to_scenes(single_frame_pred).tolist()
 
         except Exception as e:
-            print(f"❌ Lỗi khi chạy TransNet V2: {e}")
+            print(f"❌ Error running TransNetV2: {e}")
             import traceback
             traceback.print_exc()
             return self._simple_opencv_detection(video_path)
 
     def _simple_opencv_detection(self, video_path: str) -> List[List[int]]:
-        """Fallback đơn giản dùng OpenCV: Cắt mỗi 60 giây nếu không có AI model."""
+        """Simple OpenCV fallback: split every 60 seconds when no AI model is available."""
         cap = cv2.VideoCapture(video_path)
         fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
         frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -109,7 +109,7 @@ class SceneDetector:
         return scenes
 
     def process_playlist(self, video_dir: str, folder_name: str, video_ids: set[str]) -> Dict[str, Any]:
-        """Phát hiện cảnh cho các video được chọn theo ID."""
+        """Detect scenes for the videos selected by ID."""
         video_dir = Path(video_dir)
         output_dir = self.output_root / folder_name
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -129,11 +129,11 @@ class SceneDetector:
                 results["skipped"] += 1
                 continue
 
-            print(f"🎬 Detect scenes cho: {v_path.name}")
+            print(f"🎬 Detecting scenes for: {v_path.name}")
             try:
                 scenes = self.detect_scenes(str(v_path))
                 if not scenes:
-                    raise ValueError("Không tìm thấy scene trong video")
+                    raise ValueError("No scenes detected in video")
 
                 payload = {
                     "video_filename": v_path.name,
@@ -143,7 +143,7 @@ class SceneDetector:
                 atomic_write(out_json, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
                 results["processed"] += 1
             except Exception as e:
-                print(f"❌ Lỗi xử lý {v_path.name}: {e}")
+                print(f"❌ Error processing {v_path.name}: {e}")
                 results["skipped"] += 1
 
         return results

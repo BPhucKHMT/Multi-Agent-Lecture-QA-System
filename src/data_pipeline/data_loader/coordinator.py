@@ -1,19 +1,19 @@
 """
 File: coordinator.py
-Chức năng:
-- Điều phối pipeline thu thập dữ liệu YouTube cho một playlist
-- Lấy playlist metadata
-- Lấy transcript (ưu tiên API → fallback Whisper)
-- Chuẩn hoá và lưu transcript vào .txt
-- Cập nhật playlists_index.json để quản lý nhiều playlist
-- [MỚI] Hỗ trợ đọc từ config.yaml để xử lý nhiều playlist tự động
+Purpose:
+- Coordinate the YouTube data collection pipeline for a playlist
+- Fetch playlist metadata
+- Fetch transcripts (prefer API → Whisper fallback)
+- Normalize and save transcripts to .txt
+- Update playlists_index.json to manage multiple playlists
+- Support reading from config.yaml to process multiple playlists automatically
 
-Cấu trúc thư mục (tính từ root project, ví dụ: Rag_QABot/):
+Directory structure (relative to repo root, e.g. Rag_QABot/):
 - Rag_QABot/
     - loader/
         - youtube_fetchers.py
-        - coordinator.py   (file này)
-    - config.yaml       (file config)
+        - coordinator.py   (this file)
+    - config.yaml       (config file)
     - data/
         - playlists_index.json
         - logs/
@@ -21,7 +21,7 @@ Cấu trúc thư mục (tính từ root project, ví dụ: Rag_QABot/):
             - metadata.json
             - transcripts/
                 - <video_id>.txt
-            - audio/        (audio tạm cho Whisper, file .wav sẽ bị xóa sau)
+            - audio/        (temporary audio for Whisper; .wav files removed after)
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ from src.shared.config import get_path
 from .utils import atomic_write, playlist_folder, write_transcript
 
 # ================================================================
-# Import từ youtube_fetchers.py
-#   LƯU Ý: file này nằm cùng thư mục với coordinator.py
-#   Và bạn CHẠY bằng: python -m loader.coordinator từ root repo
+# Import from youtube_fetchers.py
+#   NOTE: this file lives in the same directory as coordinator.py
+#   Run with: python -m src.data_pipeline.data_loader.coordinator from repo root
 # ================================================================
 from .youtube_fetchers import (
     PlaylistMetadataFetch,
@@ -53,7 +53,7 @@ from .youtube_fetchers import (
 )
 
 # =====================================================================
-# Đường dẫn: data/ nằm CÙNG CẤP với thư mục loader/
+# Path: data/ sits at the configured artifact data_dir
 # =====================================================================
 # __file__ = <root>/src/ingestion/data_loader/coordinator.py
 # parents[0] = <root>/src/ingestion/data_loader
@@ -72,13 +72,13 @@ CONFIG_FILE = ROOT_DIR / "config.yaml"
 # Helper
 # =====================================================================
 def ensure_dirs() -> None:
-    """Tạo thư mục data/ và data/logs/ nếu chưa có"""
+    """Create data/ and data/logs/ directories if they do not exist"""
     DATA_ROOT.mkdir(exist_ok=True)
     LOGS_DIR.mkdir(exist_ok=True)
 
 
 def load_index() -> Dict[str, Any]:
-    """Đọc playlists_index.json (nếu chưa có thì trả về khung rỗng)"""
+    """Read playlists_index.json (returns an empty structure if missing)"""
     if not INDEX_FILE.exists():
         return {"playlists": []}
     try:
@@ -88,19 +88,19 @@ def load_index() -> Dict[str, Any]:
 
 
 def save_index(data: Dict[str, Any]) -> None:
-    """Lưu playlists_index.json"""
+    """Save playlists_index.json"""
     INDEX_FILE.parent.mkdir(exist_ok=True)
     INDEX_FILE.write_text(
         json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    print(f"💾 Đã cập nhật index: {INDEX_FILE}")
+    print(f"💾 Updated index: {INDEX_FILE}")
 
 
 def upsert_index(
     index: Dict[str, Any], playlist_info: Dict[str, Any], folder_name: str
 ) -> None:
     """
-    Cập nhật hoặc thêm mới playlist trong playlists_index.json
+    Update or insert a playlist entry in playlists_index.json
     """
     pid = playlist_info["playlist_id"]
     playlists = index.setdefault("playlists", [])
@@ -134,18 +134,18 @@ def upsert_index(
 
 def save_txt(content: str, path: str | Path) -> str:
     """
-    Lưu nội dung ra file .txt
+    Save content to a .txt file
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_transcript(path, content)
-    print(f"💾 Đã lưu transcript TXT: {path}")
+    print(f"💾 Saved transcript TXT: {path}")
     return str(path)
 
 
 def is_youtube_block_error(err: Exception | str) -> bool:
     """
-    Nhận diện lỗi YouTube block IP từ message
+    Detect YouTube IP blocking errors from the message
     """
     msg = str(err)
     return "YouTube is blocking requests from your IP" in msg
@@ -157,8 +157,8 @@ def is_youtube_block_error(err: Exception | str) -> bool:
 class DataCoordinator:
     def __init__(self, sleep_between_videos: float = 2.0):
         """
-        sleep_between_videos: thời gian nghỉ (giây) giữa 2 video
-        để hạn chế bị YouTube block vì quá nhiều request.
+        sleep_between_videos: pause duration (seconds) between videos
+        to reduce the chance of YouTube IP blocking.
         """
         ensure_dirs()
         self.index = load_index()
@@ -166,44 +166,44 @@ class DataCoordinator:
         self.sleep_between_videos = sleep_between_videos
 
     # ------------------------------------------------------------
-    # Run pipeline cho 1 playlist
+    # Run pipeline for 1 playlist
     # ------------------------------------------------------------
     def process_playlist(self, playlist_url_or_id: str, limit: Optional[int] = None) -> str:
         """
-        playlist_url_or_id: URL hoặc ID playlist
-        limit: nếu muốn giới hạn số video xử lý (vd: 10), còn None thì xử lý hết
+        playlist_url_or_id: playlist URL or ID
+        limit: optional cap on videos to process (None processes all)
         """
         pid = extract_playlist_id(playlist_url_or_id)
         if not pid:
-            raise ValueError("Không tìm thấy playlist id hợp lệ!")
+            raise ValueError("No valid playlist ID found!")
 
-        print(f"🔎 Đang xử lý playlist: {pid}")
+        print(f"🔎 Processing playlist: {pid}")
         meta_fetcher = PlaylistMetadataFetch(pid)
         playlist_data = meta_fetcher.convert_to_json_data()
         if playlist_data.get("playlist_id") != pid:
-            raise ValueError(f"Metadata không khớp với playlist: {pid}")
+            raise ValueError(f"Metadata does not match playlist: {pid}")
 
-        # Thư mục playlist: data/<playlist_folder>/
+        # Playlist folder: data/<playlist_folder>/
         playlist_dir = playlist_folder(DATA_ROOT, pid, meta_fetcher.playlist_name)
         folder_name = playlist_dir.name
         playlist_dir.mkdir(parents=True, exist_ok=True)
 
-        # Lưu metadata.json
+        # Save metadata.json
         metadata_path = playlist_dir / "metadata.json"
         atomic_write(metadata_path, json.dumps(playlist_data, ensure_ascii=False, indent=2).encode("utf-8"))
 
-        # Thư mục transcripts: data/<playlist_folder>/transcripts/
+        # Transcripts directory: data/<playlist_folder>/transcripts/
         transcripts_dir = playlist_dir / "transcripts"
         transcripts_dir.mkdir(exist_ok=True)
 
-        # Thư mục audio riêng cho playlist: data/<playlist_folder>/audio/
+        # Audio directory per playlist: data/<playlist_folder>/audio/
         audio_dir = playlist_dir / "audio"
         audio_dir.mkdir(exist_ok=True)
 
-        # Whisper fetcher dùng audio_dir của playlist này
+        # Whisper fetcher uses this playlist's audio_dir
         whisper_fetcher = TranscriptWhisperFetcher(audio_dir=str(audio_dir))
 
-        # Ghi log: data/logs/<playlist_folder>.log
+        # Write log: data/logs/<playlist_folder>.log
         log_file = LOGS_DIR / f"{folder_name}.log"
         log_f = log_file.open("a", encoding="utf-8")
         log_f.write(f"\n\n=== Process start {datetime.datetime.now()} ===\n")
@@ -216,18 +216,18 @@ class DataCoordinator:
         success_count = 0
         fail_count = 0
 
-        # Flag để biết có bị YouTube block hay không
+        # Flag tracking whether YouTube has blocked our IP
         blocked_by_youtube = False
 
         # ------------------------------------------------------------
-        # Lặp qua từng video trong playlist
+        # Iterate through each video in the playlist
         # ------------------------------------------------------------
         for idx, vid in enumerate(videos, start=1):
             video_id = vid["video_id"]
             video_title = vid["title"]
 
             if blocked_by_youtube:
-                msg = "⛔ Bỏ qua video vì đã bị YouTube block IP trước đó."
+                msg = "⛔ Skipping video due to earlier YouTube IP block."
                 print(msg)
                 log_f.write(msg + "\n")
                 fail_count += 1
@@ -240,9 +240,9 @@ class DataCoordinator:
 
             txt_path = transcripts_dir / f"{video_id}.txt"
 
-            # Skip nếu transcript đã tồn tại
+            # Skip if transcript already exists
             if txt_path.exists():
-                print("⏭ Transcript đã tồn tại, bỏ qua.")
+                print("⏭ Transcript already exists, skipping.")
                 log_f.write("⏭ Skipped (exists)\n")
                 success_count += 1
                 time.sleep(self.sleep_between_videos)
@@ -255,7 +255,7 @@ class DataCoordinator:
             try:
                 api_segments = self.api_fetcher.fetch_transcript_from(video_id)
             except Exception as e:
-                print(f"⚠ Lỗi API transcript: {e}")
+                print(f"⚠ API transcript error: {e}")
                 log_f.write(f"⚠ API error: {e}\n")
                 if is_youtube_block_error(e):
                     blocked_by_youtube = True
@@ -266,7 +266,7 @@ class DataCoordinator:
                 if txt.strip():
                     save_txt(txt, txt_path)
                     log_f.write("✓ API transcript OK\n")
-                    print("📄 Lấy transcript API thành công.")
+                    print("📄 API transcript fetched successfully.")
                     success_count += 1
                     time.sleep(self.sleep_between_videos)
                     continue
@@ -275,13 +275,13 @@ class DataCoordinator:
             # 2) Fallback → Whisper
             # --------------------------------------------------------
             if blocked_by_youtube:
-                msg = "⛔ Bị YouTube block IP → không thử Whisper để tránh spam."
+                msg = "⛔ YouTube IP blocked → skipping Whisper fallback to avoid spam."
                 print(msg)
                 log_f.write(msg + "\n")
                 fail_count += 1
                 continue
 
-            print("⚠ API transcript không có → dùng Whisper...")
+            print("⚠ API transcript unavailable → falling back to Whisper...")
             log_f.write("⚠ API failed → Whisper\n")
 
             try:
@@ -291,7 +291,7 @@ class DataCoordinator:
                 segments = normalize_whisper_segments(whisper_data["segments"])
                 txt = segments_to_txt_with_timestamp(segments)
                 if not txt.strip():
-                    raise ValueError("Whisper trả về transcript rỗng.")
+                    raise ValueError("Whisper returned an empty transcript.")
                 save_txt(txt, txt_path)
                 success_count += 1
                 log_f.write("✓ Whisper transcript OK\n")
@@ -303,11 +303,11 @@ class DataCoordinator:
                 if is_youtube_block_error(e):
                     blocked_by_youtube = True
 
-            # nghỉ một chút sau mỗi video
+            # Pause briefly after each video
             time.sleep(self.sleep_between_videos)
 
         # ------------------------------------------------------------
-        # Cập nhật playlists_index.json
+        # Update playlists_index.json
         # ------------------------------------------------------------
         playlist_data["processed_videos"] = success_count
         playlist_data["failed_videos"] = fail_count
@@ -320,12 +320,12 @@ class DataCoordinator:
         )
         log_f.close()
 
-        print("\n🎉 Hoàn tất pipeline cho playlist!")
-        print(f"📁 Lưu tại: {playlist_dir}")
+        print("\n🎉 Playlist pipeline complete!")
+        print(f"📁 Saved to: {playlist_dir}")
         print(f"📄 Log: {log_file}")
         if blocked_by_youtube:
             print(
-                "⛔ Lưu ý: Có dấu hiệu YouTube block IP, nên nghỉ một thời gian trước khi chạy lại."
+                "⛔ Note: Signs of YouTube IP blocking detected; consider waiting before retrying."
             )
 
         return folder_name
@@ -336,8 +336,8 @@ class DataCoordinator:
 # =====================================================================
 class ConfigBasedCoordinator:
     """
-    Coordinator mới đọc từ config.yaml
-    Tự động quét và xử lý playlist
+    Config-driven coordinator reading from config.yaml
+    to discover and process playlists automatically
     """
 
     def __init__(self, config_path: Optional[str] = None):
@@ -347,7 +347,7 @@ class ConfigBasedCoordinator:
         self.config_path = Path(config_path)
         self.config = self._load_config()
 
-        # Lấy settings
+        # Load settings
         settings = self.config.get("settings", {})
         sleep = settings.get("sleep_between_videos", 2.0)
 
@@ -356,8 +356,8 @@ class ConfigBasedCoordinator:
     def _load_config(self) -> Dict[str, Any]:
         """Load config.yaml"""
         if not self.config_path.exists():
-            print(f"⚠️ Không tìm thấy file config: {self.config_path}")
-            print("   Tạo file config.yaml mẫu...")
+            print(f"⚠️ Config file not found: {self.config_path}")
+            print("   Creating sample config.yaml...")
             self._create_sample_config()
             return self._load_config()
 
@@ -365,11 +365,11 @@ class ConfigBasedCoordinator:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 return yaml.safe_load(f) or {}
         except Exception as e:
-            print(f"❌ Lỗi đọc config: {e}")
+            print(f"❌ Error reading config: {e}")
             return {}
 
     def _create_sample_config(self):
-        """Tạo file config.yaml mẫu"""
+        """Create a sample config.yaml"""
         sample = {
             "playlists": [
                 {
@@ -385,22 +385,22 @@ class ConfigBasedCoordinator:
         CONFIG_FILE.parent.mkdir(exist_ok=True)
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             yaml.dump(sample, f, allow_unicode=True, default_flow_style=False)
-        print(f"✅ Đã tạo config mẫu: {CONFIG_FILE}")
+        print(f"✅ Created sample config: {CONFIG_FILE}")
 
     def process_all_enabled_playlists(self):
-        """Xử lý tất cả playlist enabled trong config"""
+        """Process all enabled playlists in config"""
         playlists = self.config.get("playlists", [])
         if not playlists:
-            print("⚠️ Không có playlist nào trong config")
+            print("⚠️ No playlists found in config")
             return
 
         enabled_playlists = [p for p in playlists if p.get("enabled", True)]
 
         if not enabled_playlists:
-            print("⚠️ Không có playlist nào được enable")
+            print("⚠️ No playlists enabled in config")
             return
 
-        print(f"📋 Tìm thấy {len(enabled_playlists)} playlist cần xử lý\n")
+        print(f"📋 Found {len(enabled_playlists)} playlist(s) to process\n")
 
         for idx, playlist in enumerate(enabled_playlists, 1):
             url = playlist["url"]
@@ -413,27 +413,27 @@ class ConfigBasedCoordinator:
                 limit = self.config["settings"].get("limit_per_playlist")
                 self.coordinator.process_playlist(url, limit=limit)
             except Exception as e:
-                print(f"❌ Lỗi xử lý playlist: {e}")
+                print(f"❌ Error processing playlist: {e}")
                 continue
 
-        print("\n🎉 Hoàn tất xử lý tất cả playlist!")
+        print("\n🎉 Finished processing all playlists!")
 
     def add_playlist(self, url: str, enabled: bool = True):
-        """Thêm playlist mới vào config"""
+        """Add a new playlist to config"""
         playlists = self.config.setdefault("playlists", [])
 
-        # Kiểm tra trùng
+        # Check duplicates
         if any(p["url"] == url for p in playlists):
-            print("⚠️ Playlist đã tồn tại trong config")
+            print("⚠️ Playlist already exists in config")
             return False
 
         playlists.append({"url": url, "enabled": enabled})
         self._save_config()
-        print(f"✅ Đã thêm playlist vào config: {url}")
+        print(f"✅ Added playlist to config: {url}")
         return True
 
     def _save_config(self):
-        """Lưu config.yaml"""
+        """Save config.yaml"""
         with open(self.config_path, "w", encoding="utf-8") as f:
             yaml.dump(self.config, f, allow_unicode=True, default_flow_style=False)
 
@@ -446,58 +446,58 @@ if __name__ == "__main__":
         description="YouTube Data Coordinator",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Ví dụ:
-  # Xử lý 1 playlist (chế độ cũ)
-  python -m loader.coordinator --playlist "https://youtube.com/playlist?list=PLxxx"
+Examples:
+  # Process 1 playlist (single mode)
+  python -m src.data_pipeline.data_loader.coordinator --playlist "https://youtube.com/playlist?list=PLxxx"
   
-  # Xử lý tất cả playlist từ config.yaml
-  python -m loader.coordinator --config
+  # Process all playlists from config.yaml
+  python -m src.data_pipeline.data_loader.coordinator --config
   
-  # Thêm playlist vào config
-  python -m loader.coordinator --add-playlist "https://youtube.com/playlist?list=PLxxx"
+  # Add a playlist to config
+  python -m src.data_pipeline.data_loader.coordinator --add-playlist "https://youtube.com/playlist?list=PLxxx"
         """,
     )
 
-    # Chế độ cũ: xử lý 1 playlist
+    # Single-playlist mode
     parser.add_argument(
-        "--playlist", type=str, help="Playlist URL hoặc ID (chế độ single playlist)"
+        "--playlist", type=str, help="Playlist URL or ID (single-playlist mode)"
     )
 
-    # Chế độ mới: dùng config
-    parser.add_argument("--config", action="store_true", help="Chạy theo config.yaml")
+    # Config-based mode
+    parser.add_argument("--config", action="store_true", help="Run using config.yaml")
 
     parser.add_argument(
-        "--add-playlist", type=str, help="Thêm playlist mới vào config.yaml"
+        "--add-playlist", type=str, help="Add a new playlist to config.yaml"
     )
 
     parser.add_argument(
         "--limit",
         type=int,
         default=None,
-        help="Giới hạn số video xử lý (vd: 5). Mặc định: xử lý tất cả.",
+        help="Maximum videos to process (e.g. 5). Default: process all.",
     )
 
     parser.add_argument(
         "--sleep",
         type=float,
         default=2.0,
-        help="Số giây nghỉ giữa 2 video để tránh bị YouTube block. Mặc định: 2.0",
+        help="Seconds to pause between videos to avoid YouTube blocking. Default: 2.0",
     )
 
     args = parser.parse_args()
 
     if args.config:
-        # Chế độ config-based
+        # Config-based mode
         config_coord = ConfigBasedCoordinator()
         config_coord.process_all_enabled_playlists()
 
     elif args.add_playlist:
-        # Thêm playlist vào config
+        # Add playlist to config
         config_coord = ConfigBasedCoordinator()
         config_coord.add_playlist(args.add_playlist)
 
     elif args.playlist:
-        # Chế độ cũ: xử lý 1 playlist
+        # Single-playlist mode
         coord = DataCoordinator(sleep_between_videos=args.sleep)
         coord.process_playlist(args.playlist, limit=args.limit)
 

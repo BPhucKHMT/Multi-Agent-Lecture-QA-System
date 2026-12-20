@@ -27,8 +27,8 @@ from backend.app.services import chat as chat_service
 from scripts.temporary_redis import temporary_redis
 
 
-PROMPT = "RAG là gì?"
-PARAPHRASE = "Định nghĩa RAG là gì?"
+PROMPT = "What is RAG?"
+PARAPHRASE = "Define RAG?"
 VECTOR = np.array([1, 0], dtype=np.float32)
 
 
@@ -49,7 +49,7 @@ class CacheRedis:
 
     def hgetall(self, key):
         if self.fail_read:
-            raise ConnectionError("Redis không khả dụng")
+            raise ConnectionError("Redis unavailable")
         if key in self.expires_at and self.expires_at[key] <= self.now:
             del self.expires_at[key]
             del self.hashes[key]
@@ -57,7 +57,7 @@ class CacheRedis:
 
     def eval(self, script, key_count, key, *args):
         if self.fail_write:
-            raise ConnectionError("Redis không khả dụng")
+            raise ConnectionError("Redis unavailable")
         assert key_count == 1
         lua = LuaRuntime(encoding=None, unpack_returned_tuples=True)
         lua.globals()[b"KEYS"] = lua.table_from([key.encode()])
@@ -163,7 +163,7 @@ def cache_chat(monkeypatch, chat_body_without_quota):
                 "event": "on_chain_end",
                 "metadata": {"langgraph_node": "tutor"},
                 "data": {"output": {"response": {
-                    "text": f"Câu trả lời tổng hợp từ dữ liệu kiểm thử số {len(generated)}.",
+                    "text": f"Synthesized answer from test fixture number {len(generated)}.",
                     "type": "rag",
                 }}},
             }
@@ -221,14 +221,14 @@ def test_cache_misses_outside_originating_context(cache_chat, boundary, prompt):
 @pytest.mark.parametrize("prompt,hit_type", [(PROMPT, "exact"), (PARAPHRASE, "semantic_hybrid")])
 def test_cache_misses_when_ordered_nonempty_history_changes(cache_chat, change, prompt, hit_type):
     request, db, _, user, _, generated = cache_chat
-    original = [("user", "Câu hỏi trước."), ("assistant", "Câu trả lời trước.")]
+    original = [("user", "Previous question."), ("assistant", "Previous answer.")]
     changed = original.copy()
     if change == "order":
         changed.reverse()
     elif change == "role":
         changed[0] = ("assistant", original[0][1])
     else:
-        changed[0] = (original[0][0], "Câu hỏi khác.")
+        changed[0] = (original[0][0], "Different question.")
 
     def restore(history):
         db.query(ChatHistory).delete()
@@ -261,7 +261,7 @@ def test_cache_hit_in_same_context_persists_both_messages(cache_chat, prompt, hi
     first = request()
     assert len(redis.hashes) == 1
     assert not redis.pointers
-    # Khôi phục snapshot trước lượt đầu để chạy lại với cùng ngữ cảnh.
+    # Restore snapshot from before the first turn to replay with identical context.
     db.query(ChatHistory).delete()
     db.commit()
 
@@ -311,7 +311,7 @@ def expiring_cache(request, monkeypatch):
 
     url = os.getenv("TEST_REDIS_URL")
     if not url:
-        pytest.skip("Chưa đặt TEST_REDIS_URL cho Redis Stack kiểm thử")
+        pytest.skip("TEST_REDIS_URL is not set for Redis Stack testing")
 
     name = f"puq-ttl-test:{uuid.uuid4().hex}"
     cache.index_name = name
@@ -333,7 +333,7 @@ def expiring_cache(request, monkeypatch):
 @pytest.mark.parametrize("prompt,hit_type", [(PROMPT, "exact"), (PARAPHRASE, "semantic_hybrid")])
 def test_exact_and_semantic_hits_share_expiry(expiring_cache, prompt, hit_type):
     cache, wait_for_expiry = expiring_cache
-    response = {"text": "Câu trả lời tổng hợp từ dữ liệu kiểm thử thời gian hết hạn.", "type": "rag"}
+    response = {"text": "Synthesized answer from expiration test fixture data.", "type": "rag"}
     scope = uuid.uuid4().hex
     ttl = 2
     cache.set_sync(PROMPT, response, scope=scope, query_vector=VECTOR, expire=ttl)
@@ -356,7 +356,7 @@ def test_denied_cache_write_preserves_record_and_expiry(command, existing):
     cache = SemanticCache.__new__(SemanticCache)
     cache.redis = CacheRedis()
     scope = uuid.uuid4().hex
-    original = {"text": "Câu trả lời cũ từ dữ liệu kiểm thử quyền ghi cache.", "type": "rag"}
+    original = {"text": "Old answer from cache write permission test fixture.", "type": "rag"}
     if existing:
         cache.set_sync(PROMPT, original, scope=scope, query_vector=VECTOR, expire=10)
         assert len(cache.redis.hashes) == len(cache.redis.expires_at) == 1
@@ -364,7 +364,7 @@ def test_denied_cache_write_preserves_record_and_expiry(command, existing):
     expiry = cache.redis.expires_at.copy()
     cache.redis.denied_command = command
 
-    replacement = {"text": "Câu trả lời mới từ dữ liệu kiểm thử quyền ghi cache.", "type": "rag"}
+    replacement = {"text": "New answer from cache write permission test fixture.", "type": "rag"}
     cache.set_sync(PROMPT, replacement, scope=scope, query_vector=VECTOR, expire=20)
 
     assert cache.redis.hashes == hashes
@@ -381,7 +381,7 @@ def test_denied_cache_write_preserves_record_and_expiry(command, existing):
 def isolated_redis():
     executable = os.getenv("TEST_REDIS_SERVER")
     if not executable:
-        pytest.skip("Chưa đặt TEST_REDIS_SERVER cho Redis kiểm thử cục bộ")
+        pytest.skip("TEST_REDIS_SERVER is not set for local Redis testing")
 
     with temporary_redis(executable) as socket_path:
         with Redis(unix_socket_path=str(socket_path), socket_timeout=1) as client:
@@ -414,8 +414,8 @@ def test_cache_insert_and_refresh_without_hget(isolated_redis, monkeypatch):
             client.hget(key, "quality_status")
 
         for answer, min_ttl, ttl in [
-            ("Câu trả lời lúc tạo mới từ dữ liệu kiểm thử quyền Redis.", 0, 30),
-            ("Câu trả lời lúc làm mới từ dữ liệu kiểm thử quyền Redis.", 30, 120),
+            ("Answer on initial write from Redis permission test fixture.", 0, 30),
+            ("Answer on refresh write from Redis permission test fixture.", 30, 120),
         ]:
             response = {"text": answer, "type": "rag"}
             cache.set_sync(PROMPT, response, scope=scope, query_vector=VECTOR, expire=ttl)
@@ -436,8 +436,8 @@ def test_cache_writer_honors_maxmemory(request, monkeypatch, backend):
     new_scope = uuid.uuid4().hex
     key = cache._exact_key(PROMPT.lower(), scope)
     new_key = cache._exact_key(PROMPT.lower(), new_scope)
-    original = {"text": "Câu trả lời cũ từ dữ liệu kiểm thử giới hạn bộ nhớ.", "type": "rag"}
-    replacement = {"text": "Câu trả lời mới từ dữ liệu kiểm thử giới hạn bộ nhớ.", "type": "rag"}
+    original = {"text": "Old answer from memory limit test fixture data.", "type": "rag"}
+    replacement = {"text": "New answer from memory limit test fixture data.", "type": "rag"}
     cache.set_sync(PROMPT, original, scope=scope, query_vector=VECTOR, expire=60)
     stored = cache.redis.hgetall(key).copy()
     assert stored
@@ -464,7 +464,7 @@ def test_cache_writer_honors_maxmemory(request, monkeypatch, backend):
 def test_legacy_global_entries_are_ignored(cache_chat, prompt):
     request, _, redis, _, _, generated = cache_chat
     legacy_key = "semantic_cache:item:legacy"
-    legacy_answer = "Câu trả lời cũ từ dữ liệu kiểm thử của tài khoản khác."
+    legacy_answer = "Old answer from another account's test fixture data."
     digest = hashlib.sha256(PROMPT.lower().encode()).hexdigest()
     redis.indexes["idx:semantic_cache"] = "semantic_cache:item:"
     redis.pointers[f"semantic_cache:exact:{digest}"] = legacy_key
@@ -499,7 +499,7 @@ def test_cache_initialization_failure_keeps_stream_and_persistence(cache_chat, m
     request, db, _, _, _, generated = cache_chat
 
     def fail_init(*_):
-        raise RuntimeError("Không khởi tạo được cache")
+        raise RuntimeError("Failed to initialize cache")
 
     monkeypatch.setattr(SemanticCache, "__init__", fail_init)
 

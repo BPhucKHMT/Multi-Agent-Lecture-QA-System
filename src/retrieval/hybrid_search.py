@@ -1,7 +1,7 @@
 from langchain.retrievers import EnsembleRetriever
 
 '''
-thực thi ensemble retriever:
+Ensemble retriever usage:
  vector_db  = VectorDB()
  documents = vector_db.get_documents()
  BM25_search = BM25KeywordSearch(documents)
@@ -21,7 +21,7 @@ class HybridSearch:
                  k=40):
         self.retriever = EnsembleRetriever(
             retrievers=[vector_retriever, keyword_retriever],
-            weights=[0.5, 0.5],  # điều chỉnh trọng số theo nhu cầu,
+            weights=[0.5, 0.5],  # adjust weights as needed,
             k=k
         )
 

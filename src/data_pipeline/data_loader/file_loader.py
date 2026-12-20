@@ -9,31 +9,31 @@ import multiprocessing
 from dotenv import load_dotenv
 
 from src.data_pipeline.data_loader.utils import CAPTION_LINE, is_indexable_caption
-from src.storage.vectorstore import VectorDB # để kiểm tra các file đã chunk chưa
+from src.storage.vectorstore import VectorDB # check which files are already chunked
 from src.shared.config import get_path
 from src.retrieval.text_splitters.chunker import TranscriptChunker, timestamp_to_seconds
 
 # ==========================================================
 '''
-Cấu trúc thư mục transcript
+Transcript directory layout
 data
 |-- playlist1
 |    |-- transcripts
 |    |    |-- raw_transcript
-|    |    |--processed_transcript --> target folder  để lấy các transcript ra chunk
-|    |metadata.json --> file metadata chung cho cả playlist
+|    |    |-- processed_transcript --> target folder for chunking
+|    | metadata.json --> shared metadata file for the playlist
 |-- playlist2
 |    |-- transcripts
 |        |-- raw_transcript
-|        |--processed_transcript --> target folder  để lấy các transcript ra chunk
-|    |metadata.json --> file metadata chung cho cả playlist
+|        |-- processed_transcript --> target folder for chunking
+|    | metadata.json --> shared metadata file for the playlist
 '''
 #=========================================================
-# cần hàm kiểm tra xem trước đây đã load playlist đó chưa, nếu rồi thì thôi không load lại
+# Need to check whether a playlist was already loaded to avoid duplicate ingestion
 load_dotenv()
 gptkey = os.getenv("myAPIKey")
 
-# các đường dẫn
+# Paths
 root_data_dir = f"{get_path('data_dir')}/"
 transcript_dir = "processed_transcripts/"
 metadata_dir = "metadata.json"
@@ -42,11 +42,11 @@ output_dir = f"{get_path('chunks_dir')}/"
 
 
 def get_num_cpu() -> int:
-    """Trả về số CPU khả dụng."""
+    """Return available CPU count."""
     return multiprocessing.cpu_count()
 
 def parse_transcript(file_path: str) -> tuple[str, list[dict], str]:
-    """Đọc transcript đã xử lý và từ chối dòng không đúng định dạng."""
+    """Read a processed transcript and reject malformed lines."""
     filename = os.path.splitext(os.path.basename(file_path))[0]
     full_text = ""
     position_map = []
@@ -57,10 +57,10 @@ def parse_transcript(file_path: str) -> tuple[str, list[dict], str]:
                 continue
             match = CAPTION_LINE.fullmatch(line)
             if not match:
-                raise ValueError(f"Transcript sai định dạng tại {file_path}:{line_number}")
+                raise ValueError(f"Malformed transcript line at {file_path}:{line_number}")
             start, end, text = match.groups()
             if timestamp_to_seconds(end) < timestamp_to_seconds(start):
-                raise ValueError(f"Timestamp kết thúc trước timestamp bắt đầu tại {file_path}:{line_number}")
+                raise ValueError(f"End timestamp precedes start timestamp at {file_path}:{line_number}")
             pos = len(full_text)
             full_text += text + " "
             position_map.append({
@@ -75,24 +75,24 @@ def parse_transcript(file_path: str) -> tuple[str, list[dict], str]:
 
 
 def map_metadata(metadata_path: str, filename: str) -> tuple[Union[str, None], Union[str, None]]:
-    """Đọc file metadata và ánh xạ filename sang title và url."""
+    """Read metadata JSON and map filename to title, url, and playlist name."""
     try:
         with open(metadata_path, "r", encoding="utf-8") as f:
             metadata_list = json.load(f)
-        playlist_name = metadata_list["playlist_id"] # id playlist
+        playlist_name = metadata_list["playlist_id"] # playlist ID
         metadata = metadata_list["videos"]
         title, url = next(
             ((item["title"], item["url"]) for item in metadata if item["video_id"] == filename),
             (None, None)
         )
     except Exception as e:
-        print(f"Lỗi khi đọc metadata từ {metadata_path}: {e}")
+        print(f"Error reading metadata from {metadata_path}: {e}")
         return None, None, None
     return title, url, playlist_name
 
 
 def load_transcript(file_path: str, metadata_path: str) -> dict:
-    """Load 1 file transcript và ánh xạ metadata."""
+    """Load one transcript file and attach metadata."""
     full_text, position_map, filename = parse_transcript(file_path)
     title, url, playlist_name = map_metadata(metadata_path, filename)
     return {
@@ -106,16 +106,16 @@ def load_transcript(file_path: str, metadata_path: str) -> dict:
 
 
 class BaseLoader:
-    """Base class cho các loader."""
+    """Base class for loaders."""
     def __init__(self) -> None:
         self.num_processes = get_num_cpu()
 
     def __call__(self, files: List[str], **kwargs):
-        raise NotImplementedError("Subclasses phải implement __call__.")
+        raise NotImplementedError("Subclasses must implement __call__.")
 
 
 class TranscriptLoader(BaseLoader):
-    """Loader cho transcript .txt."""
+    """Loader for .txt transcripts."""
     def __init__(self) -> None:
         super().__init__()
 
@@ -136,12 +136,12 @@ class TranscriptLoader(BaseLoader):
 
 
 class Loader:
-    """Class chính: Load + Chunk transcript."""
+    """Primary class: load and chunk transcripts."""
     def __init__(self, open_api_key: str, vector_db = None,split_kwargs: dict = None) -> None:
         self.transcript_loader = TranscriptLoader()
         self.chunker = TranscriptChunker(open_api_key=open_api_key)
         self.split_kwargs = split_kwargs or {}
-        self.db = vector_db if vector_db is not None else VectorDB().db  # khởi tạo vector db để kiểm tra các file đã chunk
+        self.db = vector_db if vector_db is not None else VectorDB().db  # initialize vector DB to check already-chunked files
 
     def load(self, txt_files: Union[str, List[str]], metadata_path: str, workers: int = 1):
         if isinstance(txt_files, str):
@@ -149,19 +149,19 @@ class Loader:
         docs = self.transcript_loader(txt_files, metadata_path=metadata_path, workers=workers)
         return docs
     
-    def get_filename_already_chunks(self, chroma_db) -> set: # lấy ra các filename đã được chunk
+    def get_filename_already_chunks(self, chroma_db) -> set: # fetch filenames already chunked
         try:
             collection = chroma_db._collection
 
             results = collection.get(
-                limit=1000000  # giả sử không có quá 1 triệu chunk
+                limit=1000000  # assumes fewer than 1M chunks
             )
             filenames = set()
             metadatas  = results.get("metadatas", [])
             filenames = {meta.get("filename") for meta in metadatas if meta and "filename" in meta}
             return filenames
         except Exception as e:
-            print(f"Lỗi khi lấy filenames từ vector DB: {e}")
+            print(f"Error fetching filenames from vector DB: {e}")
             return set()
 
 
@@ -170,7 +170,7 @@ class Loader:
         try:
             filename_already_chunked = self.get_filename_already_chunks(chroma_db=self.db)
         except Exception as e:
-            print(f"Không thể kết nối đến vector DB: {e}")
+            print(f"Unable to connect to vector DB: {e}")
             filename_already_chunked = set()
 
         if target_playlist:
@@ -190,8 +190,8 @@ class Loader:
                     for chunk in json.loads(artifact.read_text(encoding="utf-8"))
                 ):
                     raise ValueError(
-                        f"Artifact {artifact} do pipeline quản lý. "
-                        "Chạy src.data_pipeline.data_loader.pipeline hoặc chọn PUQ_CHUNKS_DIR khác để xuất chunks."
+                        f"Artifact {artifact} is managed by the pipeline. "
+                        "Run src.data_pipeline.data_loader.pipeline or set a different PUQ_CHUNKS_DIR to export chunks."
                     )
                 playlist_path = os.path.join(root_data_dir, playlist_folder)
                 os.makedirs(output_path, exist_ok=True)
@@ -201,15 +201,15 @@ class Loader:
 
                 txt_list = glob.glob(os.path.join(transcript_path, "*.txt"))
 
-                print(f"[{playlist_folder}] tổng transcript: {len(txt_list)}")
+                print(f"[{playlist_folder}] total transcripts: {len(txt_list)}")
 
                 txt_files = [
                     f for f in txt_list
                     if os.path.basename(f).replace(".txt", "") not in filename_already_chunked
                 ]
-                print(f"[{playlist_folder}] cần xử lý: {len(txt_files)} file")
+                print(f"[{playlist_folder}] to process: {len(txt_files)} file(s)")
 
-                assert len(txt_files) > 0, "Tất cả transcript đã được chunk"
+                assert len(txt_files) > 0, "All transcripts have already been chunked"
 
                 docs = self.load(txt_files, metadata_path, workers)
 
@@ -219,7 +219,7 @@ class Loader:
                 all_chunks.extend(out)
 
             except Exception as e:
-                print(f"Lỗi playlist {playlist_folder}: {e}")
+                print(f"Error processing playlist {playlist_folder}: {e}")
 
         return all_chunks
         

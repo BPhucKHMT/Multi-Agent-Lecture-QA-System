@@ -1,4 +1,4 @@
-"""Math Agent trình bày lời giải toán và trạng thái kiểm chứng."""
+"""Math Agent presenting step-by-step math solutions and verification status."""
 
 import json
 import logging
@@ -17,16 +17,16 @@ from src.rag_core.tools.sandbox import execute_python_code
 
 logger = logging.getLogger(__name__)
 
-# --- Models cho Structured Math Output ---
+# --- Models for Structured Math Output ---
 
 class MathStepModel(BaseModel):
-    title: str = Field(description="Tiêu đề của bước giải (ví dụ: 'Phân tích đa thức', 'Giải phương trình bậc 2')")
-    content: str = Field(description="Nội dung chi tiết của bước giải. BẮT BUỘC mọi công thức toán, biểu thức hoặc ký hiệu (như \\pi, \\times, ^, _, \\frac, v.v.) phải được bọc trong $...$ hoặc $$...$$ để hiển thị đúng dạng LaTeX.")
+    title: str = Field(description="Title of the solution step (e.g., 'Factor the polynomial', 'Solve the quadratic equation')")
+    content: str = Field(description="Detailed content of the step. EVERY math formula, expression, or symbol (such as \\pi, \\times, ^, _, \\frac, etc.) MUST be wrapped in $...$ or $$...$$ to render properly as LaTeX.")
 
 class MathDataModel(BaseModel):
-    text: str = Field(description="Toàn bộ nội dung bài giải dưới dạng Markdown hoàn chỉnh (Mục tiêu, Các bước giải, Kết luận). Đây là phần được stream cho người dùng nên cần viết chi tiết và hay.")
-    goal: str = Field(description="Mô tả ngắn gọn bài toán cần giải")
-    steps: List[MathStepModel] = Field(description="Danh sách các bước giải chi tiết để lưu trữ")
+    text: str = Field(description="Complete solution in Markdown (Goal, Steps, Conclusion). This field is streamed directly to the user so write it clearly and thoroughly.")
+    goal: str = Field(description="Brief description of the problem to solve")
+    steps: List[MathStepModel] = Field(description="List of detailed solution steps to store")
 
 class MathState(TypedDict):
     query: str
@@ -36,21 +36,20 @@ class MathState(TypedDict):
     response: dict
 
 
-# --- Hỗ trợ xử lý text và fallback ---
+# --- Text handling and fallback helpers ---
 
 def _extract_json_from_llm(text: str):
-    """Trích xuất JSON từ output LLM, kể cả khi bị bọc trong ```json."""
+    """Extract JSON from LLM output, including when wrapped in ```json."""
     if not text:
         return None
     try:
-        # Tìm block ```json
+        # Look for a ```json block
         match = re.search(r"```json\s*([\s\S]*?)\s*```", text, re.IGNORECASE)
         if match:
             return json.loads(match.group(1))
-        # Quét thử JSON raw
+        # Fall back to scanning for raw JSON
         match = re.search(r"(\{[\s\S]*\})", text)
         if match:
-             # Kiểm tra xem có đóng ngoặc chưa, nếu chưa thì thử fix nhẹ (cho streaming case)
             raw_json = match.group(1)
             return json.loads(raw_json)
     except Exception as e:
@@ -58,37 +57,37 @@ def _extract_json_from_llm(text: str):
     return None
 
 def _clean_verification_text(math_result: str) -> str:
-    """Chuẩn hóa nội dung hiển thị trong phần kiểm chứng."""
+    """Normalize text displayed in the verification section."""
     if not math_result:
-        return "Chưa có dữ liệu kiểm chứng."
+        return "No verification data available."
     text = unicodedata.normalize("NFC", str(math_result)).strip()
     if not text or "undefined" in text.lower():
-        return "Kiểm chứng tự động chưa trả kết quả hợp lệ."
+        return "Automated verification did not return a valid result."
     
-    # Format lại kết quả Sympy 
+    # Format SymPy output lines
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return "\n".join(lines[:15])
 
 
-# --- Các Node trong Math Graph ---
+# --- Math Graph Nodes ---
 
 async def generate_sympy_code(state: MathState):
-    """Sinh mã SymPy tối thiểu để kiểm chứng bài toán."""
+    """Generate minimal SymPy code to verify the math problem."""
     llm = get_llm()
     prompt = ChatPromptTemplate.from_template("""
-Bạn là chuyên gia Sympy. 
-Hãy viết DUY NHẤT mã Python Sympy để giải bài toán sau: {query}
-Yêu cầu:
-- Chỉ trả về block ```python ... ```.
-- Không có text giải thích.
-- Phải print() kết quả cuối cùng.
+You are a SymPy expert.
+Write ONLY Python SymPy code to solve the following problem: {query}
+Requirements:
+- Return only a ```python ... ``` block.
+- No explanatory text.
+- Must print() the final result.
 """)
     res = await llm.ainvoke(prompt.format(query=state.get("query", "")))
     code = extract_code(res.content)
     return {"sympy_code": code}
 
 def verify_sympy(state: MathState):
-    """Lấy trạng thái kiểm chứng từ cổng thực thi mã dùng chung."""
+    """Obtain verification status from the shared code execution gate."""
     res = execute_python_code(state.get("sympy_code", ""))
     if res["success"]:
         return {"is_success": True, "math_result": res["stdout"]}
@@ -96,20 +95,20 @@ def verify_sympy(state: MathState):
         return {"is_success": False, "math_result": res["stderr"]}
 
 def _clean_step_content(content: str) -> str:
-    """Đảm bảo các công thức toán học/LaTeX được bọc trong delimiters $ hoặc $$."""
+    """Ensure math/LaTeX formulas are wrapped in $ or $$ delimiters."""
     if not content:
         return content
     content_str = content.strip()
     if "$" not in content_str:
-        # Nếu có lệnh LaTeX (\command) hoặc mũ (^), chỉ số dưới (_)
+        # Wrap standalone expressions containing LaTeX commands (\command), exponents (^), or subscripts (_)
         if "\\" in content_str or "^" in content_str or "_" in content_str:
-            has_vietnamese = any(ord(c) > 127 for c in content_str)
-            if not has_vietnamese:
+            has_non_ascii = any(ord(c) > 127 for c in content_str)
+            if not has_non_ascii:
                 return f"$${content_str}$$"
     return content_str
 
 async def generate_derivation(state: MathState):
-    """Sinh lời giải Markdown/LaTeX dựa trên yêu cầu và trạng thái kiểm chứng."""
+    """Generate a Markdown/LaTeX derivation based on the request and verification status."""
     query = state.get("query", "")
     math_result = state.get("math_result", "")
     is_success = state.get("is_success", False)
@@ -118,24 +117,24 @@ async def generate_derivation(state: MathState):
     parser = JsonOutputParser(pydantic_object=MathDataModel)
     
     prompt = ChatPromptTemplate.from_template("""
-Bạn là giảng viên toán cao cấp tại UIT. Hãy tạo bài giải chi tiết dưới dạng JSON.
-Học sinh yêu cầu: {query}
+You are a mathematics instructor at UIT. Create a detailed solution in English as JSON.
+Student request: {query}
 {verification_context}
 
-HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
-1. 'text': PHẢI ĐẶT LÊN ĐẦU JSON. Đây là nội dung quan trọng nhất để stream cho người dùng.
-   - Hãy viết như một bài viết blog/bài giải chuyên nghiệp.
-   - Trình bày đẹp bằng Markdown và LaTeX ($...$ hoặc $$...$$).
-   - Nếu có kết quả máy tính, trình bày dưới dạng công thức toán học dễ hiểu (Vd: Eq(x, 1) -> $x = 1$).
-   - Khi chưa có kết quả kiểm chứng, hãy tự giải và ghi rõ lời giải chưa được kiểm chứng bằng máy tính.
-   - Cấu trúc: ## 🎯 Mục tiêu -> ## 📝 Các bước giải chi tiết -> ## Kết luận.
+IMPORTANT FORMATTING GUIDELINES:
+1. 'text': MUST BE THE FIRST KEY IN THE JSON. This is the primary content streamed to the user.
+   - Write like a clear, well-structured technical solution guide.
+   - Format cleanly with Markdown and LaTeX ($...$ or $$...$$).
+   - If a computer verification result is provided, present it as readable math (e.g., Eq(x, 1) -> $x = 1$).
+   - If no computer verification result is available, solve it carefully yourself and clearly state that the solution was not verified programmatically.
+   - Structure: ## 🎯 Goal -> ## 📝 Detailed Steps -> ## Conclusion.
 
-2. 'steps': Chứa danh sách các bước giải chi tiết.
-   - Mỗi bước giải có 'title' và 'content'.
-   - BẮT BUỘC: Tất cả các công thức toán học, phương trình, biến số, và ký hiệu (ví dụ: S, r, \\pi, \\times, x^2, \\theta, \\frac, v.v.) trong trường 'content' của mỗi bước PHẢI ĐƯỢC BỌC TRONG ký hiệu $...$ hoặc $$...$$. 
-   - Tuyệt đối không để công thức trần không có ký hiệu $ hoặc $$. Ví dụ: viết "$S = \\pi r^2$" thay vì "S = \\pi r^2".
+2. 'steps': Contains the list of detailed solution steps.
+   - Each step has 'title' and 'content'.
+   - REQUIRED: Every mathematical formula, equation, variable, and symbol (e.g., S, r, \\pi, \\times, x^2, \\theta, \\frac, etc.) in each step's 'content' field MUST BE WRAPPED in $...$ or $$...$$.
+   - Never leave bare formulas without $ or $$. For example, write "$S = \\pi r^2$" instead of "S = \\pi r^2".
 
-ĐỊNH DẠNG JSON:
+JSON FORMAT:
 {format_instructions}
 """)
     
@@ -143,8 +142,8 @@ HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
         prompt.format(
             query=query,
             verification_context=(
-                f"Kết quả máy tính: {math_result}" if is_success
-                else "Chưa có kết quả kiểm chứng bằng máy tính."
+                f"Computed result: {math_result}" if is_success
+                else "No computed verification result available."
             ),
             format_instructions=parser.get_format_instructions(),
         ),
@@ -153,7 +152,7 @@ HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
     content = res.content if hasattr(res, "content") else str(res)
     parsed = _extract_json_from_llm(content)
     if not isinstance(parsed, dict):
-        raise ValueError("Lời giải không có JSON hợp lệ.")
+        raise ValueError("Derivation response did not contain valid JSON.")
 
     raw_steps = parsed.get("steps", parsed.get("Steps", []))
     steps = [
@@ -167,10 +166,10 @@ HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
         step.content = _clean_step_content(step.content)
     text = parsed.get("text", parsed.get("Text"))
     if text is None or text == "":
-        text = f"## 🎯 Mục tiêu: {query}\n\n" + "\n".join(f"### {step.title}\n{step.content}" for step in steps)
+        text = f"## 🎯 Goal: {query}\n\n" + "\n".join(f"### {step.title}\n{step.content}" for step in steps)
     math_data = MathDataModel(
         text=text,
-        goal=parsed.get("goal", parsed.get("Goal", f"Giải bài toán: {query}")),
+        goal=parsed.get("goal", parsed.get("Goal", f"Solve problem: {query}")),
         steps=steps,
     )
 
@@ -196,7 +195,7 @@ HƯỚNG DẪN QUAN TRỌNG VỀ ĐỊNH DẠNG:
     return {"response": response_data}
 
 def build_math_subgraph():
-    """Build subgraph Math Agent gồm generate -> verify -> derive."""
+    """Build Math Agent subgraph: generate -> verify -> derive."""
     graph = StateGraph(MathState)
     graph.add_node("gen_sympy", generate_sympy_code)
     graph.add_node("verify", verify_sympy)

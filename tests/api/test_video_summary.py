@@ -15,8 +15,8 @@ from backend.app.api.v1.endpoints import videos
 from backend.app.services import summary
 from src.data_pipeline.data_loader.utils import write_transcript
 
-SUMMARY = "Đồ thị gồm các đỉnh và các cạnh."
-TRANSCRIPT = "Bài giảng thử nghiệm về đồ thị."
+SUMMARY = "A graph consists of vertices and edges."
+TRANSCRIPT = "Sample lecture about graphs."
 TIMESTAMP_HEADER = "0:00:00 - 0:00:08, "
 
 
@@ -72,7 +72,7 @@ def test_provider_failure_returns_503_without_caching(summary_endpoint, caplog, 
     response = request("lecture")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Dịch vụ tóm tắt tạm thời không khả dụng. Vui lòng thử lại."}
+    assert response.json() == {"detail": "Summary service is temporarily unavailable. Please try again."}
     cache.setex.assert_not_called()
     assert summary._summary_cache_local == {}
     assert TRANSCRIPT not in caplog.text
@@ -116,9 +116,9 @@ def test_summary_refreshes_after_same_size_transcript_replacement(
 ):
     request, _, provider, cache = summary_endpoint
     transcript = tmp_path / "CS101" / "processed_transcripts" / "lecture.txt"
-    replaced = TRANSCRIPT.replace("đồ thị", "đồ mộc")
+    replaced = TRANSCRIPT.replace("graphs", "queues")
     assert len(TRANSCRIPT.encode()) == len(replaced.encode())
-    stored = {"summary:lecture": "Bản tóm tắt cũ"}
+    stored = {"summary:lecture": "Old summary"}
 
     cache.get.side_effect = stored.get
     cache.setex.side_effect = lambda key, ttl, value: stored.update({key: value})
@@ -140,16 +140,16 @@ def test_summary_refreshes_after_same_size_transcript_replacement(
     stat = transcript.stat()
     transcript.write_text(replaced, encoding="utf-8")
     os.utime(transcript, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    provider.ainvoke.return_value = AIMessage(content="Bản tóm tắt mới")
+    provider.ainvoke.return_value = AIMessage(content="New summary")
 
-    fetch("Bản tóm tắt mới")
-    fetch("Bản tóm tắt mới")
+    fetch("New summary")
+    fetch("New summary")
     assert provider.ainvoke.await_count == 2
     assert replaced in provider.ainvoke.await_args.args[0][0].content
 
-    # Khôi phục Redis sau khi bản mới được tạo trong bộ nhớ cục bộ.
+    # Restore Redis after the new summary was populated in the local fallback cache.
     cache.get.side_effect = stored.get
-    assert request("lecture").json()["summary"] == "Bản tóm tắt mới"
+    assert request("lecture").json()["summary"] == "New summary"
     assert provider.ainvoke.await_count == 2
 
     if not redis_available:
@@ -176,23 +176,23 @@ def test_summary_selects_processed_then_raw_and_reports_missing(
     raw_dir = course / "transcripts"
     raw_dir.mkdir()
     raw = raw_dir / "lecture.txt"
-    raw.write_text("Bản chép lời gốc", encoding="utf-8")
+    raw.write_text("Raw transcript text", encoding="utf-8")
     stored = {}
     cache.get.side_effect = stored.get
     cache.setex.side_effect = lambda key, ttl, value: stored.update({key: value})
 
     assert request("lecture").json()["summary"] == SUMMARY
     assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
-    raw.write_text("0:00:00 - 0:00:08, Bản chép lời gốc đã sửa", encoding="utf-8")
+    raw.write_text("0:00:00 - 0:00:08, Updated raw transcript text", encoding="utf-8")
     assert request("lecture").json()["summary"] == SUMMARY
     if invalid_processed is None:
         processed.unlink()
     else:
         processed.write_bytes(invalid_processed)
-    provider.ainvoke.return_value = AIMessage(content="Tóm tắt bản gốc")
-    assert request("lecture").json()["summary"] == "Tóm tắt bản gốc"
-    assert "Bản chép lời gốc đã sửa" in provider.ainvoke.await_args.args[0][0].content
-    assert request("lecture").json()["summary"] == "Tóm tắt bản gốc"
+    provider.ainvoke.return_value = AIMessage(content="Raw summary")
+    assert request("lecture").json()["summary"] == "Raw summary"
+    assert "Updated raw transcript text" in provider.ainvoke.await_args.args[0][0].content
+    assert request("lecture").json()["summary"] == "Raw summary"
 
     raw.unlink()
     assert request("lecture").status_code == 404
@@ -234,7 +234,7 @@ def test_summary_preserves_untimed_content_and_rejects_empty_ranges(
     course = tmp_path / "CS101"
     processed = course / "processed_transcripts" / "lecture.txt"
     raw = course / "transcripts" / "lecture.txt"
-    original = "Bản chép lời gốc."
+    original = "Original transcript text."
     processed.write_text(content, encoding="utf-8")
     raw.parent.mkdir()
     raw.write_text(original, encoding="utf-8")
@@ -258,26 +258,26 @@ def test_summary_preserves_duplicate_match_order(summary_endpoint, tmp_path, inv
     request, _, provider, _ = summary_endpoint
     (tmp_path / "CS102").mkdir()
     first, last = list(tmp_path.iterdir())
-    for course, marker in ((first, "đầu tiên"), (last, "cuối cùng")):
+    for course, marker in ((first, "first"), (last, "last")):
         for kind in ("processed_transcripts", "transcripts"):
             folder = course / kind
             folder.mkdir(exist_ok=True)
             (folder / "duplicate.txt").write_text(f"{kind} {marker}", encoding="utf-8")
 
     assert request("duplicate").status_code == 200
-    assert "processed_transcripts cuối cùng" in provider.ainvoke.await_args.args[0][0].content
+    assert "processed_transcripts last" in provider.ainvoke.await_args.args[0][0].content
     (last / "processed_transcripts" / "duplicate.txt").write_bytes(b"")
     assert request("duplicate").status_code == 200
-    assert "transcripts đầu tiên" in provider.ainvoke.await_args.args[0][0].content
+    assert "transcripts first" in provider.ainvoke.await_args.args[0][0].content
     first_raw = first / "transcripts" / "duplicate.txt"
     first_raw.write_bytes(invalid_raw)
     assert request("duplicate").status_code == 404
     first_raw.unlink()
     assert request("duplicate").status_code == 200
-    assert "transcripts cuối cùng" in provider.ainvoke.await_args.args[0][0].content
+    assert "transcripts last" in provider.ainvoke.await_args.args[0][0].content
     (last / "processed_transcripts" / "duplicate.txt").unlink()
     assert request("duplicate").status_code == 200
-    assert "processed_transcripts đầu tiên" in provider.ainvoke.await_args.args[0][0].content
+    assert "processed_transcripts first" in provider.ainvoke.await_args.args[0][0].content
 
 
 def test_summary_rejects_paths_outside_transcript_directory(summary_endpoint, tmp_path):
@@ -299,7 +299,7 @@ def test_summary_checks_stored_case_before_precedence(
     processed.write_text(TRANSCRIPT, encoding="utf-8")
     raw = course / "transcripts" / "lecture.txt"
     raw.parent.mkdir()
-    raw.write_text("Nội dung bản gốc", encoding="utf-8")
+    raw.write_text("Raw content", encoding="utf-8")
 
     def platform_glob(folder, pattern):
         if not case_sensitive:
@@ -313,7 +313,7 @@ def test_summary_checks_stored_case_before_precedence(
     monkeypatch.setattr(Path, "glob", platform_glob)
 
     assert request("lecture").status_code == 200
-    assert "Nội dung bản gốc" in provider.ainvoke.await_args.args[0][0].content
+    assert "Raw content" in provider.ainvoke.await_args.args[0][0].content
     assert request("LECTURE").status_code == 404
     assert request("LeCtUrE").status_code == (404 if case_sensitive else 200)
     if not case_sensitive:
@@ -322,12 +322,12 @@ def test_summary_checks_stored_case_before_precedence(
     processed.unlink()
     processed.with_name("lecture.TXT").write_text(TRANSCRIPT, encoding="utf-8")
     assert request("lecture").status_code == 200
-    expected = "Nội dung bản gốc" if case_sensitive else TRANSCRIPT
+    expected = "Raw content" if case_sensitive else TRANSCRIPT
     assert expected in provider.ainvoke.await_args.args[0][0].content
 
     processed.with_name("lecture.TXT").unlink()
     raw.unlink()
-    raw.with_name("lecture.TXT").write_text("Nội dung bản gốc", encoding="utf-8")
+    raw.with_name("lecture.TXT").write_text("Raw content", encoding="utf-8")
     assert request("lecture").status_code == (404 if case_sensitive else 200)
     assert request("LECTURE").status_code == 404
 
@@ -341,7 +341,7 @@ def test_summary_reads_complete_transcript_during_publication(
     folder.mkdir(exist_ok=True)
     transcript = folder / "replacement.txt"
     transcript.write_text(TRANSCRIPT, encoding="utf-8")
-    replacement = "Nội dung thay thế hoàn chỉnh"
+    replacement = "Complete replacement content"
     replace = Path.replace
     observed = []
 
@@ -361,8 +361,8 @@ def test_summary_reads_complete_transcript_during_publication(
 
     assert observed == [SUMMARY]
     assert transcript.read_bytes() == replacement.encode("utf-8")
-    provider.ainvoke.return_value = AIMessage(content="Tóm tắt thay thế")
-    assert request("replacement").json()["summary"] == "Tóm tắt thay thế"
+    provider.ainvoke.return_value = AIMessage(content="Replacement summary")
+    assert request("replacement").json()["summary"] == "Replacement summary"
     assert replacement in provider.ainvoke.await_args.args[0][0].content
 
     files = set(folder.iterdir())
@@ -382,8 +382,8 @@ def test_summary_keeps_lecture_ids_isolated_for_identical_bytes(summary_endpoint
     cache.setex.side_effect = lambda key, ttl, value: stored.update({key: value})
 
     assert request("lecture").json()["summary"] == SUMMARY
-    provider.ainvoke.return_value = AIMessage(content="Tóm tắt khác")
-    assert request("other").json()["summary"] == "Tóm tắt khác"
+    provider.ainvoke.return_value = AIMessage(content="Other summary")
+    assert request("other").json()["summary"] == "Other summary"
     assert request("lecture").json()["summary"] == SUMMARY
     assert provider.ainvoke.await_count == 2
 
@@ -391,7 +391,7 @@ def test_summary_keeps_lecture_ids_isolated_for_identical_bytes(summary_endpoint
 def test_summary_uses_same_transcript_for_cache_and_prompt(summary_endpoint, tmp_path):
     request, _, provider, cache = summary_endpoint
     transcript = tmp_path / "CS101" / "processed_transcripts" / "lecture.txt"
-    replaced = "Nội dung thay thế"
+    replaced = "Replacement content"
 
     def replace_transcript_during_cache_read(key):
         transcript.write_text(replaced, encoding="utf-8")
@@ -401,8 +401,8 @@ def test_summary_uses_same_transcript_for_cache_and_prompt(summary_endpoint, tmp
     assert TRANSCRIPT in provider.ainvoke.await_args.args[0][0].content
 
     cache.get.side_effect = None
-    provider.ainvoke.return_value = AIMessage(content="Tóm tắt thay thế")
-    assert request("lecture").json()["summary"] == "Tóm tắt thay thế"
+    provider.ainvoke.return_value = AIMessage(content="Replacement summary")
+    assert request("lecture").json()["summary"] == "Replacement summary"
     assert replaced in provider.ainvoke.await_args.args[0][0].content
     assert provider.ainvoke.await_count == 2
 
@@ -413,7 +413,7 @@ def test_summary_bounds_local_cache_across_revisions(summary_endpoint, tmp_path,
     monkeypatch.setattr(summary, "_SUMMARY_CACHE_LOCAL_MAX_ENTRIES", 1)
 
     assert request("lecture").status_code == 200
-    transcript.write_text("Nội dung thay thế", encoding="utf-8")
+    transcript.write_text("Replacement content", encoding="utf-8")
     assert request("lecture").status_code == 200
     assert request("lecture").status_code == 200
     assert provider.ainvoke.await_count == 2

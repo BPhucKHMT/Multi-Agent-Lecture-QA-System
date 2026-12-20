@@ -1,4 +1,4 @@
-"""Storage layer cho các thành phần lưu trữ dữ liệu/runtime."""
+"""Storage layer for data and runtime persistence components."""
 
 from src.storage.vectorstore import VectorDB
 

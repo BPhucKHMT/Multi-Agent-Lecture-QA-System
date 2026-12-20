@@ -1,4 +1,4 @@
-"""Khởi động Redis tạm qua Unix socket cho kiểm thử cục bộ."""
+"""Start a temporary Redis instance over a Unix socket for local testing."""
 
 import subprocess
 from contextlib import contextmanager
@@ -34,7 +34,7 @@ def temporary_redis(executable):
                 ) as client:
                     while monotonic() < deadline:
                         if process.poll() is not None:
-                            raise RuntimeError("Redis đã dừng trước khi sẵn sàng.")
+                            raise RuntimeError("Redis exited before becoming ready.")
                         try:
                             client.ping()
                         except (RedisConnectionError, RedisTimeoutError):
@@ -42,7 +42,7 @@ def temporary_redis(executable):
                         else:
                             break
                     else:
-                        raise RuntimeError("Hết thời gian chờ Redis kiểm thử.")
+                        raise RuntimeError("Timed out waiting for test Redis.")
                 yield socket_path
             finally:
                 process.kill()

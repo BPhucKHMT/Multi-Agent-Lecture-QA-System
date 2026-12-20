@@ -1,4 +1,4 @@
-"""Endpoints xử lý tóm tắt video."""
+"""Video summary endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -29,7 +29,7 @@ async def get_videos(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Lấy danh sách video (Summary Hub).
+    List videos (Summary Hub).
     """
     return videos_service.list_videos(query=query, page=page, page_size=page_size)
 
@@ -41,11 +41,11 @@ async def get_video_summary(
     redis_client: redis.Redis = Depends(get_redis),
 ):
     """
-    Lấy tóm tắt bài giảng video. Khoảng trắng ở đầu và cuối mã video được bỏ qua.
+    Fetch a video lecture summary. Leading and trailing whitespace in video_id is trimmed.
 
-    Mã video rỗng trả về HTTP 422. Nếu không có bản chép lời dùng được,
-    API trả về HTTP 404. Nếu dịch vụ tạo tóm tắt gặp lỗi hoặc trả về nội dung
-    rỗng khi cần tạo bản mới, API trả về HTTP 503.
+    An empty video_id returns HTTP 422. If no usable transcript exists,
+    returns HTTP 404. If the summary service fails or returns empty content
+    when generating a new summary, returns HTTP 503.
     """
     try:
         result = await summary_service.summarize_video(
@@ -53,12 +53,12 @@ async def get_video_summary(
         )
     except summary_service.TranscriptNotFoundError:
         raise HTTPException(
-            status_code=404, detail="Không tìm thấy bản chép lời cho video này."
+            status_code=404, detail="Transcript not found for this video."
         ) from None
     except summary_service.SummaryUnavailableError:
         raise HTTPException(
             status_code=503,
-            detail="Dịch vụ tóm tắt tạm thời không khả dụng. Vui lòng thử lại.",
+            detail="Summary service is temporarily unavailable. Please try again.",
         ) from None
 
     return VideoSummaryResponse(**result)

@@ -9,7 +9,7 @@ sys.path.insert(0, os.fspath(PROJECT_ROOT))
 
 from src.rag_core.resource_manager import get_hybrid_retriever
 
-QUERY = "thành tựu cnn"
+QUERY = "cnn achievements"
 TOP_K = 5
 SNIPPET_CHARS = 220
 
@@ -32,7 +32,7 @@ def _to_snippet(text: str) -> str:
 def _print_documents(documents: list[Document]) -> None:
     for index, doc in enumerate(documents, start=1):
         metadata = doc.metadata or {}
-        print(f"\n[{index}] {metadata.get('title', '(không có title)')}")
+        print(f"\n[{index}] {metadata.get('title', '(no title)')}")
         print(f"    filename: {metadata.get('filename', '')}")
         print(f"    video_url: {metadata.get('video_url', '')}")
         print(
@@ -48,14 +48,14 @@ def main() -> list[Document]:
     try:
         documents = retrieve_documents()
     except Exception as error:
-        print(f"Lỗi khi truy vấn retriever: {error}")
+        print(f"Error querying retriever: {error}")
         return []
 
     if not documents:
-        print("Không tìm thấy document nào.")
+        print("No documents found.")
         return []
 
-    print(f"Tìm thấy {len(documents)} documents.")
+    print(f"Found {len(documents)} documents.")
     _print_documents(documents)
     return documents
 
@@ -70,7 +70,7 @@ def test_retrieve_documents_limits_top_k(monkeypatch):
 
     monkeypatch.setattr(__import__(__name__), "get_hybrid_retriever", lambda: _FakeRetriever())
 
-    docs = retrieve_documents(query="thành tựu cnn", top_k=5)
+    docs = retrieve_documents(query="cnn achievements", top_k=5)
     assert len(docs) == 5
 
 

@@ -1,4 +1,4 @@
-"""Đo sáu lượt SSE trên một API smoke riêng cùng exporter Prometheus."""
+"""Run six SSE turns against an isolated smoke API with the Prometheus exporter."""
 
 import argparse
 import json
@@ -111,7 +111,7 @@ def run_smoke(client, chat_url, metrics_url, token, cases):
             ttft, done, metadata, complete = stream_turn(
                 client, chat_url, token, {key: value for key, value in case.items() if key != "expect_cache"}
             )
-            # Đọc hết SSE trước lần scrape sau vì counter ghi khi generator kết thúc.
+            # Finish reading SSE before scraping because counters update when the generator completes.
             after = scrape(client, metrics_url)
         except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as exc:
             issues.append(type(exc).__name__)
@@ -179,13 +179,13 @@ def run_smoke(client, chat_url, metrics_url, token, cases):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--chat-url", required=True, help="URL đầy đủ của POST /api/v1/chat/stream")
-    parser.add_argument("--metrics-url", required=True, help="URL trực tiếp của exporter /metrics")
-    parser.add_argument("--cases", type=Path, required=True, help="JSON gồm một lượt cold và năm lượt warm")
+    parser.add_argument("--chat-url", required=True, help="Full URL for POST /api/v1/chat/stream")
+    parser.add_argument("--metrics-url", required=True, help="Direct URL for exporter /metrics")
+    parser.add_argument("--cases", type=Path, required=True, help="JSON with one cold turn and five warm turns")
     args = parser.parse_args()
     token = os.environ.get("PUQ_SMOKE_ACCESS_TOKEN")
     if not token:
-        parser.error("Thiếu biến môi trường PUQ_SMOKE_ACCESS_TOKEN.")
+        parser.error("Missing PUQ_SMOKE_ACCESS_TOKEN environment variable.")
     try:
         cases = json.loads(args.cases.read_text(encoding="utf-8"))
         if not isinstance(cases, list) or len(cases) != 6:
@@ -197,10 +197,10 @@ def main():
                     or ("conversation_id" in case and not isinstance(case["conversation_id"], str))):
                 raise ValueError
     except (OSError, ValueError, TypeError):
-        parser.error("Cần sáu case hợp lệ với user_message, expect_cache và conversation_id tùy chọn.")
+        parser.error("Requires six valid cases with user_message, expect_cache, and optional conversation_id.")
     if (cases[0]["expect_cache"] not in RAG_CASES
             or not any(case["expect_cache"] in RAG_CASES for case in cases[1:])):
-        parser.error("Cần một lượt cold và ít nhất một lượt warm chạy truy hồi RAG (miss hoặc disabled).")
+        parser.error("Requires one cold turn and at least one warm turn that runs RAG retrieval (miss or disabled).")
 
     with httpx.Client(timeout=180, trust_env=False) as client:
         report = run_smoke(client, args.chat_url, args.metrics_url, token, cases)

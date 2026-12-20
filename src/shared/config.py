@@ -1,4 +1,4 @@
-"""Config dùng chung cho toàn bộ mã trong src."""
+"""Shared runtime path configuration for src."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import os
 
 
 def get_path(name: str) -> str:
-    """Trả về đường dẫn runtime theo key, cho phép override bằng env vars."""
+    """Return a runtime path by key, allowing environment variable overrides."""
     defaults = {
         "data_dir": "artifacts/data",
         "chunks_dir": "artifacts/chunks",

@@ -359,13 +359,13 @@ def test_generate_stream_returns_error_metadata_when_streaming_fails(monkeypatch
     monkeypatch.setattr(chat_service, "workflow", _BrokenWorkflow(), raising=False)
     db = _MockDBSession()
 
-    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "tạo quiz cnn")))
+    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "create cnn quiz")))
     payloads = [c for c in chunks if c.startswith("data: ") and c != "data: [DONE]\n\n"]
 
     assert payloads, "Expected at least one SSE payload"
     body = json.loads(payloads[-1][6:])
     assert body["type"] == "error"
-    assert body["content"] == "Lỗi xử lý câu hỏi. Vui lòng thử lại."
+    assert body["content"] == "Error processing your question. Please try again."
     assert chunks[-1] == "data: [DONE]\n\n"
 
 
@@ -374,7 +374,7 @@ def test_generate_stream_uses_single_workflow_execution(monkeypatch):
     monkeypatch.setattr(chat_service, "workflow", workflow, raising=False)
     db = _MockDBSession()
 
-    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "tạo quiz cnn")))
+    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "create cnn quiz")))
     payloads = [c for c in chunks if c.startswith("data: ") and c != "data: [DONE]\n\n"]
 
     assert payloads, "Expected at least one SSE payload"
@@ -395,7 +395,7 @@ def test_generate_stream_records_history_stage_metric(monkeypatch):
     asyncio.run(
         _collect_stream(
             chat_service.generate_chat_stream(
-                _MockDBSession(), "user-1", "conv-1", "tạo quiz cnn"
+                _MockDBSession(), "user-1", "conv-1", "create cnn quiz"
             )
         )
     )
@@ -411,7 +411,7 @@ def test_generate_stream_emits_token_before_metadata(monkeypatch):
     monkeypatch.setattr(chat_service, "workflow", workflow, raising=False)
     db = _MockDBSession()
 
-    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "tạo quiz cnn")))
+    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "create cnn quiz")))
     payloads = [
         json.loads(c[6:])
         for c in chunks
@@ -429,13 +429,13 @@ def test_generate_stream_returns_error_when_response_payload_is_empty(monkeypatc
     monkeypatch.setattr(chat_service, "workflow", _EmptyResponseWorkflow(), raising=False)
     db = _MockDBSession()
 
-    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "tạo quiz cnn")))
+    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "create cnn quiz")))
     payloads = [c for c in chunks if c.startswith("data: ") and c != "data: [DONE]\n\n"]
 
     assert payloads, "Expected at least one SSE payload"
     body = json.loads(payloads[-1][6:])
     assert body["type"] == "error"
-    assert "Không nhận được phản hồi từ AI" in body["content"]
+    assert "Did not receive a response from the AI" in body["content"]
     assert not db.added_items
 
 
@@ -448,13 +448,13 @@ def test_generate_stream_returns_error_when_direct_payload_text_is_empty(monkeyp
     )
     db = _MockDBSession()
 
-    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "tạo quiz cnn")))
+    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(db, "user-1", "conv-1", "create cnn quiz")))
     payloads = [c for c in chunks if c.startswith("data: ") and c != "data: [DONE]\n\n"]
 
     assert payloads, "Expected at least one SSE payload"
     body = json.loads(payloads[-1][6:])
     assert body["type"] == "error"
-    assert "Không nhận được phản hồi từ AI" in body["content"]
+    assert "Did not receive a response from the AI" in body["content"]
     assert not db.added_items
 
 
@@ -490,12 +490,12 @@ def test_generate_stream_caps_history_before_invoking_workflow(monkeypatch):
 # --- New Semantic Cache Verification Tests ---
 
 def test_chat_stream_cache_hit_saves_user_and_assistant_to_db(monkeypatch):
-    """Kiểm thử cache hit vẫn lưu đủ user + assistant vào DB."""
-    # Kích hoạt cache
+    """Verify cache hit still persists both user and assistant messages to DB."""
+    # Enable cache
     monkeypatch.setattr(chat_service, "SEMANTIC_CACHE_ENABLED", True)
 
     cached_response = {
-        "text": "Đây là câu trả lời được lấy từ cache, rất nhanh chóng và chính xác.",
+        "text": "This is a cached answer, returned quickly and accurately.",
         "type": "rag",
         "video_url": ["https://youtube.com/watch?v=abcdef123"],
         "title": ["RAG"],
@@ -517,31 +517,31 @@ def test_chat_stream_cache_hit_saves_user_and_assistant_to_db(monkeypatch):
     fake_redis = object()
 
     chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(
-        db, "user-100", "session-200", "RAG là gì?", redis_client=fake_redis
+        db, "user-100", "session-200", "What is RAG?", redis_client=fake_redis
     )))
 
-    # Kiểm tra DB lưu đủ cả câu hỏi của user và câu trả lời cache của assistant
+    # Verify DB stores both the user prompt and the cached assistant answer
     assert len(db.added_items) == 2
     user_msg, assistant_msg = db.added_items
 
     assert user_msg.role == "user"
-    assert user_msg.content == "RAG là gì?"
+    assert user_msg.content == "What is RAG?"
 
     assert user_msg.user_id == "user-100"
     assert user_msg.session_id == "session-200"
 
     assert assistant_msg.role == "assistant"
-    assert assistant_msg.content == "Đây là câu trả lời được lấy từ cache, rất nhanh chóng và chính xác."
+    assert assistant_msg.content == "This is a cached answer, returned quickly and accurately."
     assert assistant_msg.agent_type == "cache"
     assert assistant_msg.metadata_json == cached_response
     assert db.committed is True
 
-    # Kiểm tra SSE events được bắn ra đúng
+    # Verify SSE events were emitted properly
     payloads = [json.loads(c[6:]) for c in chunks if c.startswith("data: ") and c != "data: [DONE]\n\n"]
     assert any(p.get("type") == "status" for p in payloads)
     assert any(p.get("type") == "token" for p in payloads)
     assert payloads[-1]["type"] == "metadata"
-    assert payloads[-1]["response"]["text"] == "Đây là câu trả lời được lấy từ cache, rất nhanh chóng và chính xác."
+    assert payloads[-1]["response"]["text"] == "This is a cached answer, returned quickly and accurately."
     assert chunks[-1] == "data: [DONE]\n\n"
 
 def test_semantic_cache_openai_embedding_records_usage_without_content(monkeypatch):
@@ -594,50 +594,50 @@ def test_semantic_cache_openai_embedding_records_usage_without_content(monkeypat
 
 
 def test_semantic_cache_decision_logic():
-    """Kiểm thử logic ra quyết định của Semantic Cache (chuẩn hóa, chất lượng, intent, threshold)."""
-    # 1. Chuẩn hóa prompt
-    assert normalize_query("  RAG   là gì? ") == "rag là gì?"
+    """Verify semantic cache decision logic (normalization, quality, intent, threshold)."""
+    # 1. Prompt normalization
+    assert normalize_query("  What   is RAG? ") == "what is rag?"
 
-    # 2. Quy tắc kiểm tra cache lookup
-    assert not is_cache_lookup_allowed("rag").allowed  # Quá ngắn
-    assert not is_cache_lookup_allowed("viết code: ```python\nprint()```").allowed  # Chứa code block
-    assert not is_cache_lookup_allowed("giải thích thêm câu trên").allowed  # Phụ thuộc lịch sử
-    assert is_cache_lookup_allowed("RAG là gì và hoạt động thế nào?").allowed  # Hợp lệ
+    # 2. Cache lookup rules
+    assert not is_cache_lookup_allowed("rag").allowed  # Too short
+    assert not is_cache_lookup_allowed("write code: ```python\nprint()```").allowed  # Contains code block
+    assert not is_cache_lookup_allowed("explain more about the previous answer").allowed  # Context-dependent
+    assert is_cache_lookup_allowed("What is RAG and how does it work?").allowed  # Valid
 
-    # 3. Quy tắc kiểm tra chất lượng response cacheable
-    assert not is_response_cacheable("RAG là gì?", {"text": "Lỗi hệ thống", "type": "error"})
-    assert not is_response_cacheable("RAG là gì?", {"text": "Xin lỗi, tôi không tìm thấy thông tin bài giảng.", "type": "rag"})  # Nghi ngờ chất lượng thấp
-    assert is_response_cacheable("RAG là gì?", {"text": "RAG là viết tắt của Retrieval-Augmented Generation, là một kỹ thuật...", "type": "rag"})
+    # 3. Cacheable response quality rules
+    assert not is_response_cacheable("What is RAG?", {"text": "System error", "type": "error"})
+    assert not is_response_cacheable("What is RAG?", {"text": "Sorry, I could not find that in the lectures.", "type": "rag"})  # Suspected low quality
+    assert is_response_cacheable("What is RAG?", {"text": "RAG stands for Retrieval-Augmented Generation, a technique combining retrieval...", "type": "rag"})
 
-    # 4. Kiểm tra trùng khớp Intent
-    assert same_intent("RAG là gì?", "Định nghĩa RAG?")
-    assert not same_intent("So sánh RAG và Fine-tuning", "RAG là gì?")  # Intent So sánh vs Định nghĩa khác nhau
+    # 4. Intent matching
+    assert same_intent("What is RAG?", "Define RAG?")
+    assert not same_intent("Compare RAG and Fine-tuning", "What is RAG?")  # Compare vs Definition intent mismatch
 
-    # 5. Đánh giá Candidate tương tự
+    # 5. Similar candidate evaluation
     candidate = {
         "quality_status": "ok",
         "cacheable": True,
         "cache_scope": "fixture-scope",
-        "response_text": "RAG là viết tắt của Retrieval-Augmented Generation...",
-        "response_json": {"text": "RAG là viết tắt của Retrieval-Augmented Generation..."},
-        "prompt": "RAG là gì?",
+        "response_text": "RAG stands for Retrieval-Augmented Generation...",
+        "response_json": {"text": "RAG stands for Retrieval-Augmented Generation..."},
+        "prompt": "What is RAG?",
         "similarity": 0.95,
     }
 
-    # Similarity cao vượt threshold -> Hit
-    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", candidate, "fixture-scope")
+    # High similarity above threshold -> Hit
+    decision = should_use_candidate("Explain to me what is RAG?", candidate, "fixture-scope")
     assert decision.hit is True
     assert decision.reason == "strong_semantic_hit"
 
-    # Similarity thấp dưới threshold -> Miss
+    # Low similarity below threshold -> Miss
     low_sim_candidate = dict(candidate, similarity=0.80)
-    decision = should_use_candidate("Giải thích cho tôi RAG là gì?", low_sim_candidate, "fixture-scope")
+    decision = should_use_candidate("Explain to me what is RAG?", low_sim_candidate, "fixture-scope")
     assert decision.hit is False
     assert decision.reason == "below_vector_threshold"
 
 
 def test_chat_stream_low_quality_response_not_cached(monkeypatch):
-    """Kiểm thử response lỗi/nghi ngờ không được cache vào Redis."""
+    """Verify error/low-quality responses are not cached in Redis."""
     monkeypatch.setattr(chat_service, "SEMANTIC_CACHE_ENABLED", True)
 
     set_called = False
@@ -652,7 +652,7 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
 
     monkeypatch.setattr(chat_service, "SemanticCache", TrackingSemanticCache)
 
-    # Mock workflow trả về câu trả lời quá ngắn (không đạt chất lượng)
+    # Mock workflow returning an overly short response (fails quality check)
     class LowQualityWorkflow:
         async def astream_events(self, *_args, **_kwargs):
             yield {
@@ -661,7 +661,7 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
                 "data": {
                     "output": {
                         "response": {
-                            "text": "Ngắn.",  # Quá ngắn (< 40 kí tự)
+                            "text": "Short.",  # Too short (< 40 chars)
                             "type": "rag",
                         }
                     }
@@ -673,17 +673,17 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
     db = _MockDBSession()
     fake_redis = object()
 
-    # Chạy stream
+    # Run stream
     asyncio.run(_collect_stream(chat_service.generate_chat_stream(
-        db, "user-100", "session-200", "RAG là gì?", redis_client=fake_redis
+        db, "user-100", "session-200", "What is RAG?", redis_client=fake_redis
     )))
 
-    # Vẫn lưu DB bình thường
+    # Still persisted to DB normally
     assert len(db.added_items) == 2
-    # Nhưng gọi cache provider set (nơi bộ lọc bên trong sẽ ngăn không cho lưu vào Redis)
+    # Calls cache provider set (whose internal filter prevents writing to Redis)
     assert set_called is True
 
-    # Kiểm tra trực tiếp lớp SemanticCache với client Redis giả để chắc chắn nó không ghi xuống Redis
+    # Test SemanticCache directly with a fake Redis client to confirm nothing is written
     redis_write_called = False
     class FakeRedisClient:
         def eval(self, *args):
@@ -698,13 +698,13 @@ def test_chat_stream_low_quality_response_not_cached(monkeypatch):
     cache = SemanticCache.__new__(SemanticCache)
     cache.redis = FakeRedisClient()
     vector = np.ones(2, dtype=np.float32)
-    # Lưu câu ngắn -> Không ghi
-    cache.set_sync("RAG là gì?", {"text": "Ngắn.", "type": "rag"}, scope="fixture-scope", query_vector=vector)
+    # Short answer -> Not written
+    cache.set_sync("What is RAG?", {"text": "Short.", "type": "rag"}, scope="fixture-scope", query_vector=vector)
     assert redis_write_called is False
 
-    # Lưu câu tốt -> Ghi thành công
-    cache.set_sync("Giải thích RAG chi tiết?", {
-        "text": "RAG là viết tắt của Retrieval-Augmented Generation, một giải pháp kết hợp tìm kiếm ngữ cảnh ngoài để trả lời.",
+    # Good answer -> Written
+    cache.set_sync("Explain RAG in detail?", {
+        "text": "RAG stands for Retrieval-Augmented Generation, combining external context retrieval with LLM generation.",
         "type": "rag"
     }, scope="fixture-scope", query_vector=vector)
     assert redis_write_called is True
@@ -728,7 +728,7 @@ def test_cancelled_stream_closes_request_without_done(monkeypatch):
 
     async def consume():
         async for chunk in chat_service.generate_chat_stream(
-            _MockDBSession(), "user-1", "conv-1", "Hãy giải thích CNN"
+            _MockDBSession(), "user-1", "conv-1", "Explain CNN"
         ):
             chunks.append(chunk)
 
@@ -747,7 +747,7 @@ def test_cancelled_stream_waits_for_commit_before_session_cleanup(monkeypatch):
             yield {
                 "event": "on_chain_end",
                 "metadata": {"langgraph_node": "direct"},
-                "data": {"output": {"response": {"type": "direct", "text": "Trả lời"}}},
+                "data": {"output": {"response": {"type": "direct", "text": "Answer"}}},
             }
 
     monkeypatch.setattr(chat_service, "workflow", Workflow())
@@ -773,7 +773,7 @@ def test_cancelled_stream_waits_for_commit_before_session_cleanup(monkeypatch):
 
         db = DB()
         task = asyncio.create_task(_collect_stream(
-            chat_service.generate_chat_stream(db, "user-1", "conv-1", "Hỏi")
+            chat_service.generate_chat_stream(db, "user-1", "conv-1", "Question")
         ))
         try:
             await asyncio.wait_for(started.wait(), timeout=3)
@@ -802,7 +802,7 @@ def test_status_only_stream_does_not_record_first_answer_token(monkeypatch):
                 "event": "on_chain_end",
                 "metadata": {"langgraph_node": "direct"},
                 "data": {"output": {"response": {
-                    "text": "Xin chào", "type": "direct", "video_url": [],
+                    "text": "Hello", "type": "direct", "video_url": [],
                     "title": [], "filename": [], "start_timestamp": [],
                     "end_timestamp": [], "confidence": [],
                 }}},
@@ -814,7 +814,7 @@ def test_status_only_stream_does_not_record_first_answer_token(monkeypatch):
     before = REGISTRY.get_sample_value("puq_chat_ttft_seconds_count", labels) or 0
 
     chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(
-        _MockDBSession(), "user-1", "conv-1", "Xin chào"
+        _MockDBSession(), "user-1", "conv-1", "Hello"
     )))
 
     assert chunks[-1] == "data: [DONE]\n\n"
@@ -850,7 +850,7 @@ def test_metadata_only_trace_uses_stable_opaque_session_id(monkeypatch, jwt_secr
     try:
         for user in ("user-one", "user-one", "user-two"):
             asyncio.run(_collect_stream(chat_service.generate_chat_stream(
-                _MockDBSession(), user, "secretAccount123", "Xin chào"
+                _MockDBSession(), user, "secretAccount123", "Hello"
             )))
         client.flush()
         roots = [span for span in exporter.get_finished_spans() if span.name == "chat_stream"]

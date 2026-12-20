@@ -59,21 +59,21 @@ def make_rag(monkeypatch):
 @pytest.mark.parametrize(
     ("content", "expand_query", "variants"),
     [
-        ('["  cây  ", null, 17]', True, ["cây"]),
+        ('["  tree  ", null, 17]', True, ["tree"]),
         (
-            '["", "  ", " câu gốc ", " cây ", "cây", "rễ", "lá", "cành"]',
+            '["", "  ", " original query ", " tree ", "tree", "root", "leaf", "branch"]',
             True,
-            ["cây", "rễ", "lá"],
+            ["tree", "root", "leaf"],
         ),
-        ('["cây",]', True, []),
+        ('["tree",]', True, []),
         ("[]", True, []),
-        ('["cây"]', False, []),
+        ('["tree"]', False, []),
     ],
 )
 def test_context_validates_expansion_before_retrieval(
     make_rag, content, expand_query, variants
 ):
-    original = " câu gốc "
+    original = " original query "
     retrieved = []
 
     class Retriever:
@@ -96,8 +96,8 @@ def test_context_keeps_successful_retrievals_when_variant_times_out(
     make_rag, caplog, use_async
 ):
     def retrieve(query):
-        if query == "biến thể lỗi":
-            raise TimeoutError("chi tiết nội bộ")
+        if query == "failing variant":
+            raise TimeoutError("internal detail")
         return [_FakeDoc(query)]
 
     class AsyncRetriever:
@@ -109,23 +109,23 @@ def test_context_keeps_successful_retrievals_when_variant_times_out(
             return retrieve(query)
 
     rag, _, rerank_calls = make_rag(
-        '["biến thể lỗi", "cây"]', AsyncRetriever() if use_async else SyncRetriever()
+        '["failing variant", "tree"]', AsyncRetriever() if use_async else SyncRetriever()
     )
-    payload = json.loads(asyncio.run(rag.get_context("câu gốc")))
+    payload = json.loads(asyncio.run(rag.get_context("original query")))
 
-    assert rerank_calls == [("câu gốc", ["câu gốc", "cây"])]
-    assert [item["content"] for item in payload] == ["cây", "câu gốc"]
+    assert rerank_calls == [("original query", ["original query", "tree"])]
+    assert [item["content"] for item in payload] == ["tree", "original query"]
     assert "TimeoutError" in caplog.text
-    assert "chi tiết nội bộ" not in caplog.text
-    assert "biến thể lỗi" not in caplog.text
+    assert "internal detail" not in caplog.text
+    assert "failing variant" not in caplog.text
 
 
 @pytest.mark.parametrize(
     ("failed_query", "error"),
     [
-        ("câu gốc", TimeoutError("lỗi gốc")),
-        ("câu gốc", asyncio.CancelledError()),
-        ("cây", asyncio.CancelledError()),
+        ("original query", TimeoutError("root error")),
+        ("original query", asyncio.CancelledError()),
+        ("tree", asyncio.CancelledError()),
     ],
 )
 def test_context_propagates_original_errors_and_retrieval_cancellation(
@@ -137,9 +137,9 @@ def test_context_propagates_original_errors_and_retrieval_cancellation(
                 raise error
             return [_FakeDoc(query)]
 
-    rag, _, rerank_calls = make_rag('["cây"]', Retriever())
+    rag, _, rerank_calls = make_rag('["tree"]', Retriever())
     with pytest.raises(type(error)) as caught:
-        asyncio.run(rag.get_context("câu gốc"))
+        asyncio.run(rag.get_context("original query"))
     assert caught.value is error
     assert rerank_calls == []
 
@@ -151,7 +151,7 @@ def test_context_propagates_request_cancellation(make_rag):
 
         class Retriever:
             async def ainvoke(self, query):
-                if query == "câu gốc":
+                if query == "original query":
                     return [_FakeDoc(query)]
                 variant_started.set()
                 try:
@@ -159,8 +159,8 @@ def test_context_propagates_request_cancellation(make_rag):
                 finally:
                     variant_cancelled.set()
 
-        rag, _, rerank_calls = make_rag('["cây"]', Retriever())
-        task = asyncio.create_task(rag.get_context("câu gốc"))
+        rag, _, rerank_calls = make_rag('["tree"]', Retriever())
+        task = asyncio.create_task(rag.get_context("original query"))
         await asyncio.wait_for(variant_started.wait(), timeout=5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -218,7 +218,7 @@ async def test_get_context_trace_metadata_is_bounded(monkeypatch):
         return [query, "related query"]
 
     monkeypatch.setattr(rag, "generate_queries", queries)
-    await rag.get_context("CNN là gì?")
+    await rag.get_context("What is CNN?")
 
     assert metadata_by_span["hybrid_retrieval"] == {
         "query_count": 2,
@@ -253,7 +253,7 @@ async def test_get_context_deduplicates_docs_and_preserves_citation_metadata(mon
         return [query, "related query"]
 
     monkeypatch.setattr(rag, "generate_queries", queries)
-    payload = json.loads(await rag.get_context("CNN là gì?"))
+    payload = json.loads(await rag.get_context("What is CNN?"))
 
     assert [item["content"] for item in payload] == ["first", "second"]
     assert [item["filename"] for item in payload] == ["file.txt", "file.txt"]
@@ -280,7 +280,7 @@ async def test_get_context_deduplicates_by_content_not_hash_value():
     rag = Offline_RAG(llm=object(), retriever=Retriever(), reranker=Reranker())
 
     payload = json.loads(
-        await rag.get_context("CNN là gì?", expand_query=False)
+        await rag.get_context("What is CNN?", expand_query=False)
     )
 
     assert [item["content"] for item in payload] == ["first", "second"]
@@ -313,11 +313,11 @@ async def test_get_context_skips_query_expansion_when_disabled(monkeypatch):
         or 0
     )
     payload = json.loads(await rag.get_context(
-        "decision tree là gì",
+        "what is a decision tree",
         expand_query=False,
     ))
 
-    assert retrieved_queries == ["decision tree là gì"]
+    assert retrieved_queries == ["what is a decision tree"]
     assert payload[0]["content"] == "direct context"
     assert (
         REGISTRY.get_sample_value(
@@ -341,7 +341,7 @@ async def test_get_context_defaults_to_approved_top_k_without_override(monkeypat
     monkeypatch.delenv("RAG_CONTEXT_TOP_K", raising=False)
     rag = Offline_RAG(llm=object(), retriever=Retriever(), reranker=Reranker())
     payload = json.loads(await rag.get_context(
-        "decision tree là gì",
+        "what is a decision tree",
         expand_query=False,
     ))
 
@@ -370,7 +370,7 @@ async def test_get_context_respects_context_top_k(
     monkeypatch.setenv("RAG_CONTEXT_TOP_K", configured_top_k)
     rag = Offline_RAG(llm=object(), retriever=Retriever(), reranker=Reranker())
     payload = json.loads(await rag.get_context(
-        "decision tree là gì",
+        "what is a decision tree",
         expand_query=False,
     ))
 
@@ -408,7 +408,7 @@ async def test_get_context_caps_reranker_candidates_at_approved_limit(
     monkeypatch.setattr(rag, "generate_queries", expanded_queries)
 
     payload = json.loads(
-        await rag.get_context("decision tree là gì")
+        await rag.get_context("what is a decision tree")
     )
 
     assert len(captured) == 24
@@ -460,7 +460,7 @@ async def test_get_context_records_reranker_input_document_count():
     )
     rag = Offline_RAG(llm=object(), retriever=Retriever(), reranker=Reranker())
 
-    await rag.get_context("decision tree là gì", expand_query=False)
+    await rag.get_context("what is a decision tree", expand_query=False)
 
     assert (
         REGISTRY.get_sample_value(
@@ -499,6 +499,6 @@ async def test_reranker_failure_is_counted_without_changing_exception(monkeypatc
     before = REGISTRY.get_sample_value("puq_rag_stage_duration_seconds_count", labels) or 0
 
     with pytest.raises(RuntimeError, match="reranker unavailable"):
-        await rag.get_context("CNN là gì?")
+        await rag.get_context("What is CNN?")
 
     assert (REGISTRY.get_sample_value("puq_rag_stage_duration_seconds_count", labels) or 0) == before + 1

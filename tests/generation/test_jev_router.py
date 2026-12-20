@@ -103,8 +103,8 @@ def test_jev_request_metrics_classify_http_and_invalid_outcomes(
 
     with pytest.raises(expected_error):
         asyncio.run(jev_router.route_with_jev(
-            "nội dung riêng tư",
-            [{"role": "user", "content": "lịch sử riêng tư"}],
+            "private content",
+            [{"role": "user", "content": "private history"}],
             {"AskGeneral": "Greetings"},
         ))
 
@@ -120,7 +120,7 @@ def test_jev_request_metrics_classify_timeout_without_counting_missing_key(monke
 
     with pytest.raises(httpx.ReadTimeout):
         asyncio.run(jev_router.route_with_jev(
-            "câu hỏi",
+            "question",
             [],
             {"AskGeneral": "Greetings"},
         ))
@@ -131,7 +131,7 @@ def test_jev_request_metrics_classify_timeout_without_counting_missing_key(monke
 
     monkeypatch.delenv("EXPERIENTIAL_API_KEY", raising=False)
     with pytest.raises(ValueError, match="EXPERIENTIAL_API_KEY is required"):
-        asyncio.run(jev_router.route_with_jev("câu hỏi", [], {"AskGeneral": "Greetings"}))
+        asyncio.run(jev_router.route_with_jev("question", [], {"AskGeneral": "Greetings"}))
     assert requests_metric.inc_calls == 1
 
 
@@ -144,9 +144,9 @@ def test_jev_request_metrics_record_success(monkeypatch):
 
     decision = asyncio.run(
         jev_router.route_with_jev(
-            "xin chào",
+            "hello",
             [],
-            {"AskGeneral": "Chào hỏi"},
+            {"AskGeneral": "Greetings"},
         )
     )
 
@@ -188,15 +188,15 @@ def test_tutor_route_maps_query_expansion_in_same_jev_request(
     )
 
     decision = asyncio.run(jev_router.route_with_jev(
-        "decision tree là gì",
+        "what is a decision tree",
         [],
-        {"AskTutor": "Kiến thức bài giảng"},
+        {"AskTutor": "Lecture knowledge"},
     ))
 
     assert decision == {
         "name": "AskTutor",
         "args": {
-            "query": "decision tree là gì",
+            "query": "what is a decision tree",
             "expand_query": expected,
         },
     }
@@ -226,20 +226,20 @@ def test_tutor_route_defaults_to_expand_for_missing_or_invalid_decisions(
     })
 
     decision = asyncio.run(jev_router.route_with_jev(
-        "CNN là gì",
+        "what is CNN",
         [],
-        {"AskTutor": "Kiến thức bài giảng"},
+        {"AskTutor": "Lecture knowledge"},
     ))
 
     assert decision == {
         "name": "AskTutor",
-        "args": {"query": "CNN là gì", "expand_query": True},
+        "args": {"query": "what is CNN", "expand_query": True},
     }
     assert len(requests) == 1
 
 
 def test_experiential_systemone_maps_quiz_answers_and_noul_flags(monkeypatch):
-    query = "Tạo 5 câu trả lời ngắn khó về CNN, bằng tiếng Anh; ẩn đáp án."
+    query = "Create 5 hard short-answer questions about CNN in English; hide answers."
     requests, _ = _mock_experiential(monkeypatch, {
         "answers": _quiz_answers(
             question_type="short_answer",
@@ -253,8 +253,8 @@ def test_experiential_systemone_maps_quiz_answers_and_noul_flags(monkeypatch):
 
     decision = asyncio.run(jev_router.route_with_jev(
         query,
-        [{"role": "user", "content": "Câu hỏi trước"}],
-        {"AskTutor": "Nội dung học thuật", "GenerateQuiz": "Tạo quiz"},
+        [{"role": "user", "content": "Previous question"}],
+        {"AskTutor": "Academic content", "GenerateQuiz": "Generate quiz"},
     ))
 
     assert decision == {
@@ -276,7 +276,7 @@ def test_experiential_systemone_maps_quiz_answers_and_noul_flags(monkeypatch):
     assert payload["model"] == "jev-latest"
     assert payload["state"] == {
         "current_request": query,
-        "conversation_history": [{"role": "user", "content": "Câu hỏi trước"}],
+        "conversation_history": [{"role": "user", "content": "Previous question"}],
     }
     assert set(payload["questions"]) == {
         "route",
@@ -300,13 +300,13 @@ def test_experiential_systemone_maps_quiz_answers_and_noul_flags(monkeypatch):
         *(str(count) for count in range(2, 21)),
     }
     assert payload["questions"]["route"]["criteria"] == {
-        "AskTutor": "Nội dung học thuật",
-        "GenerateQuiz": "Tạo quiz",
+        "AskTutor": "Academic content",
+        "GenerateQuiz": "Generate quiz",
     }
     assert payload["questions"]["omit_answers"]["type"] == "noul"
     assert payload["questions"]["omit_answers"]["criteria"] == {
-        "true": "Người dùng yêu cầu ẩn hoặc không cung cấp đáp án.",
-        "false": "Người dùng không yêu cầu ẩn đáp án; mặc định có đáp án.",
+        "true": "The user asked to hide or omit the answers.",
+        "false": "The user did not ask to hide answers; include answers by default.",
     }
 
 
@@ -314,7 +314,7 @@ def test_unspecified_multiple_choice_defaults_to_four_options(monkeypatch):
     _mock_experiential(monkeypatch, {"answers": _quiz_answers()})
 
     decision = asyncio.run(jev_router.route_with_jev(
-        "Tạo quiz về CNN", [], {"GenerateQuiz": "Tạo quiz"}
+        "Create a quiz about CNN", [], {"GenerateQuiz": "Generate quiz"}
     ))
 
     assert decision["args"]["question_type"] == "multiple_choice"
@@ -324,7 +324,7 @@ def test_unspecified_multiple_choice_defaults_to_four_options(monkeypatch):
 
 
 def test_counts_outside_typed_ranges_remain_in_original_query(monkeypatch):
-    query = "Tạo 25 câu hỏi, mỗi câu có 24 lựa chọn, về mạng máy tính."
+    query = "Create 25 questions, each with 24 options, about computer networks."
     _mock_experiential(monkeypatch, {
         "answers": _quiz_answers(
             num_questions="other",
@@ -333,7 +333,7 @@ def test_counts_outside_typed_ranges_remain_in_original_query(monkeypatch):
     })
 
     decision = asyncio.run(jev_router.route_with_jev(
-        query, [], {"GenerateQuiz": "Tạo quiz"}
+        query, [], {"GenerateQuiz": "Generate quiz"}
     ))
 
     assert decision["args"]["num_questions"] is None
@@ -365,7 +365,7 @@ def test_supported_quiz_formats_keep_option_rules(
     })
 
     decision = asyncio.run(jev_router.route_with_jev(
-        "Tạo quiz về CNN", [], {"GenerateQuiz": "Tạo quiz"}
+        "Create a quiz about CNN", [], {"GenerateQuiz": "Generate quiz"}
     ))
 
     assert decision["args"]["question_type"] == question_type
@@ -381,14 +381,14 @@ def test_non_quiz_route_keeps_only_original_query(monkeypatch):
     })
 
     decision = asyncio.run(jev_router.route_with_jev(
-        "Tính đạo hàm x^2",
+        "Compute derivative of x^2",
         [],
-        {"MathSolver": "Toán học", "AskTutor": "Bài giảng"},
+        {"MathSolver": "Math", "AskTutor": "Lectures"},
     ))
 
     assert decision == {
         "name": "MathSolver",
-        "args": {"query": "Tính đạo hàm x^2"},
+        "args": {"query": "Compute derivative of x^2"},
     }
 
 
@@ -437,10 +437,10 @@ def test_managed_jev_client_is_reused_across_calls(monkeypatch):
         client = jev_router.open_jev_http_client()
         try:
             first = await jev_router.route_with_jev(
-                "Tính đạo hàm x^2", [], {"MathSolver": "Toán học"}
+                "Compute derivative of x^2", [], {"MathSolver": "Math"}
             )
             second = await jev_router.route_with_jev(
-                "Giải phương trình x + 2 = 5", [], {"MathSolver": "Toán học"}
+                "Solve equation x + 2 = 5", [], {"MathSolver": "Math"}
             )
             assert first["name"] == second["name"] == "MathSolver"
             assert len(requests) == 2

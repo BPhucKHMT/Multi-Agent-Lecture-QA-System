@@ -1,4 +1,4 @@
-"""API v1 router — gộp tất cả endpoints."""
+"""API v1 router — aggregates all endpoints."""
 from fastapi import APIRouter
 
 from backend.app.api.v1.endpoints import auth, chat, videos

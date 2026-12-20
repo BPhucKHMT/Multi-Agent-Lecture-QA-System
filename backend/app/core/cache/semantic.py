@@ -1,8 +1,8 @@
 """
-Redis Stack semantic cache cho chat Q/A.
+Redis Stack semantic cache for Q&A chat.
 
-Cache này dùng exact SHA-256 trước, sau đó mới dùng vector search + guard
-để hạn chế trả nhầm câu trả lời cho câu hỏi khác intent.
+This cache checks exact SHA-256 hash first, then uses vector search + guards
+to reduce false hits across queries with different intent.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ from src.shared.observability import get_langfuse_client
 
 logger = logging.getLogger(__name__)
 
-# Lệnh HSET thiếu đối số kiểm tra quyền và maxmemory trước EXPIRE mà không sửa hash.
-# EXPIRE chạy trước khi ghi dữ liệu để lỗi quyền không để lại hash thiếu TTL.
+# An HSET missing a value checks ACL permissions and maxmemory before EXPIRE without mutating the hash.
+# EXPIRE runs before writing fields so a permission error never leaves a hash without a TTL.
 _WRITE_CACHE_ITEM = """
 if redis.replicate_commands then
     redis.replicate_commands()
@@ -58,7 +58,7 @@ return 1
 def conversation_cache_scope(
     user_id: uuid.UUID | str, session_id: str, history: Sequence[BaseMessage]
 ) -> str | None:
-    """Tạo scope từ tài khoản, hội thoại và lịch sử đã đưa vào workflow."""
+    """Build a scope digest from account, conversation, and history passed into the workflow."""
     if not isinstance(user_id, (uuid.UUID, str)) or not user_id or not session_id:
         return None
     context = [(message.type, message.content) for message in history]
@@ -87,7 +87,7 @@ def _get_embeddings(
                 from langchain_community.embeddings import HuggingFaceEmbeddings
 
                 logger.info(
-                    "🧠 Khởi tạo local Semantic Cache Embeddings (%s) trên %s...", model_name, device
+                    "🧠 Initializing local Semantic Cache Embeddings (%s) on %s...", model_name, device
                 )
                 embeddings = HuggingFaceEmbeddings(
                     model_name=model_name, model_kwargs={"device": device}
@@ -97,62 +97,72 @@ def _get_embeddings(
 
 
 CONTEXT_DEPENDENT_PATTERNS = (
-    "câu trên",
-    "ở trên",
-    "vừa nói",
-    "tiếp tục",
-    "giải thích thêm",
-    "đoạn này",
-    "code của tôi",
-    "file này",
-    "nội dung này",
+    "previous message",
+    "previous question",
+    "previous answer",
+    "above",
+    "just said",
+    "continue",
+    "explain more",
+    "this snippet",
+    "this section",
+    "my code",
+    "this file",
+    "this content",
 )
 
 GENERATIVE_PATTERNS = (
-    "tạo quiz",
-    "tạo câu hỏi",
-    "ra đề",
-    "cho ví dụ khác",
-    "tạo mới",
+    "create a quiz",
+    "generate a quiz",
+    "make a quiz",
+    "create questions",
+    "generate questions",
+    "another example",
+    "create new",
 )
 
 LOW_QUALITY_PATTERNS = (
-    "không chắc",
-    "không tìm thấy",
-    "không có thông tin",
-    "xin lỗi",
+    "not sure",
+    "not found",
+    "no information",
+    "i'm sorry",
+    "sorry",
     "i don't know",
 )
 
-VIETNAMESE_STOPWORDS = {
-    "là",
-    "gì",
-    "của",
-    "và",
-    "thì",
-    "mà",
-    "có",
-    "cho",
-    "tôi",
-    "bạn",
-    "được",
-    "không",
-    "như",
-    "nào",
-    "hãy",
-    "về",
-    "một",
+STOPWORDS = {
+    "is",
+    "are",
+    "what",
+    "of",
+    "and",
+    "then",
+    "that",
+    "the",
+    "a",
+    "an",
+    "for",
+    "me",
+    "you",
+    "can",
+    "not",
+    "how",
+    "which",
+    "please",
+    "about",
+    "to",
+    "in",
 }
 
 INTENT_MARKERS = {
-    "definition": ("là gì", "định nghĩa", "giải thích"),
-    "compare": ("so sánh", "khác gì", "khác nhau", "phân biệt"),
-    "how": ("hoạt động", "như thế nào", "cách"),
-    "why": ("tại sao", "vì sao"),
-    "example": ("ví dụ", "minh họa"),
-    "pros_cons": ("ưu điểm", "nhược điểm", "hạn chế"),
-    "formula": ("công thức", "đạo hàm", "gradient"),
-    "code": ("code", "python", "implement", "viết chương trình"),
+    "definition": ("what is", "define", "definition", "explain"),
+    "compare": ("compare", "difference between", "differ", "distinguish", "vs"),
+    "how": ("how does", "how do", "how to", "works", "work"),
+    "why": ("why", "reason for"),
+    "example": ("example", "illustrate", "demonstrate"),
+    "pros_cons": ("pros", "cons", "advantages", "disadvantages", "limitations"),
+    "formula": ("formula", "derivative", "gradient"),
+    "code": ("code", "python", "implement", "write a program"),
 }
 
 
@@ -171,7 +181,7 @@ class CandidateDecision:
 
 
 class SemanticCache:
-    """Semantic cache dùng Redis Stack vector search."""
+    """Semantic cache backed by Redis Stack vector search."""
 
     index_name = "idx:semantic_cache:v2"
     item_prefix = "semantic_cache:v2:item:"
@@ -196,7 +206,7 @@ class SemanticCache:
             self.embeddings = _get_embeddings(self.model_name, device=device)
 
     def ensure_index(self) -> None:
-        """Tạo Redis Stack index nếu chưa tồn tại."""
+        """Create the Redis Stack index if it does not exist yet."""
         try:
             self.redis.ft(self.index_name).info()
             return
@@ -222,7 +232,7 @@ class SemanticCache:
         self.redis.ft(self.index_name).create_index(schema, definition=definition)
 
     def _get_sync(self, prompt: str, scope: str) -> tuple[dict[str, Any] | None, np.ndarray | None]:
-        """Tìm response cache đồng bộ để chạy ngoài event loop."""
+        """Synchronously look up cached responses so it can run off the event loop."""
         query_vector = None
         try:
             lookup_decision = is_cache_lookup_allowed(prompt)
@@ -267,7 +277,7 @@ class SemanticCache:
         query_vector: np.ndarray,
         expire: Optional[int] = None,
     ) -> None:
-        """Lưu Q/A cache nếu vượt quality/cacheability filter."""
+        """Store Q&A in cache if it passes the quality/cacheability filter."""
         await asyncio.to_thread(
             self.set_sync, prompt, response, scope=scope, query_vector=query_vector, expire=expire
         )
@@ -281,7 +291,7 @@ class SemanticCache:
         query_vector: np.ndarray,
         expire: Optional[int] = None,
     ) -> None:
-        """Lưu Q/A cache bằng Redis sync client."""
+        """Store Q&A in cache using the synchronous Redis client."""
         try:
             ttl = settings.SEMANTIC_CACHE_TTL_SECONDS if expire is None else expire
             if not scope or ttl <= 0 or not is_response_cacheable(prompt, response):
@@ -398,7 +408,7 @@ class SemanticCache:
 
 
 def normalize_query(query: str) -> str:
-    """Normalize nhẹ, giữ dấu tiếng Việt để tránh mất nghĩa."""
+    """Lightly normalize whitespace and casing while preserving diacritics."""
     return re.sub(r"\s+", " ", query.strip().lower())
 
 
@@ -531,4 +541,4 @@ def keyword_overlap(query: str, cached_query: str) -> float:
 
 def extract_keywords(query: str) -> set[str]:
     tokens = re.findall(r"[\wÀ-ỹ]+", normalize_query(query), flags=re.UNICODE)
-    return {token for token in tokens if token not in VIETNAMESE_STOPWORDS}
+    return {token for token in tokens if token not in STOPWORDS}

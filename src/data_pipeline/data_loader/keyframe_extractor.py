@@ -5,7 +5,7 @@ from .utils import atomic_write, keyframe_path, read_keyframe, read_scenes
 from .video_downloader import VideoDownloader
 
 class KeyframeExtractor:
-    """Extract keyframes từ video dựa trên scene boundaries."""
+    """Extract keyframes from videos based on scene boundaries."""
     
     def __init__(self, output_root: str = "artifacts/data_extraction/Keyframes"):
         self.output_root = Path(output_root)
@@ -13,12 +13,12 @@ class KeyframeExtractor:
 
     def sample_frames_from_shot(self, start_idx: int, end_idx: int) -> List[int]:
         """
-        Adaptive sampling: Lấy frame ở giữa hoặc nhiều frame nếu shot dài.
+        Adaptive sampling: pick the midpoint frame, or multiple frames for longer shots.
         """
         length = end_idx - start_idx
         if length <= 0: return []
         
-        # Công thức: Lấy frame ở mức 20%, 50%, 80% nếu shot > 60 frames (2s)
+        # Sample at 20%, 50%, 80% when shot exceeds 90 frames
         if length > 90:
             return [
                 start_idx + int(length * 0.2),
@@ -30,7 +30,7 @@ class KeyframeExtractor:
 
     def extract_keyframes(self, video_path: str, indices: set[int],
                          output_dir: Path) -> int:
-        """Extract keyframes cho 1 video."""
+        """Extract keyframes for one video."""
         output_dir.mkdir(parents=True, exist_ok=True)
         cap = cv2.VideoCapture(video_path)
         count = 0
@@ -54,7 +54,7 @@ class KeyframeExtractor:
     def process_playlist(
         self, video_dir: str, scene_root: str, folder_name: str, video_ids: set[str], downloader: VideoDownloader,
     ) -> dict[str, dict[int, float]]:
-        """Trích xuất keyframe và trả về mốc trình chiếu đã xác minh."""
+        """Extract keyframes and return verified presentation timestamps."""
         video_dir = Path(video_dir)
         scene_dir = Path(scene_root) / folder_name
         output_root = self.output_root / folder_name
@@ -70,7 +70,7 @@ class KeyframeExtractor:
             try:
                 scenes = read_scenes(scene_json)
             except (OSError, ValueError) as exc:
-                print(f"⚠️ Không đọc được scene JSON cho {video_id}: {exc}")
+                print(f"⚠️ Failed to read scene JSON for {video_id}: {exc}")
                 continue
             indices = {index for start, end in scenes for index in self.sample_frames_from_shot(start, end)}
             if not indices:
@@ -80,7 +80,7 @@ class KeyframeExtractor:
                 continue
             missing = {index for index in indices if read_keyframe(keyframe_path(v_output_dir, index)) is None}
             if missing:
-                print(f"🖼️ Đang trích xuất keyframes: {v_path.name}")
+                print(f"🖼️ Extracting keyframes: {v_path.name}")
                 self.extract_keyframes(str(v_path), missing, v_output_dir)
                 if any(read_keyframe(keyframe_path(v_output_dir, index)) is None for index in missing):
                     continue
