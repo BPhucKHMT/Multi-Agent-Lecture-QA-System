@@ -9,270 +9,229 @@ tags:
 - loss:CachedMultipleNegativesRankingLoss
 base_model: BAAI/bge-m3
 widget:
-- source_sentence: Gradient trong quá trình cập nhật tham số thực sự cho chúng ta
-    biết điều gì về hướng đi của các tham số trong model?
+- source_sentence: What does the gradient during parameter updates actually tell us
+    about the direction in which the model parameters move?
   sentences:
-  - . ở trên là xác suất dự đoán cho mẫu thứ Thì bước đầu tiên là chúng ta khởi tạo
-    các tham số của mô hình cụ thể là W và B với giá trị ban đầu có thể là zero hoặc
-    là một con số ngẫu nhiên nhỏ. Tiếp theo thì nó là một quá trình lặp của quá trình
-    cập nhật các tham số này dựa trên cái gradient cho tới khi hội tụ. Thì ở mỗi vòng
-    lặp thì chúng ta sẽ tính toán đạo hàm của hàm chi phí đối với từng tham số W và
-    B như trên màn hình. Thì giá trị gradient này cho biết hướng thay đổi của hàm
-    chi phí nếu chúng ta điều chỉnh các tham số. Thế thì để giảm hàm chi phí thì ta
-    cập nhật W và B theo hướng ngược lại
-  - với y thì đây là hằng số do đó chúng ta sẽ là đạo hàm bằng 0 trừ cho 2y và trừ
-    6 và đạo hàm của x theo y sẽ là bằng 5y trừ cho 2y và trừ 6 thì đây chính là vector
-    gradient theo biến x và y đây là x và y rồi thì đây là kết quả của mình và các
-    mô hình học sâu của chúng ta thì đều dựa trên lý thuyết hoặc dựa trên ký hiệu
-    của gradient mục tiêu của gradient là xác định xem từng thành phần vector của
-    mình từng thành phần x1, x2 cho đến xn nó ảnh hưởng như thế nào lên trên sự tăng
-    giảm của hàm số và khi chúng ta xác định được sự ảnh hưởng đó rồi thì chúng ta
-    sẽ cập nhật lại x1, x2, xn sau cho f của mình tiến về giá trị cực tiểu hoặc giá
-    trị cực đại và tăng giảm của gradient trong mô hình này
-  - Tiếp theo chúng ta sẽ cùng ôn tập toán giải tích nếu như đại số tuyến tính là
-    công cụ để giúp chúng ta có thể biến đổi dữ liệu thì giải tích là cung cấp cho
-    chúng ta một cái công cụ để biểu diễn các cái chuỗi, các phép biến đổi và đồng
-    thời đó là một cái công cụ để giúp chúng ta giải quyết các cái bài toán tối ưu
-    và đặc biệt trong cái môn này của chúng ta, đó là máy học nâng cao chúng ta sẽ
-    dựa trên các cái mô hình dựa Gradient tức là dùng vector đạo hàm để mà chúng ta
-    đi cập nhật tham số và huấn luyện mô hình khi đó là chúng ta sẽ có một cái công
-    cụ nữa đó chính là đạo hàm và đạo hàm thì ban đầu sẽ giúp chúng ta khảo sát cái
-    hàm số rồi sau đó sẽ giúp chúng ta tìm được các cái điểm cực tiểu
-  - . Và cuối cùng bài toán tối ưu này thường được giải bằng thuật toán Gradient Descent
-    giúp mô hình từng bước điều chỉnh các tham số để tiến gần đến điểm cực tiểu toàn
-    cục của hàm chi phí.
-  - rất là nhỏ Ví dụ như con số mà bé hơn một Thì khi chúng ta nhân các cái con số
-    bé hơn một thì nó sẽ có xu hướng tiến về không Trong cái quá trình cập nhật cái
-    tham số của mình mà mục tiêu của cái việc cập nhật cái tham số này là để cho đạo
-    hàm của mình càng lúc càng nhỏ, và gradient descent gradient descent tức là đạo
-    hàm càng lúc càng giảm thì khi đạo hàm càng giảm thì các thành phần này càng lúc
-    càng giảm các thành phần này càng lúc càng giảm thì dẫn đến đó là các con số nhỏ
-    mà nhân với nhau sẽ tiến về 0 và khi đạo hàm xấp xỉ bằng 0 tức là bước nhảy theta
-    này gần như không cập nhật nó gần như không cập nhật thì đó chính là hiện tượng
-    vanishing gradient nó sẽ làm cho quá trình huấn luyện
-  - . Từ thời điểm xuất phát này thì chúng ta sẽ cập nhật các tham số từng bước một
-    dựa vào gradient tức là độ dốc của hàm tại vị trí hiện tại. Gradient thì cho chúng
-    ta biết hướng và độ lớn của sự thay đổi. Để giảm hàm chi phí ta sẽ điều chỉnh
-    tham số ngược lại theo hướng của gradient. Độ lớn của mỗi bước điều chỉnh này
-    được kiểm soát bởi một siêu tham số. gọi là learning rate (tốc độ học) ký hiệu
-    là alpha. Learning rate là quyết định mỗi lần cập nhật chúng ta sẽ bước một đoạn
-    lớn hay nhỏ trên con đường đi xuống thung lũng
-- source_sentence: Làm thế nào để tính đạo hàm của hàm fxi?
+  - . above is the predicted probability for the sample. The first step is to initialize
+    the model parameters, specifically W and B, with initial values that can be zero
+    or a small random number. Next is an iterative process of updating these parameters
+    based on the gradient until convergence. In each iteration, we compute the derivative
+    of the cost function with respect to each parameter W and B as shown on screen.
+    This gradient value indicates the direction of change of the cost function if
+    we adjust the parameters. So to reduce the cost function, we update W and B in
+    the opposite direction
+  - with respect to y, this is a constant so the derivative is 0 minus 2y minus 6,
+    and the derivative of x with respect to y is 5y minus 2y minus 6. This is the
+    gradient vector with respect to variables x and y. This is x and y, and this is
+    our result. Deep learning models are all based on the theory or notation of the
+    gradient. The goal of the gradient is to determine how each component of our vector,
+    each component x1, x2 through xn, affects the increase or decrease of the function.
+    Once we determine that influence, we update x1, x2, xn so that f moves toward
+    its minimum or maximum value, and the increase and decrease of the gradient in
+    this model
+  - Next we will review calculus. If linear algebra is the tool that helps us transform
+    data, then calculus provides us with a tool to represent sequences and transformations,
+    and at the same time it is a tool that helps us solve optimization problems. Especially
+    in this course, advanced machine learning, we rely on gradient-based models,
+    meaning we use a vector of derivatives to update parameters and train the model.
+    In that case, we have another tool which is the derivative, and the derivative
+    initially helps us analyze the function and then helps us find its minimum points
+  - . And finally, this optimization problem is usually solved using the Gradient
+    Descent algorithm, which helps the model adjust parameters step by step to get
+    close to the global minimum of the cost function.
+  - very small. For example, a number less than one. When we multiply numbers less
+    than one together, they tend toward zero. In the process of updating our parameters,
+    the goal of updating these parameters is to make our derivative smaller and smaller,
+    and gradient descent means the derivative keeps decreasing. As the derivative
+    decreases, these components keep getting smaller and smaller, which leads to
+    small numbers multiplied together approaching 0. And when the derivative is approximately
+    0, meaning the update step theta barely updates, it barely updates at all, that
+    is the vanishing gradient phenomenon, which will make the training process
+  - . From this starting point, we update the parameters step by step based on the
+    gradient, meaning the slope of the function at the current position. The gradient
+    tells us the direction and magnitude of the change. To reduce the cost function,
+    we adjust the parameters in the opposite direction of the gradient. The size of
+    each adjustment step is controlled by a hyperparameter called the learning rate,
+    denoted as alpha. The learning rate decides whether each update takes a large
+    or small step on the way down the valley
+- source_sentence: How do we compute the derivative of the function fxi?
   sentences:
-  - . đạo hàm của f theo theta đạo hàm của f theo theta n thì trong các cái mô hình
-    máy học thì chúng ta xây dựng là cái tham số theta nhưng mà để sử dụng cái mô
-    hình máy học thì chúng ta sẽ dùng biến f và biến x ở đây thì ở đây chúng ta sẽ
-    có một cái ví dụ là fxi là bằng cái gì? hàm như đã cho trên thì gradient của f
-    theo x thì nó sẽ là bằng một cái vector của hàm f đạo hàm của f theo biến x và
-    đạo hàm của f theo biến y và đạo hàm của f theo biến y thì đạo hàm của x theo
-    y sẽ là bằng 5y trừ cho 14x còn đây là hằng số đối với x nên nó sẽ bỏ đi, cộng
-    3 còn đạo hàm của f theo y thì sẽ là bằng 5x đối với y thì đây là hằng số do đó
-    chúng ta sẽ là đạo hàm bằng 0 trừ cho 2y và trừ 6 và đạo hàm của x
-  - chúng ta triển khai ở đây thì f1 i chính là chúng ta xem nó như là một cái biến
-    Rồi chúng ta triển khai vô thì nó sẽ là z nhân với lại cái biến Tức là z nhân
-    với f1, mà f1 thì nó lại là bằng x cộng i Rồi, khi đó chúng ta sẽ tính đạo hàm
-    Đạo hàm là d của f1 theo i D của f1 theo i thì nó sẽ là bằng 1 Tại trong có mắt
-    của i thì x là bằng hằng số D của f2 theo f1 Tức là đạo hàm của công thức này
-    Và đạo hàm của công thức này là bằng z Rồi, như vậy thì chúng ta sẽ có đạo hàm
-    của f theo biến i Chính là bằng đạo hàm của f2 theo f1 Nhân cho đạo hàm của f1
-    theo i Vì f2 theo f1 chính là bằng z Và df1 theo i chính là bằng 1, không bằng
-    z Tương tự như vậy chúng ta sẽ tính cho đạo hàm của f theo z Thì
-  - . Thì đây là một cái ví dụ. Ở đây chúng ta sẽ có f của mình sẽ là, fx sẽ là bằng
-    x bình phương, cộng 1. Và gx sẽ là sin x. Thì khi đó cái hàm hợp của 2 cái hàm
-    trên sẽ ký hiệu là y bằng g của fx sẽ bằng. Chúng ta sẽ thực hiện cái thao tác
-    f trước. F trước, tức là chúng ta sẽ tính cái x bình cộng 1 trước, sau đó sẽ đưa
-    vào cho hàm sin thực hiện sau. Thì ở đây chúng ta sẽ có một số bài tập các bạn
-    có thể tự làm một cách dễ dàng. Tiếp theo thì chúng ta sẽ tìm hiểu về đạo hàm,
-    như đã đề cập trước đây. Đây là một trong những công cụ quan trọng để giúp chúng
-    ta tìm được mô hình tối ưu
-  - . Và như đã đề cập ở trước thì mô hình của mình sẽ là một chuỗi các hàm số Chuỗi
-    các biến đổi hay là chuỗi các hàm số Do đó thì một công cụ khác cũng rất quan
-    trọng Đó chính là đạo hàm của hàm hợp Tiếp theo thì chúng ta sẽ tìm hiểu về các
-    dạng hàm toán học Nếu như biểu diễn một cách đơn giản thì chúng ta có thể ghi
-    là y là một hàm số bằng fx Với x là cái biến số đầu vào và y chính là cái giá
-    trị của cái hàm số này Một cách biểu diễn khác, đó là chúng ta biểu diễn dưới
-    dạng là sơ đồ Chúng ta sẽ có một input x và qua cái hàm f thì chúng ta sẽ tính
-    ra được cái giá trị output là fx Đây là kết quả của một phép biến đổi của hàm
-    F với thông tin đầu vào là x Thì đây chúng ta chỉ ôn lại khái niệm
-  - z nhân cho xx, trong trường hợp này chính là f1 F1 chúng ta sẽ thế vào bằng công
-    thức này, đó là x cộng i Rồi, khi đó thì đạo hàm của f1 theo x, lưu ý là ở đây
-    chúng ta chỉ đang xét với một biến x thôi Chúng ta sẽ làm cái việc tương tự, cái
-    việc này tương tự cho biến i, chúng ta sẽ làm sao Đạo hàm của f1 theo x, thì đạo
-    hàm của f1 theo x chính là trong công mắc của x, thì i chính là hằng số Do đó
-    đạo hàm của f1 theo x chính là 1 Rồi, đạo hàm của f2 theo f1 là bao nhiêu? Đạo
-    hàm của f2 theo f1, tức là chúng ta sẽ tính đạo hàm của cái này theo x Chúng ta
-    sẽ tính đạo hàm của cái này theo x, thì trong biến x, thì z chính là hằng số do
-    đó đạo hàm của cái này sẽ là bằng z Đạo hàm của f2 theo f1
-  - mô hình diffusion thì chúng ta phải nhắc lại cái khái niệm tích phân một chút
-    xíu nhưng mà ở góc độ là lập trình thì chúng ta sẽ không cần dùng đến tích phân
-    mà chúng ta dùng nhiều đến cái hàm tính tổng trên những cái dải giá trị cái miền
-    giá trị thì ở đây chúng ta sẽ có một cái ví dụ hàm fxi là một cái hàm như thế
-    này và chúng ta sẽ đi tính đạo hàm của fxi này theo x thì nó sẽ là bằng 4x và
-    đạo hàm của f theo y thì nó sẽ là bằng trừ 3 cuối cùng đó là chúng ta sẽ cùng
-    tìm hiểu đến cái khái niệm gradient toàn bộ môn này thì đều dựa trên gradient
-    để chúng ta xây dựng mô hình nó gọi là mô hình dựa trên gradient tức là các cái
-    mô hình này đều sử dụng gradient như là một cái công cụ để cho chúng
-- source_sentence: Có cách nào để truy xuất và cập nhật giá trị trong một NumPy array
-    không, và cần lưu ý điều gì?
+  - . derivative of f with respect to theta, derivative of f with respect to theta
+    n. In machine learning models we build with parameters theta, but to use the
+    machine learning model we use variables f and x here. Here we have an example;
+    what is fxi equal to? For the function given above, the gradient of f with respect
+    to x is a vector of the derivative of f with respect to x and the derivative of
+    f with respect to y. The derivative with respect to x is 5y minus 14x, while the
+    rest is constant with respect to x so it drops out, plus 3. The derivative of
+    f with respect to y is 5x; with respect to y this is constant so the derivative
+    is 0 minus 2y minus 6 and the derivative of x
+  - we expand it here, treating f1 i as a variable. Then we expand it into z times
+    that variable, meaning z times f1, and f1 is equal to x plus i. Then we compute
+    the derivative. The derivative is d of f1 with respect to i. The derivative of
+    f1 with respect to i is 1, because with respect to i, x is a constant. D of f2
+    with respect to f1 is the derivative of this formula, and the derivative of this
+    formula is z. So we have the derivative of f with respect to i equal to the derivative
+    of f2 with respect to f1 times the derivative of f1 with respect to i. Since f2
+    with respect to f1 is z and df1 with respect to i is 1, it equals z. Similarly,
+    we compute the derivative of f with respect to z. Then
+  - . Here is an example. Here we have f where fx is x squared plus 1, and gx is
+    sin x. Then the composite function of the two functions above is denoted y equals
+    g of fx. We perform the f operation first. F first means we compute x squared
+    plus 1 first, then pass it into the sin function afterward. Here we have some
+    exercises you can easily do on your own. Next we will learn about derivatives,
+    as mentioned earlier. This is one of the important tools that helps us find the
+    optimal model
+  - . And as mentioned before, our model is a chain of functions, a chain of transformations
+    or a chain of functions. Therefore, another very important tool is the derivative
+    of a composite function. Next we will learn about types of mathematical functions.
+    Represented simply, we can write y as a function equal to fx, with x as the input
+    variable and y as the value of this function. Another way to represent it is as
+    a diagram, where we have an input x, and through the function f we compute the output
+    value fx. This is the result of a transformation by function F with input information
+    x. Here we are just reviewing the concept
+  - z times xx, which in this case is f1. We substitute f1 with this formula, x plus
+    i. Then the derivative of f1 with respect to x—note that here we are only considering
+    variable x. We do the same thing for variable i; how do we do it? The derivative
+    of f1 with respect to x is 1 because with respect to x, i is a constant. Then
+    what is the derivative of f2 with respect to f1? That means we compute the derivative
+    of this with respect to x. With respect to variable x, z is a constant, so the
+    derivative of this is z. The derivative of f2 with respect to f1
+  - diffusion models, we need to review the concept of integration a little bit,
+    but from a programming perspective we do not need to use integration; instead
+    we rely heavily on summing functions over ranges of values, the value domain.
+    Here we have an example function fxi like this, and we compute the derivative
+    of fxi with respect to x which equals 4x, and the derivative of f with respect
+    to y which equals minus 3. Finally, we will learn about the concept of gradient.
+    This entire course relies on gradients to build models, called gradient-based
+    models, meaning these models all use the gradient as a tool to
+- source_sentence: Is there a way to access and update values in a NumPy array,
+    and what should we keep in mind?
   sentences:
-  - sẽ cùng predict ví dụ như chúng ta tính giá trị là tại 7 khi chúng ta dóng lên,
-    thì chiếu bên đây đâu đó phải ra là 27 hay 28 gì đấy thì nó mới đúng, bây giờ
-    chúng ta sẽ truyền vô giá trị là 7 Rồi, nó báo sai ở cái dòng này ở đây nó sẽ
-    không thể truyền vào giá trị Scalar mà chúng ta phải truyền vào giá trị dạng Numpy
-    Array np.array x.reshape(-1, 1) x là 7 rồi chúng ta sẽ để chạy thử Vậy thì nó
-    sẽ là 28 đúng như hồi nãy chúng ta dự đoán nếu giá trị 7 chiếu lên trên đường
-    thẳng này sau đó chiếu qua đây thì nó sẽ phải ra giá trị 27-28 với mô hình của
-    mình là 28.6 Vì vậy, qua cái demo này, chúng ta đã tiến hành cài đặt mô hình Linear
-    Regression với 3 phiên bản
-  - . Ví dụ như là `int64`. Đó thì ở đây chúng ta chạy thử ha. Kiểu dữ liệu của mình
-    là kiểu `int64` nè, `float64` nè, và số thực à số nguyên `int64`. Rồi array mà,
-    tức là array có hỗ trợ các cái thao tác tính toán, có hỗ trợ các thao tác số học.
-    Thì ở đây chúng ta có một cái lưu ý quan trọng. Nếu như cái NumPy array của mình
-    nó có các cái hàm nào mà đã được cài đặt sẵn rồi thì chúng ta ưu tiên sử dụng
-    những hàm đó thay vì chúng ta cài đặt lại. Ở đây chúng ta thấy là cái hàm tính
-    tổng tất cả các phần tử trong array A có 100 triệu phần tử, có 100 triệu phần
-    tử thì nếu như chúng ta thực hiện cái lệnh này nó chỉ tốn của chúng ta có 76 ms
-  - dữ liệu của a là gì rồi kích thước theo từng chiều hoặc là dimension của a là
-    gì thì chúng ta sẽ có lệnh là a.shape rồi chúng ta muốn truy xuất đến ba cái phần
-    tử đầu tiên thì cái cách thức chúng ta truy xuất cũng giống như trong list là
-    a mở ngoặc vuông 0 a mở ngoặc vuông 1 và a[2] và cái cách thức chúng ta thay đổi
-    cái giá trị của mình cũng tương tự như list đó là A0 là bằng 5 rồi và a sau khi
-    chúng ta cập nhật xong thì chúng ta sẽ có giá trị như thế nào thì chúng ta sẽ
-    in ra màn hình thì ở đây ta sẽ in ra ha A của mình type của nó đó là kiểu NumPy
-    array ndarray thì nd là dimension tức là số chiều và array là kiểu array và trong
-    cái ví dụ này thì chúng ta thấy đây là một vector nên số
-  - . Rồi chúng ta sẽ trực quan, chúng ta sẽ xem cái dữ liệu đó hiển thị lên trên
-    màn hình như thế nào. Và một phần cũng rất là quan trọng trong cái thư viện NumPy
-    này và được sử dụng cũng rất là thường xuyên đó chính là array shape và reshape.
-    Array shape là cái cơ chế là cái phương thức để giúp cho chúng ta biết cái array
-    của mình nó có kích thước là bao nhiêu, nó có bao nhiêu chiều và kích thước cho
-    từng chiều là bao nhiêu. Ví dụ đây là một cái array có cái số chiều là 1 nhưng
-    mà cái kích thước cho từng chiều của mình nó là 3. Như vậy nó sẽ là 3. Đối với
-    cái array này thì cái shape của của nó nó sẽ là bao nhiêu đó. Shape ở đây nó sẽ
-    là 2 3. Tức là đây là một cái array có hai chiều
-  - . Cái gì đó thì như vậy thì nó sẽ tiết kiệm được cho chúng ta trong cái gọi là
-    câu lệnh của mình nó gọn gàng hơn à các cái bước đầu tiên khi chúng ta tìm hiểu
-    đó chính là khởi tạo một cái array như thế nào thì nếu như trong kiểu dữ liệu
-    list các cái phần tử của mình Nó sẽ phải có cùng à khác kiểu dữ liệu cũng được
-    đúng không Nhưng mà trong NumPy array thì các cái phần tử của mình nó phải là
-    những phần tử cùng kiểu dữ liệu thì ví dụ chúng ta thấy đây là chúng ta đang khởi
-    tạo ra một cái array một chiều với các cái con số nguyên có giá trị lần lượt là
-    1 2 3 đó thì khi chúng ta tạo ra thì chúng ta sẽ có một cái NumPy array có giá
-    trị như thế này rồi và điều gì xảy ra nếu như chúng ta đang xen
-  - . Rồi kiểu dữ liệu thì trong NumPy nó có hỗ trợ các cái kiểu dữ liệu nào khi chúng
-    ta xây dựng một cái array đúng không? Thì ở trong cái array thì nó sẽ phải thỏa
-    mãn một tính chất đó là tất cả các cái giá trị trong cùng một cái array nó phải
-    cùng một cái kiểu dữ liệu. Thế thì cái kiểu dữ liệu mà NumPy array nó hỗ trợ đó
-    là những cái dữ liệu gì? Ví dụ như NumPy array sẽ hỗ trợ dữ liệu là kiểu số nguyên
-    hoặc là số thực hoặc là boolean. Và ngoài những kiểu này ra thì còn những kiểu
-    nào hay không? Rồi NumPy còn hỗ trợ các cái thao tác là copy và view dữ liệu.
-    Copy tức là chúng ta sẽ tạo một cái đối tượng mới từ một cái array cũ hay là chúng
-    ta clone cái dữ liệu của mình ra như thế nào
-- source_sentence: X lim và Y lim có vai trò gì trong việc tách lớp dữ liệu?
+  - let us predict together. For example, we compute the value at 7; when we trace
+    up and project over here, it should be around 27 or 28 to be right. Now we pass
+    in the value 7. Wait, it reports an error on this line, saying we cannot pass a
+    scalar value, we must pass a NumPy array np.array x.reshape(-1, 1) where x is
+    7. Let us run it. Then it will be 28, just as we predicted earlier; if the value
+    7 projects onto this line and then over here, it should give 27-28, and our model
+    gives 28.6. So through this demo, we have implemented the Linear Regression model
+    in 3 versions
+  - . For example, `int64`. Let us run it here. Our data types are `int64`, `float64`,
+    and floating point—well, integer `int64`. And since it is an array, it supports
+    computational and arithmetic operations. Here we have an important note; if our
+    NumPy array already has built-in functions implemented, we should prefer using
+    those instead of reimplementing them ourselves. Here we see that the function to
+    sum all elements in array A with 100 million elements, with 100 million elements,
+    if we run this command it only takes us 76 ms
+  - what the data type of a is, and what the size along each dimension or the dimension
+    of a is, we have the command a.shape. Then we want to access the first three
+    elements; the way we access them is the same as in a list, using a bracket 0, a bracket
+    1, and a[2]. And the way we change the value is also similar to a list, where A0 equals
+    5. And after we finish updating a, what value will we get? We print it to the
+    screen. Here we print it; the type of A is NumPy array ndarray, where nd stands
+    for n-dimensional (number of dimensions) and array is the array type. In this
+    example we see this is a vector, so the number of
+  - . Then we visualize it and see how that data is displayed on screen. Another
+    very important part of this NumPy library that is also used very frequently is
+    array shape and reshape. Array shape is the mechanism, the attribute that tells
+    us how large our array is, how many dimensions it has, and the size along each
+    dimension. For example, this is an array with 1 dimension and size 3 along that
+    dimension, so it will be 3. For this array, what will its shape be? The shape
+    here will be 2 3, meaning this is a two-dimensional array
+  - . Something like that, so it saves us space and makes our statements more concise.
+    The first steps when we learn it are how to initialize an array. In the list data
+    type, elements can have different data types, right? But in a NumPy array, all
+    elements must have the same data type. For example, here we see we are initializing
+    a one-dimensional array with integer values 1, 2, 3 in order. When we create it,
+    we get a NumPy array with values like this. And what happens if we mix
+  - . As for data types, what data types does NumPy support when we build an array?
+    In an array, one property must be satisfied; all values within the same array
+    must have the same data type. So what data types does a NumPy array support?
+    For example, a NumPy array supports integer, floating-point, or boolean data
+    types. Besides these types, are there any others? NumPy also supports copy and
+    view operations on data. Copy means creating a new object from an old array, or
+    cloning our data
+- source_sentence: What role do xlim and ylim play in separating data classes?
   sentences:
-  - ở đây và nó chạm vào những điểm màu xanh thì khoảng cách từ biên trái sang biên
-    phải sẽ gọi là margin và các điểm nằm trên các biên trái và biên phải này là support
-    vector thì đây là hình ảnh để minh họa cho cả 3 khái niệm mà chúng ta đã nói ở
-    trên thế thì đối với dữ liệu, chúng ta sẽ xem xét một tình huống đơn giản trước
-    đó là dữ liệu của mình, nó có một mối quan hệ tuyến tính hay là Linear Data thì
-    đây là dữ liệu có thể phân tách được bởi 1 siêu phẳng thì chúng ta nhìn cái hình
-    này chúng ta thấy một cách trực quan thì chúng ta thấy là có thể phân chia được
-    ra làm 2 phần bằng 1 đường thẳng thì phân lớp SVM trong dữ liệu **tuyến tính**
-    cho tập dữ liệu gồm 2 lớp ví dụ như ở đây chúng ta có 2
-  - . Còn hồi quy thì đầu ra của cái hàm của mình nó sẽ là một cái giá trị dự đoán
-    liên tục. Và cái việc ước lượng các hàm phân loại hoặc hồi quy này thì nó sẽ được
-    dựa trên các cái cặp dữ liệu. các cái cặp dữ liệu có cái nhãn thì nhãn ở đây trong
-    trường hợp này đó chính là giá trị Y. Thì Y ở đây nó được gọi là nhãn hay còn
-    gọi là label. Và ở trên hình ví dụ ở đây chúng ta thấy là các cái tập à các cái
-    điểm của mình sẽ được gán bởi hai cái nhãn đó là hình tròn và chữ X thì tương
-    ứng là hai cái phân lớp. Và tập dữ liệu huấn luyện của mình thì bao gồm là x1,
-    y1. Trong đó cái chỉ số ở phía trên là cho biết cái thứ tự của cái mẫu dữ liệu
-    của mình. Đây là mẫu dữ liệu thứ à đây là mẫu thứ thứ nhất
-  - . À nhưng mà vì nó nhanh quá nên nó bị phân kỳ. Nó cứ chạy qua chạy lại nó bị
-    phân kỳ. Rồi ở đây chúng ta sẽ để lại là 0.01 và x ở đây thì có thể chúng ta chỉ
-    lấy trong cái phạm vi là -30 cho đến khoảng 5 thôi. À ở đây chúng ta bị nhầm ha.
-    Tức là ở đây là xlim còn đây phải là ylim mới đúng. Tức là trục tung của mình
-    là phải từ -50 cho đến khoảng là 5 thôi. Đó thì chúng ta thấy là cái mô hình của
-    chúng ta đang tìm cách để fit vào. Chúng ta thấy là càng lúc nó đang fit vào các
-    cái điểm nè. Nó bẻ cái đường bậc B để cho nó đi qua các cái điểm của mình. Tương
-    tự như vậy, ở đây nó cũng sẽ cố gắng bẻ cái đường bậc B để đi qua các cái điểm
-    của mình
-  - Sau đây thì chúng ta sẽ đến với một trong những cái thuật toán nổi tiếng đó là
-    à để mà phân cụm đó chính là thuật toán Camin. Và Camin là một trong những cái
-    thuật toán mà được bình chọn là top 10 thuật toán trong lĩnh vực về à khai thác
-    dữ liệu, data mining và được sử dụng rất là phổ biến. Thì camin là một thực toán
-    phân cụm theo kiểu là phân hoạch. Và chúng ta ký hiệu gọi cái tập dữ liệu điểm
-    của mình là D. Và D này là bao gồm M m mẫu dữ liệu X1, X2 cho đến XM. Thì trong
-    đó xy là một cái vecơ trong không gian cái giá trị thực và xy này thì thuộc R.
-    Trong đó R là à R này chính là số thuộc tính hoặc là số chiều của cái dữ liệu
-    của mình. Tức là XY này nè là một cái vecơ có R chiều
-  - . Và tương tự như vậy cho Yim thì chúng ta sẽ kéo là từ 0 cho đến 4. Rồi ở trên
-    đây cũng vậy. Đó thì chúng ta sẽ thấy là khi chúng ta cố định cái X lim và Y lim
-    á limit á thì nó sẽ không có bị bép bóp méo cái cái khung hình của mình. Và ban
-    đầu thì nó sẽ nằm ở tuốc phía bên dưới. Cái mô hình của mình nó sẽ nằm cái đường
-    boundary của mình nó nằm tuốc ở bên dưới. Sau đó chúng ta thấy là nó đã tịnh tiến
-    dần đúng không? Nó tịnh tiến dần về khu vực này. Sau rồi nó sẽ xoay xoay lại để
-    tách nó ra làm hai. Thì ở đây chúng ta có thể cho nó chậm hơn một chút để chúng
-    ta hình dung cái cách mà nó chạy ha. Chúng ta nâng lên đó là khoảng 0.3 đi. Chậm
-    lại khoảng ba lần
-  - . Đó là một tiêu chí để chúng ta phân chia thành các vùng tốt hơn Tuy nhiên, đối
-    với lại bài toán phân loại thì chúng ta sẽ có 2 chỉ số khác đó là chỉ số Gini
-    và chỉ số entropy 2 chỉ số này có thể đánh giá được một cây có phân loại tốt hay
-    là không Cụ thể hơn, chỉ số Gini được định nghĩa bằng công thức sau Giả sử chúng
-    ta sẽ có một vùng dữ liệu cố định Thì ở đây chúng ta có thể hình dung là vùng
-    dữ liệu đó bao gồm 3 điểm dữ liệu ứng với lại bài toán phân loại X và O Các hạng
-    mục này là 2 chẳng hạn, chúng ta sẽ có 2 lớp Khi thế vào công thức Gini, chúng
-    ta sẽ có lớp thứ nhất là lớp O Xác suất xuất hiện của nó là 1 chẳng hạn, thành
-    phần thứ nhất là 0 Lớp thứ 2 là lớp X, chúng ta sẽ thay thế
-- source_sentence: Chỉ số index có ảnh hưởng gì đến nhãn dự đoán không, và tại sao
-    chúng ta cần quan tâm đến điều này?
+  - here and it touches the blue points, then the distance from the left boundary
+    to the right boundary is called the margin, and the points lying on the left and
+    right boundaries are support vectors. This image illustrates all 3 concepts we
+    talked about above. For the data, we will consider a simple situation first, where
+    our data has a linear relationship, or Linear Data, meaning data that can be
+    separated by 1 hyperplane. Looking at this image intuitively, we see it can be
+    divided into 2 parts by 1 straight line. So SVM classification on **linear** data
+    for a dataset of 2 classes, for example here we have 2
+  - . In regression, the output of our function is a continuous predicted value.
+    Estimating these classification or regression functions is based on pairs of data,
+    data pairs with labels, where the label in this case is the value Y. Y here is
+    called the label. In the example figure here, we see the points are assigned two
+    labels, a circle and an X, corresponding to the two classes. Our training dataset
+    consists of x1, y1, where the superscript indicates the index of the data sample.
+    This is the first data sample
+  - . Oh, because it was too fast it diverged. It kept bouncing back and forth and
+    diverged. Here we will set it back to 0.01, and for x here maybe we only take
+    the range from -30 to about 5. Oh, we got it mixed up here. This is xlim and
+    this should be ylim. So our vertical axis should be from -50 to about 5. We see
+    our model is trying to fit. We see it increasingly fitting the points, bending
+    the curve to pass through our points. Similarly, here it also tries to bend the
+    curve to pass through our points
+  - Next we come to one of the famous algorithms for clustering, which is the K-means
+    algorithm. K-means is one of the algorithms voted among the top 10 algorithms
+    in the field of data mining and is used very widely. K-means is a partitioning
+    clustering algorithm. We denote our set of data points as D, where D consists
+    of M data samples X1, X2 through XM. In this, xy is a vector in real-valued space
+    and xy belongs to R, where R is the number of attributes or dimensions of our
+    data. That is, XY is an R-dimensional vector
+  - . And similarly for ylim, we will set it from 0 to 4. Same up here. We see that
+    when we fix xlim and ylim (the axis limits), it will not distort our plot frame.
+    At first, it is way down at the bottom. Our model, our boundary line, lies way
+    at the bottom. Then we see it gradually translates upward toward this area. After
+    that it rotates to split it into two. Here we can slow it down a bit to visualize
+    how it runs. We raise it to about 0.3, about three times slower
+  - . That is a criterion for splitting into better regions. However, for classification
+    problems we have 2 other metrics, the Gini index and entropy. These 2 metrics
+    can evaluate whether a tree classifies well or not. More specifically, the Gini
+    index is defined by the following formula. Suppose we have a fixed data region.
+    Here we can imagine that data region contains 3 data points for a classification
+    problem with X and O. Say there are 2 classes. When substituting into the Gini
+    formula, we have the first class O with occurrence probability 1 for instance,
+    so the first term is 0. The second class is X, and we substitute
+- source_sentence: Does the index affect the predicted label, and why should we care
+    about this?
   sentences:
-  - . tyel as plp rồi plt ch chúng ta sẽ sử dụng cái hàm đó là Imo hàm Ino với cái
-    biến là x và x này á thì nó có các cái phần thc cái chiều đó là 60.000 nh 28 x
-    28 thì ở chiều đầu tiên chúng ta sẽ lấy ra tại một cái vị trí nào đó đó là Index
-    và trong trường hợp này thì chúng ta sẽ cho Index là bằng 123 cái con số bất kỳ
-    trong khoảng từ 1 từ 0 cho đến 60.000 rồi à thành phần còn lại thì sẽ là hai chấm
-    hai chấm tức là chúng ta sẽ lấy toàn bộ Cái nội dung của Tấm ảnh ra để chúng ta
-    hiển thị rồi sau đó chúng ta sẽ thực hiện thì thấy là cái ảnh này mình đoán đoán
-    đó hình như là số 7 thì muốn biết chính xác nó là nhãn bao nhiêu thì chúng ta
-    sẽ in ra là à nhãn của dữ liệu đó rồi Ở đây chúng ta sẽ lấy
-  - . Còn hồi quy thì đầu ra của cái hàm của mình nó sẽ là một cái giá trị dự đoán
-    liên tục. Và cái việc ước lượng các hàm phân loại hoặc hồi quy này thì nó sẽ được
-    dựa trên các cái cặp dữ liệu. các cái cặp dữ liệu có cái nhãn thì nhãn ở đây trong
-    trường hợp này đó chính là giá trị Y. Thì Y ở đây nó được gọi là nhãn hay còn
-    gọi là label. Và ở trên hình ví dụ ở đây chúng ta thấy là các cái tập à các cái
-    điểm của mình sẽ được gán bởi hai cái nhãn đó là hình tròn và chữ X thì tương
-    ứng là hai cái phân lớp. Và tập dữ liệu huấn luyện của mình thì bao gồm là x1,
-    y1. Trong đó cái chỉ số ở phía trên là cho biết cái thứ tự của cái mẫu dữ liệu
-    của mình. Đây là mẫu dữ liệu thứ à đây là mẫu thứ thứ nhất
-  - . tức là chúng ta sẽ lấy toàn bộ nội dung của tấm ảnh ra để chúng ta hiển thị
-    rồi sau đó chúng ta sẽ thực hiện thì thấy là cái ảnh này mình đoán đoán nó hình
-    như là số 7 thì muốn biết chính xác đó là nhãn bao nhiêu thì chúng ta sẽ in ra
-    là nhãn của dữ liệu Rồi, ở đây chúng ta sẽ lấy là y_train và chúng ta cũng sẽ
-    truyền vào cái chỉ số là index Rồi, đúng như dự đoán thì cái nhãn này chính là,
-    nhãn của dữ liệu này chính là số 7 và chúng ta có thể thay đổi các cái chỉ số
-    này, ví dụ như là 10.000 Rồi, thì đây là tương ứng nhãn của nó sẽ là số 3. Tiếp
-    theo, đó là chúng ta sẽ tiền xử lý, chúng ta sẽ chuẩn hóa dữ liệu X_train và X_test
-    của mình
-  - là khoảng cách đến trung tâm thành phố Thì đây chính là các cái biến số để giúp
-    cho chúng ta đưa ra được cái dự đoán Cái nhãn của một mẫu dữ liệu sẽ là cái giá
-    trị Y
-  - . Rồi sau đó chúng ta sẽ thực hiện thì thấy là cái ảnh này mình đoán đoán nó hình
-    như là số 7. Thì muốn biết chính xác đó là nhãn bao nhiêu thì chúng ta sẽ in ra
-    là nhãn của dữ liệu. Rồi ở đây chúng ta sẽ lấy là y_train và chúng ta cũng sẽ
-    truyền vào cái trị số là index. Rồi đúng như dự đoán thì cái nhãn này chính là,
-    nhãn của dữ liệu này chính là số 7. Và chúng ta có thể thay đổi các cái trị số
-    này, ví dụ như là 10.000. Rồi, thì đây là tương ứng nhãn của nó sẽ là số 3. Tiếp
-    theo, đó là chúng ta sẽ tiền xử lý chúng ta sẽ chuẩn hóa cái dữ liệu X_train và
-    X_test của mình. Bằng cách đó là thay vì đưa cái miền giá trị từ 0 đến 255, thì
-    chúng ta sẽ đưa về cái miền giá trị là từ 0 cho đến 1
-  - . Ở đây chúng ta sẽ để là predict, nhãn dự đoán là y_pred. Rồi còn ở đây sẽ là
-    nhãn thực tế. Và ở đây cái chỉ số này chúng ta sẽ tham số hóa nó là idx là bằng
-    100 ví dụ vậy. Và chúng ta sẽ để đây là idx. Rồi đó thì đại đa số chúng ta thấy
-    là cái độ chính xác rất là cao. Chúng ta thử rất nhiều những cái nhãn khác nhau
-    ha. Đó thì nó đều ra là dự đoán và thực tế khớp với nhau. Bây giờ trong cái mô
-    hình thì chúng ta thấy nó có rất nhiều những cái module khác nhau. Và tại thời
-    điểm hiện tại thì chúng ta sẽ chưa hiểu rõ cái vai trò của từng module này
+  - . pyplot as plt, and we will use the imshow function with variable x, where x
+    has dimensions 60,000 x 28 x 28. Along the first dimension we pick a position,
+    which is the index, and in this case we set index equal to 123, an arbitrary number
+    between 0 and 60,000. The remaining components are colons, meaning we take the
+    entire content of the image to display it. Then when we run it, we see that this
+    image looks like the digit 7. To know exactly what its label is, we print the
+    label of that data. Here we take
+  - . In regression, the output of our function is a continuous predicted value.
+    Estimating these classification or regression functions is based on pairs of data,
+    data pairs with labels, where the label in this case is the value Y. Y here is
+    called the label. In the example figure here, we see the points are assigned two
+    labels, a circle and an X, corresponding to the two classes. Our training dataset
+    consists of x1, y1, where the superscript indicates the index of the data sample.
+    This is the first data sample
+  - . That is, we take the entire content of the image to display it. Then when we
+    run it, we see that this image looks like the digit 7. To know exactly what its
+    label is, we print the label of that data. Here we take y_train and pass in the
+    index. Right, as predicted, the label of this data is 7, and we can change these
+    indices, for example to 10,000. Then the corresponding label is 3. Next, we preprocess
+    and normalize our X_train and X_test data
+  - is the distance to the city center. These are the variables that help us make
+    the prediction. The label of a data sample is the value Y
+  - . Then when we run it, we see that this image looks like the digit 7. To know
+    exactly what its label is, we print the label of that data. Here we take y_train
+    and pass in the index. Right, as predicted, the label of this data is 7. And we
+    can change these indices, for example to 10,000. Then the corresponding label
+    is 3. Next, we preprocess and normalize our X_train and X_test data. Instead of
+    keeping the value range from 0 to 255, we map it to the value range from 0 to 1
+  - . Here we put predict, the predicted label is y_pred. And here is the actual
+    label. Here we parameterize this index as idx equal to 100 for example, and
+    we put idx here. In the vast majority of cases we see the accuracy is very high.
+    We try many different labels, and the predicted and actual labels match. Now
+    in the model we see there are many different modules. At this point we do not
+    yet understand the role of each module
 pipeline_tag: sentence-similarity
 library_name: sentence-transformers
 ---
@@ -281,7 +240,7 @@ library_name: sentence-transformers
 
 This is a [sentence-transformers](https://www.SBERT.net) model finetuned from [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3). It maps sentences & paragraphs to a 1024-dimensional dense vector space and can be used for semantic textual similarity, semantic search, paraphrase mining, text classification, clustering, and more.
 
-> **Note on corpus language:** The YAML `widget` examples, inference snippet strings, and `Training Dataset` sample rows in this auto-generated Hugging Face model card retain the original verbatim Vietnamese lecture transcript text used during fine-tuning and to produce the reported similarity scores.
+> **Note on corpus language:** The reported similarity scores and training metrics in this model card were originally measured on the Vietnamese CS431 lecture samples before the displayed examples in the YAML `widget`, inference snippet, and `Training Dataset` sections were translated to English.
 
 ## Model Details
 
@@ -328,10 +287,11 @@ from sentence_transformers import SentenceTransformer
 # Download from the 🤗 Hub
 model = SentenceTransformer("sentence_transformers_model_id")
 # Run inference
+# Note: Similarity scores below were originally measured on the Vietnamese CS431 lecture samples before these displayed examples were translated to English.
 sentences = [
-    'Chỉ số index có ảnh hưởng gì đến nhãn dự đoán không, và tại sao chúng ta cần quan tâm đến điều này?',
-    '. tức là chúng ta sẽ lấy toàn bộ nội dung của tấm ảnh ra để chúng ta hiển thị rồi sau đó chúng ta sẽ thực hiện thì thấy là cái ảnh này mình đoán đoán nó hình như là số 7 thì muốn biết chính xác đó là nhãn bao nhiêu thì chúng ta sẽ in ra là nhãn của dữ liệu Rồi, ở đây chúng ta sẽ lấy là y_train và chúng ta cũng sẽ truyền vào cái chỉ số là index Rồi, đúng như dự đoán thì cái nhãn này chính là, nhãn của dữ liệu này chính là số 7 và chúng ta có thể thay đổi các cái chỉ số này, ví dụ như là 10.000 Rồi, thì đây là tương ứng nhãn của nó sẽ là số 3. Tiếp theo, đó là chúng ta sẽ tiền xử lý, chúng ta sẽ chuẩn hóa dữ liệu X_train và X_test của mình',
-    '. tyel as plp rồi plt ch chúng ta sẽ sử dụng cái hàm đó là Imo hàm Ino với cái biến là x và x này á thì nó có các cái phần thc cái chiều đó là 60.000 nh 28 x 28 thì ở chiều đầu tiên chúng ta sẽ lấy ra tại một cái vị trí nào đó đó là Index và trong trường hợp này thì chúng ta sẽ cho Index là bằng 123 cái con số bất kỳ trong khoảng từ 1 từ 0 cho đến 60.000 rồi à thành phần còn lại thì sẽ là hai chấm hai chấm tức là chúng ta sẽ lấy toàn bộ Cái nội dung của Tấm ảnh ra để chúng ta hiển thị rồi sau đó chúng ta sẽ thực hiện thì thấy là cái ảnh này mình đoán đoán đó hình như là số 7 thì muốn biết chính xác nó là nhãn bao nhiêu thì chúng ta sẽ in ra là à nhãn của dữ liệu đó rồi Ở đây chúng ta sẽ lấy',
+    'Does the index affect the predicted label, and why should we care about this?',
+    '. That is, we take the entire content of the image to display it. Then when we run it, we see that this image looks like the digit 7. To know exactly what its label is, we print the label of that data. Here we take y_train and pass in the index. Right, as predicted, the label of this data is 7, and we can change these indices, for example to 10,000. Then the corresponding label is 3. Next, we preprocess and normalize our X_train and X_test data',
+    '. pyplot as plt, and we will use the imshow function with variable x, where x has dimensions 60,000 x 28 x 28. Along the first dimension we pick a position, which is the index, and in this case we set index equal to 123, an arbitrary number between 0 and 60,000. The remaining components are colons, meaning we take the entire content of the image to display it. Then when we run it, we see that this image looks like the digit 7. To know exactly what its label is, we print the label of that data. Here we take',
 ]
 embeddings = model.encode(sentences)
 print(embeddings.shape)
@@ -394,12 +354,12 @@ You can finetune this model on your own dataset.
   |:--------|:-----------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------|
   | type    | string                                                                             | string                                                                               | string                                                                               | string                                                                               | string                                                                               | string                                                                               | string                                                                               |
   | details | <ul><li>min: 11 tokens</li><li>mean: 21.69 tokens</li><li>max: 40 tokens</li></ul> | <ul><li>min: 27 tokens</li><li>mean: 161.79 tokens</li><li>max: 232 tokens</li></ul> | <ul><li>min: 13 tokens</li><li>mean: 159.82 tokens</li><li>max: 227 tokens</li></ul> | <ul><li>min: 15 tokens</li><li>mean: 162.71 tokens</li><li>max: 226 tokens</li></ul> | <ul><li>min: 13 tokens</li><li>mean: 162.44 tokens</li><li>max: 226 tokens</li></ul> | <ul><li>min: 13 tokens</li><li>mean: 164.14 tokens</li><li>max: 222 tokens</li></ul> | <ul><li>min: 13 tokens</li><li>mean: 164.06 tokens</li><li>max: 224 tokens</li></ul> |
-* Samples:
-  | sentence_0                                                                                                             | sentence_1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | sentence_2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | sentence_3                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | sentence_4                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | sentence_5                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | sentence_6                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-  |:-----------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-  | <code>Có những phương pháp nào để tách biệt hai lớp màu bằng đường cong trong không gian dữ liệu không?</code>         | <code>. Thế thì để ạ neuro nhân tạo thì chúng ta sẽ phải có một cái tập dữ liệu để thực nghiệm. Thì cụ thể ở đây đó là tập bao gồm hai cái vòng tròn. lồng nhau. Thì với cái tập dữ liệu là hai màu đỏ và màu xanh chúng ta thấy ở đây thì đây là một cái tập dữ liệu mà nó có tính chất phi tuyến tính. Thế thì cái tính chất phi tuyến tính á nó thể hiện ở chỗ nào? Cái tính chất phi tuyến tính nó thể hiện ở chỗ là không thể chia hai cái tập ờ màu đỏ và màu xanh này bằng duy nhất một cái đường thẳng. Chúng ta thấy là với cái đường thẳng này thì nó chỉ có thể tách ra là màu đỏ và một vùng còn lại là vừa có đỏ và xanh. Đó. Hoặc đường này thì chúng ta thấy là nó chia ra làm hai phần</code>                       | <code>nó làm 2 đây là một cái siêu phẳng mới trong một cái không gian mới thay vì chúng ta tìm nó trong không gian osz thì chúng ta tìm nó trong cái không gian osz Như vậy thì trong tình huống dữ liệu không có tuyến tính hay là phi tuyến tính thì dữ liệu của mình không thể phân tác được hoàn toàn bằng một đường thẳng hay là siêu phẳng duy nhất trong không gian góc thì ở đây chúng ta sẽ có một số tình huống ở bên trái là Linear Separable tức là có thể tìm được một siêu phẳng chia tách làm 2 còn 2 tình huống bên đây là Non-linear Separable thì các cái điểm này nó sẽ được phân tác ra bởi những cái đường cong như thế này hoặc là trong tình huống này thì là một cái đường cong kép kín như thế này thì</code>   | <code>mô hình truyền thống trước đây chỉ hiệu quả được với những dữ liệu có thể phân tách một cách tuyến tính Tức là chúng ta chỉ có thể vẽ được một đường thẳng để chia nó ra làm hai phần Thì đây là một đường tuyến tính để tách ra hai điểm màu vàng, màu cam và màu xanh Tuy nhiên trong thực tế thì dữ liệu của mình thường có một mối quan hệ rất phức tạp và thường sẽ là phi tuyến tính Ví dụ như các loại dữ liệu hình ảnh và dữ liệu văn bản để mà chúng ta có thể nhận diện được hình ảnh hoặc là phân loại văn bản vân vân thì đó là những bài toán mà không phải là có một mối quan hệ tuyến tính thì ở trong hình bên tay trái ở đây chúng ta sẽ thấy là 2 tập là màu xanh và màu cam thì nó sẽ không thể nào có</code> | <code>. Đó. Hoặc đường này thì chúng ta thấy là nó chia ra làm hai phần. Tuy nhiên cả hai phần thì đều có các điểm màu đỏ và màu xanh. Như vậy thì rõ ràng không thể nào có thể chia tách ra được bằng một đường thẳng. Mà nếu muốn chia tách được thì chúng ta sẽ phải có một cái đường cong như thế này thì mới có thể chia ra làm hai phần thôi. Như vậy thì trong cái tập dữ liệu mà có tính chất phi tuyến tính này và lưu ý là cái dữ liệu này nó cũng chỉ mới là một cái dữ liệu bước đầu thôi chứ nó chưa thực sự quá là phức tạp. Trong các cái bài toán phức tạp hơn thì cái tính chất phi tuyến tính và cái tính zízắc của nó nó còn nhiều hơn như thế này nữa. Đây chỉ là một cái tập dữ liệu đơn giản thôi</code>          | <code>ở đây và nó chạm vào những điểm màu xanh thì khoảng cách từ biên trái sang biên phải sẽ gọi là margin và các điểm nằm trên các biên trái và biên phải này là support vector thì đây là hình ảnh để minh họa cho cả 3 khái niệm mà chúng ta đã nói ở trên thế thì đối với dữ liệu, chúng ta sẽ xem xét một tình huống đơn giản trước đó là dữ liệu của mình, nó có một mối quan hệ tuyến tính hay là Linear Data thì đây là dữ liệu có thể phân tách được bởi 1 siêu phẳng thì chúng ta nhìn cái hình này chúng ta thấy một cách trực quan thì chúng ta thấy là có thể phân chia được ra làm 2 phần bằng 1 đường thẳng thì phân lớp SVM trong dữ liệu **tuyến tính** cho tập dữ liệu gồm 2 lớp ví dụ như ở đây chúng ta có 2</code> | <code>hình bên tay trái ở đây chúng ta sẽ thấy là 2 tập là màu xanh và màu cam thì nó sẽ không thể nào có thể chia tách ra được bằng một đường thẳng Ví dụ như chúng ta kẻ một cái đường như thế này hoặc là chúng ta kẻ một cái đường như thế này thì không có cách nào mà có thể chia nó ra làm hai phần không có cách nào để chia nó ra làm hai phần được với một đường thẳng mà chúng ta chỉ có thể là có một cái đường rất là phức tạp như thế này nó sẽ đi len lỏi để mà chia tách nó ra làm hai phần thì đây nó gọi là một cái ví dụ về phân loại dữ liệu nhưng mà nó là phi tuyến Còn ở phía trên đây là một đường thẳng, thì đây chính là tuyến tính Và một đường thẳng thì không thể nào chia tách tập này ra được làm</code> |
-  | <code>Những hành động nào trong game có thể tác động trực tiếp đến điểm số mà mình đạt được?</code>                    | <code>cánh tay này xuống hay là giữ nguyên thì đây là 1 cái khớp tay đây là 1 cái khớp tay và phần thưởng đó là cộng 1 tại mỗi lần đứng thẳng và không bị ngã chò chơi Atari thì mục tiêu đó là hoàn thành chò chơi để điểm số của mình là cao nhất và trạng thái của mình là S là dữ liệu pixel thô của trạng thái của trò chơi và hành động của chúng ta là điều khiển trò chơi, ví dụ như là đi qua trái, phải, lên, xuống và phần thưởng của mình là điểm tăng giảm ở mỗi bước của mỗi thời gian Hãy subscribe cho kênh Ghiền Mì Gõ Để không bỏ lỡ những video hấp dẫn</code>                                                                                                                                                   | <code>. Đây là một số thể loại bài toán sử dụng hợp tăng cường Ví dụ ở trên sơ đồ bên đây, chúng ta thấy chơi game thì trạng thái của mình sẽ là vị trí tại các ô chúng ta đang đặt những quân cờ nào rồi action của chúng ta, chúng ta sẽ đi quân cờ nào tiếp theo và phần thưởng cho chúng ta sẽ là cái phản hồi từ cái môi trường đó là cái phần thưởng mà chúng ta đạt được nếu chúng ta đi với cái hành động đó là gì thì đây là cái game cầu vua trong điều khiển robot thì chúng ta sẽ cho biết là cái hành động của các con robot nó sẽ phải làm gì tiếp theo để mà có thể đạt được cái mục tiêu của mình ví dụ như trong cái ví dụ ở đây chúng ta thấy là chúng ta sẽ phải điều khiển các cái hoạt động của cái cánh tay</code> | <code>. một cái hành động tại cái trạng thái đó nó sẽ giúp cho Agent không chỉ nhìn vào những cái phần thưởng ngắn hạn tại vì trong nhiều cái tình huống các cái bài toán nếu như chúng ta chỉ dựa trên cái hành động ngắn hạn thì có thể là kết quả dài hạn của mình nó rất là tệ đặc biệt là trong cái game chơi cờ đúng không ví dụ như đối thủ của mình họ có thể là nhữ cho chúng ta ăn một cái con nào đó nhưng mà sau khi chúng ta ăn xong thì có thể chúng ta sẽ bị chiêu bí do đó thì cái phần thưởng dài hạn sẽ là một cái Kỳ vọng rất là quan trọng để chúng ta cần phải ước lượng và có thể đưa ra những action phù hợp tối ưu Đặc điểm của nó chính là giá trị vài value của trạng thái Giá trị của trạng thái là</code>  | <code>fan tức là chúng ta cho biết hành động của chúng ta là có phanh hay không phanh chiếc xe thì ví dụ như trong game Mario thì chúng ta sẽ có các cái hành động là rời đạt là đi về bên tay trái, đi về tay phải, hoặc là nhảy còn trong cái xe tự lái, ở trong môi trường thực tế thì action của chúng ta sẽ là những cái giá trị liên tục ví dụ như là tốc độ của chúng ta hoặc là lực chúng ta sẽ đạp ga, lực chúng ta sẽ đạp phanh là gì hoặc là các action rời rạt, ví dụ như là quyết định xem là tăng tốc hay là giảm tốc rồi rẽ trái hay là rẽ phải nhưng mà đi kèm với các action rời rạt này thì nó sẽ có các action liên tục ví dụ như là muốn tăng tốc thì tăng tốc bao nhiêu rồi phải đạp ga là bao nhiêu rồi rẽ</code> | <code>lý và với mục tiêu đó là để cân bằng cây xào trên xe đẩy này thì chúng ta sẽ có các trạng thái S trạng thái này nó sẽ cho biết là tại vị trí hiện tại thì cây xào đã tạo một góc theta một góc theta là bao nhiêu so với trục đứng này Mục tiêu là hướng đến để cho theta là 0 để cho cây xào đứng ở giữa Và tốc độ góc và tọa độ xi và vận tốc ngang là trạng thái của cây xào rồi hành động của chúng ta đó là chúng ta sẽ tương tác một cái lực nằm ngang tác động vào cái xe đẩy như thế nào thì đây chính là cái action lưu ý là ở đây chúng ta nhầm đây là action A và cái phần thưởng đó là gì? Cộng 1, nếu tại thời điểm cộng 1, tại mỗi thời điểm cây xào mà thẳng đứng tức là nếu như cây xào đạt được đến trạng</code>  | <code>mà phải chờ 1 khoảng thời gian sau nó mới có thể đưa ra được cái reward thì đây là 2 loại reward khác nhau là immediate hoặc là delay thì đối với cái delay là cái mà có lẽ là xuất hiện phổ biến nhất là vì tại 1 cái action hiện tại thì nhiều khi chúng ta sẽ không thấy được ngay cái reward của mình là gì mà phải chờ sau rất nhiều bước tiếp theo thì chúng ta mới có thể thấy rõ được phần thưởng trả về ví dụ như là reward của mình đó là thắng cả ván cờ thì phải sau rất nhiều bước chúng ta mới thấy được cái reward này thì nếu như chúng ta thắng ván cờ thì rõ ràng cái điểm của mình nó sẽ rất là cao là cộng 100 điểm rồi robot mà va chạm vô một cái chứng ngại vật nào đó thì đó sẽ là bị trừ điểm là</code>  |
-  | <code>Cách sử dụng drop_duplicates trong pandas như thế nào để loại bỏ các bản ghi trùng lặp một cách hiệu quả?</code> | <code>. Rồi drop_duplicates. Tức là cái bảng của mình nó sẽ có tình huống là hai cái dòng dữ liệu có giá trị giống nhau thì nó sẽ loại bỏ đi, nó chỉ chừa lại duy nhất một cái một cái dòng thôi. Rồi ngoài ra thì còn rất nhiều những cái hàm khác, ví dụ như là df.head() tức là lấy ra N dòng đầu tiên. Hoặc là df.tail() là lấy ra N dòng cuối cùng. Rồi các cái thao tác trên cột. Ví dụ như đây là cái hàm, đây là cái phương thức để cho chúng ta có thể lấy ra những cái cột. Ví dụ như trong cái bảng này có rất nhiều cột, nhưng mà bây giờ chúng ta đang muốn lọc ra những cái cột màu xanh như thế này thì chúng ta sẽ điền cái tên cột mà chúng ta muốn lấy dữ liệu, ví dụ cột Width, cột Height và cột Species</code> | <code>những cái tính chất nhất quán của dữ liệu rồi chúng ta có thể à thay đi gọi là loại bỏ những cái dữ liệu bị trùng lắp tức là nếu như dữ liệu của mình trùng lắp quá nhiều thì nó cũng ảnh hưởng đến cái hiệu năng của à cái mô hình học máy và chúng ta sẽ drop duplicate chúng ta sẽ loại bỏ đi những cái dữ liệu à Để trùng r đó rồi thay bỏ loại bỏ những cái cột dữ liệu không cần thiết chúng ta lấy ví dụ như có những cái cột dữ liệu mà chúng ta biết trước là nó sẽ không liên quan đến cái việc mà đưa ra cái dự đoán ờ output cuối cùng Ví dụ như cái cột số thứ tự hoặc là cái cột mã nhân viên thì đây là thường là những cái giá trị ngỗ nhiên nó không có đóng góp nhiều cho cái việc mà huấn luyện nên</code>      | <code>. Ví dụ chúng ta thấy ở nguyên một cái bảng như thế này và df['Length'] lớn hơn 7. Tức là trích ra những cái dòng mà nó thỏa mãn cái điều kiện là cái giá trị của một cái cột nào đó, ví dụ cột này là cột Length, cột chiều dài lớn hơn 7. Thì trong số những cái giá trị trong cái cột này, cái cột Length này thì giá trị nào mà lớn hơn 7 thì nó sẽ lấy ra. Ví dụ như ở đây nó có hai dòng này có hai giá trị này là lớn hơn 7 thì nó sẽ pick ra hai dòng. Thì nó sẽ tạo ra là một cái bảng mới bao gồm là hai cái quan sát với cái trường Length của mình là lớn hơn 7. Rồi drop_duplicates</code>                                                                                                                          | <code>. đây là cái hàm lỗi của một mẫu dữ liệu. Và khi này thì mã giả của mình chúng ta sẽ duyệt qua mọi epoch và với mỗi epoch chúng ta sẽ shuffle data của mình. Tức là data của mình sẽ xáo trộn lên, do đó ở đây không phải là data mà là shuffle data. Sau đó thì, for each example, tức là với mỗi một example, thì ở đây chúng ta sẽ lấy ra đúng một mẫu thôi. Và mẫu này là random. Rồi sau đó chúng ta sẽ xác định cái lỗi và sau đó là tính cái gradient, rồi sau đó cập nhật lại cái tham số. Với mỗi một cái lượt này, thì đó là một cái data của mình. Đây sẽ là một cái example. Mỗi example sẽ là một mẫu dữ liệu</code>                                                                                                 | <code>hay không thì đó chính là chúng ta hiểu rõ về cái dữ liệu của mình những cái câu hỏi mà chúng ta cần phải trả lời Bước tiếp theo đó là cái tiền đề để chúng ta có thể làm sạch dữ liệu về sau tại vì khi chúng ta phân tích dữ liệu thì nó sẽ xác định được những cái vấn đề mà dữ liệu của mình đang còn tồn tại ví dụ thiếu dữ liệu có những cái trường thuộc tính trong dữ liệu nó bị chứa giá trị rỗng hoặc là chứa một cái giá trị là không xác định hoặc là trong cái dữ liệu của mình nó bị trùng lập có những cái phần tử gọi là hai hàng giống y chang nhau thì khi hai hàng giống y chang nhau này thì sẽ gây ra cho mình đó là dữ liệu của mình thừa và nếu như cái tình trạng mà trùng lắp dữ liệu này á mà quá</code> | <code>. Và cái mã giả của mình nó sẽ là mini-batch GD là chúng ta sẽ lặp qua số epoch và với mỗi lần lặp, với mỗi epoch thì chúng ta sẽ shuffle data, chúng ta sẽ random dữ liệu. Thì đây sẽ là shuffle data. Rồi sau đó sau khi chúng ta đã shuffle data xong thì chúng ta sẽ lấy một batch, lấy một batch thì chúng ta sẽ có một cái hàm get_batch. Get_batch này nó sẽ chia cái data của mình ra làm nhiều phần. Ví dụ như mỗi cái phần này nó sẽ là một batch. Chúng ta sẽ duyệt qua hết các cái batch trong cái shuffle data này. Bắt đầu chúng ta sẽ train trên dữ liệu này sau đó chúng ta sẽ train trên dữ liệu tiếp theo, cái batch tiếp theo. Sau đó chúng ta sẽ train trên cái phần tiếp theo</code>                         |
+* Samples (displayed examples translated to English; reported similarity scores and training metrics were originally measured on the Vietnamese CS431 lecture samples):
+  | sentence_0                                                                                                         | sentence_1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | sentence_2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | sentence_3                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | sentence_4                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | sentence_5                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | sentence_6                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+  |:-------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+  | <code>Are there methods to separate two color classes using curves in data space?</code>                           | <code>. So for artificial neural networks, we need an experimental dataset. Specifically here, it is a dataset consisting of two nested circles. With this dataset of two colors, red and blue, that we see here, this is a dataset with non-linear properties. Where do the non-linear properties show up? They show up in the fact that we cannot separate these red and blue sets using only a single straight line. We see that with this line it can only separate a red region from a region that contains both red and blue. Or this line, where we see it divides into two parts</code>                                                                                                          | <code>into 2, this is a new hyperplane in a new space; instead of finding it in the original space we find it in a transformed space. Thus, in situations where data is not linear, or non-linear, our data cannot be completely separated by a single straight line or hyperplane in the original space. Here we have several situations: on the left is Linearly Separable, meaning we can find a hyperplane to split it into 2, while the 2 situations on the right are Non-linearly Separable, where these points are separated by curves like this, or in this situation by a closed curve like this</code>                                                                                             | <code>traditional models previously were only effective on linearly separable data, meaning we could only draw a straight line to split it into two parts. This is a linear boundary separating the yellow, orange, and blue points. However, in practice our data usually has very complex relationships and is often non-linear. For example, image data and text data for recognizing images or classifying text are problems without a linear relationship. In the left figure here we see two sets, blue and orange, and it is impossible to</code>                                                                                                                                                       | <code>. Or this line, where we see it divides into two parts. However, both parts contain both red and blue points. So clearly it cannot be separated by a single straight line. To separate it, we need a curve like this to divide it into two parts. In this non-linear dataset, note that this is only an initial simple dataset and not yet very complex. In more complex problems, the non-linearity and zigzag boundary are much stronger than this. This is just a simple dataset</code>                                                                                                                                                                                                         | <code>here and it touches the blue points, then the distance from the left boundary to the right boundary is called the margin, and the points lying on the left and right boundaries are support vectors. This image illustrates all 3 concepts we talked about above. For the data, we will consider a simple situation first: our data has a linear relationship, or Linear Data, meaning data that can be separated by 1 hyperplane. Looking at this image intuitively, we see it can be divided into 2 parts by 1 straight line. So SVM classification on **linear** data for a dataset of 2 classes, for example here we have 2</code>                                                        | <code>in the left figure here we see two sets, blue and orange, and it is impossible to separate them with a single straight line. For example, if we draw a line like this or a line like that, there is no way to divide it into two parts with a single straight line; we can only have a very complex curve like this that weaves through to separate it into two parts. This is called an example of data classification that is non-linear. Above here is a straight line, so this is linear, and a straight line cannot separate this dataset into</code>                                                                                                                                             |
+  | <code>Which actions in a game can directly affect the score we achieve?</code>                                     | <code>arm down or hold it still, so this is 1 arm joint, and the reward is plus 1 for each moment it stands upright and does not fall. In Atari games, the goal is to complete the game with the highest possible score, our state S is the raw pixel data of the game state, and our actions are the game controls, such as moving left, right, up, or down, and our reward is the score increase or decrease at each time step. Subscribe to the Ghien Mi Go channel so you do not miss interesting videos</code>                                                                                                                                                                                         | <code>. These are several types of problems that use reinforcement learning. For example, in the diagram here we see playing a game: our state is the position of the pieces on each square, our action is which piece we move next, and our reward is the feedback from the environment—what reward we get for taking that action. That is chess. In robot control, we specify what the robot must do next to achieve its goal; for example, in the example here we see we must control the movements of the arm</code>                                                                                                                                                                                    | <code>. an action in that state helps the Agent not only look at short-term rewards, because in many situations and problems, if we only rely on short-term actions, the long-term outcome can be very bad, especially in chess, right? For example, our opponent might bait us into capturing a piece, and after we capture it we might get checkmated. Therefore, long-term reward is a very important expectation that we need to estimate to make optimal actions. Its characteristic is the value of the state. The value of a state is</code>                                                                                                                                                            | <code>whether to brake the car or not. For example, in Mario we have discrete actions: moving left, moving right, or jumping. In a self-driving car in a real environment, our actions are continuous values, such as our speed or how hard we press the gas or brake pedal; or discrete actions, such as deciding whether to accelerate or decelerate, turn left or turn right. Along with these discrete actions come continuous actions, such as how much to accelerate, how much gas to apply, and how much to turn</code>                                                                                                                                                                                  | <code>with the goal of balancing a pole on this cart, we have states S that tell us what angle theta the pole currently makes with the vertical axis. The goal is for theta to be 0 so the pole stands straight up. Angular velocity, horizontal position x, and horizontal velocity are the state of the pole. Our action is the horizontal force applied to the cart—that is action A (note that we misspoke earlier, this is action A). And what is the reward? Plus 1 at each time step that the pole remains upright, meaning if the pole reaches the state</code>                                                                                                                                       | <code>and we have to wait some time before it can give a reward. These are 2 different types of reward: immediate or delayed. Delayed reward is probably the most common because for a current action, we often cannot see the reward immediately and must wait many steps later to clearly see the returned reward. For example, if our reward is winning the entire chess game, it takes many steps to see this reward; if we win the game, our score is clearly very high, plus 100 points. If a robot collides with an obstacle, that results in a negative reward of</code>                                                                                                                          |
+  | <code>How do we use drop_duplicates in pandas to effectively remove duplicate records?</code>                        | <code>. Then drop_duplicates. That means in our table, when two rows of data have the same values, it removes one and leaves only a single row. Besides that, there are many other functions, such as df.head(), which takes the first N rows, or df.tail(), which takes the last N rows. Then operations on columns. For example, this is the function, this is the method for selecting columns. For example, in this table there are many columns, but now we want to filter out the blue columns like this, so we specify the column names we want to retrieve, such as the Width, Height, and Species columns</code>                                                                                   | <code>data consistency properties, then we can remove duplicate data—if our data has too many duplicates, it also affects the performance of the machine learning model, and we use drop_duplicates to remove those duplicate records. Then we remove unnecessary data columns. For example, there are columns we know in advance are not related to making the final output prediction, such as an index column or an employee ID column; these are usually random values and do not contribute much to training, so</code>                                                                                                                                                                                    | <code>. For example, we see a whole table like this and df['Length'] greater than 7. That means extracting the rows that satisfy the condition that the value of some column, for example this Length column, is greater than 7. So among the values in this Length column, any value greater than 7 is retrieved. For example, here there are two rows with values greater than 7, so it picks two rows. It creates a new table containing two observations whose Length field is greater than 7. Then drop_duplicates</code>                                                                                                                                                                                  | <code>. This is the loss function for a single data sample. In this pseudocode, we iterate over every epoch and for each epoch we shuffle our data. That means the data is shuffled, so here it is not data but shuffle data. After that, for each example, we take exactly one sample at random. Then we compute the loss, compute the gradient, and update the parameters. Each pass through this is one data sample. Each example is one data sample</code>                                                                                                                                                                                                                                             | <code>or not, that is understanding our data—the questions we need to answer. The next step is the prerequisite for cleaning data later, because when we analyze the data it identifies problems that still exist in our data: for example, missing data where some attribute fields contain empty or undefined values, or duplicate data where two rows are identical. When two rows are identical, it causes our data to be redundant, and if this duplicate data situation is too</code>                                                                                                                                                                                                                       | <code>. And our pseudocode will be mini-batch GD: we loop over the number of epochs and for each iteration, each epoch, we shuffle the data, randomize the data. So this is shuffle data. Then after we shuffle the data, we take a batch using a get_batch function. This get_batch function splits our data into multiple parts. For example, each of these parts is a batch. We iterate through all batches in this shuffle data. We start by training on this data, then we train on the next data, the next batch. Then we train on the next part</code>                                                                                                                                                   |
 * Loss: [<code>CachedMultipleNegativesRankingLoss</code>](https://sbert.net/docs/package_reference/sentence_transformer/losses.html#cachedmultiplenegativesrankingloss) with these parameters:
   ```json
   {
