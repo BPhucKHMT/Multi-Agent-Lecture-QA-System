@@ -243,7 +243,7 @@ def shared_corpus(monkeypatch, tmp_path):
     monkeypatch.setattr(chat_service, "SHARED_ANSWER_CACHE_ENABLED", True)
     monkeypatch.setenv("PUQ_CHUNKS_DIR", str(tmp_path))
     chunks = tmp_path / "chunks_recursive.json"
-    chunks.write_text('[{"page_content": "Phiên bản A"}]', encoding="utf-8")
+    chunks.write_text('[{"page_content": "Version A"}]', encoding="utf-8")
     monkeypatch.setattr(resource_manager, "_vector_db", SimpleNamespace(get_documents=list))
     monkeypatch.setattr(resource_manager, "_corpus_revision", None)
     _reload_corpus(monkeypatch)
@@ -267,7 +267,7 @@ def test_shared_first_turn_hit_across_users(cache_chat, shared_corpus, monkeypat
     first = request()
     user.id = users[1]
 
-    variant = "rag  LÀ GÌ?"
+    variant = "what  IS RAG?"
     second = request(variant, conversation="other-fixture")
 
     assert second["text"] == first["text"]
@@ -291,7 +291,7 @@ def test_shared_cache_skips_follow_up_reads_and_writes(cache_chat, shared_corpus
 
     assert request()["text"] != first["text"]
     assert len(generated[-1]["messages"]) == 3
-    follow_up = "BM25 hoạt động như thế nào?"
+    follow_up = "How does BM25 work?"
     request(follow_up)
     assert len(redis.answers.keys()) == 2
     request(follow_up, conversation="new")
@@ -301,7 +301,7 @@ def test_shared_cache_skips_follow_up_reads_and_writes(cache_chat, shared_corpus
 @pytest.mark.parametrize("route", ["quiz", "math", "coding", "direct", "tutor"])
 def test_shared_cache_skips_ineligible_answers(cache_chat, shared_corpus, route, monkeypatch):
     request, _, redis, user, users, generated = cache_chat
-    # Kiểm tra cả trường hợp route khác trả về response giống RAG.
+    # Also verify that non-tutor routes returning a RAG-like response are skipped.
     monkeypatch.setattr(chat_service.workflow, "route", route)
     if route == "tutor":
         monkeypatch.setitem(chat_service.workflow.response, "confidence", ["zero"])
@@ -319,7 +319,7 @@ def test_shared_cache_misses_after_corpus_publication(cache_chat, shared_corpus,
     first = request()
     user.id = users[1]
     assert request(conversation="before-update")["text"] == first["text"]
-    _publish(shared_corpus, '[{"page_content": "Phiên bản B"}]')
+    _publish(shared_corpus, '[{"page_content": "Version B"}]')
     _reload_corpus(monkeypatch)
 
     assert request(conversation="after-update")["text"] != first["text"]
@@ -328,7 +328,7 @@ def test_shared_cache_misses_after_corpus_publication(cache_chat, shared_corpus,
 
 def test_shared_cache_keys_by_loaded_corpus_not_disk(cache_chat, shared_corpus, monkeypatch):
     request, _, _, user, users, generated = cache_chat
-    _publish(shared_corpus, '[{"page_content": "Phiên bản B"}]')
+    _publish(shared_corpus, '[{"page_content": "Version B"}]')
     stale = request()
     _reload_corpus(monkeypatch)
     user.id = users[1]

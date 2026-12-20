@@ -1,4 +1,4 @@
-"""Cache Redis dùng chung cho câu trả lời từ cùng phiên bản bài giảng."""
+"""Shared Redis cache for answers grounded in the same lecture corpus revision."""
 
 import hashlib
 import json

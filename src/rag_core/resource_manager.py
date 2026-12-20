@@ -130,7 +130,7 @@ def _read_corpus_revision():
 
     revision = []
     try:
-        # Pipeline thay tệp chunks đã xuất bản bằng thao tác nguyên tử.
+        # The pipeline replaces published chunk files atomically.
         with os.scandir(get_path("chunks_dir")) as entries:
             for entry in entries:
                 name = entry.name

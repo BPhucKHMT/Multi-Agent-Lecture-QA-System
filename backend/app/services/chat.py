@@ -583,7 +583,7 @@ async def _generate_chat_stream(
     cached_resp = None
     query_vector = None
     shared_key = None
-    # Khi tắt tải lịch sử, một tin nhắn trong workflow không đủ để xác định lượt đầu.
+    # When history loading is disabled, a single message in the workflow cannot prove this is a first turn.
     if (
         SHARED_ANSWER_CACHE_ENABLED and redis_client
         and MAX_HISTORY_MESSAGES > 0 and len(langchain_messages) == 1
@@ -597,7 +597,7 @@ async def _generate_chat_stream(
                 shared_response["metadata"] = {"cache_hit": True, "cache_hit_type": "shared_exact"}
                 cached_resp = shared_response
         except Exception as error:
-            logger.warning("Không thể đọc cache câu trả lời dùng chung (%s)", type(error).__name__)
+            logger.warning("Failed to read shared answer cache (%s)", type(error).__name__)
 
     with _request_stage(trace_client, "semantic_cache_get"):
         if cached_resp is None and SEMANTIC_CACHE_ENABLED and redis_client:
@@ -735,7 +735,7 @@ async def _generate_chat_stream(
             with _request_stage(trace_client, "shared_answer_cache_set"):
                 await asyncio.to_thread(set_shared_answer, redis_client, shared_key, response)
         except Exception as error:
-            logger.warning("Không thể ghi cache câu trả lời dùng chung (%s)", type(error).__name__)
+            logger.warning("Failed to write shared answer cache (%s)", type(error).__name__)
 
     if cache_provider and cache_scope and query_vector is not None and saved:
         try:
