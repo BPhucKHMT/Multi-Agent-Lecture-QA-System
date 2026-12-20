@@ -43,7 +43,8 @@ backend/
 │   │   └── cache/
 │   │       ├── __init__.py
 │   │       ├── README.md
-│   │       └── semantic.py   # Semantic cache logic (Redis)
+│   │       ├── semantic.py   # Semantic cache logic (Redis)
+│   │       └── shared_answer.py  # Shared first-turn answer cache (Redis)
 │   ├── db/
 │   │   ├── __init__.py
 │   │   ├── README.md
@@ -133,7 +134,10 @@ conversation.
 `404` if the current user does not own that conversation. Questions and answers
 from a deleted conversation may remain in the account's private Redis semantic
 cache until the cache entries expire under the configured TTL (default 24 hours).
-Other users cannot access these cache entries.
+Other users cannot access these cache entries. First-turn answers may still
+remain in the [shared answer cache](app/core/cache/README.md#shared-answer-cache)
+and be returned to other users asking the same question; this cache stores
+neither the question nor the user identity.
 
 ### Local SSE Chat Load Benchmark
 

@@ -16,7 +16,8 @@
 
 ```txt
 cache/
-└── semantic.py   # Exact hash + vector search + guard/filter
+├── semantic.py       # Exact hash + vector search + guard/filter
+└── shared_answer.py  # Shared first-turn cache keyed by corpus revision
 ```
 
 ---
@@ -36,6 +37,19 @@ for exact fields.
 
 Exact lookup reads the same hash indexed for KNN. Both share the
 `SEMANTIC_CACHE_TTL_SECONDS` expiry, measured from the most recent write.
+
+---
+
+## Shared Answer Cache
+
+`SHARED_ANSWER_CACHE_ENABLED` (default `false`; Docker Compose sets `true`) lets
+all users share answers for first-turn, history-free questions. The key
+`shared_answer:v1:{sha256([revision, normalized_question])}` has a 24-hour TTL.
+`revision` is taken from the chunk files loaded by the API process when building
+the retriever, so if files change on disk before the API reloads, no answer is
+written under the new revision. Only tutor RAG answers with lecture sources that
+pass the quality filter are written. This cache is checked before the semantic
+cache; see [the implementation](shared_answer.py).
 
 ---
 
