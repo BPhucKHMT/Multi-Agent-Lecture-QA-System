@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -11,8 +11,6 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
 import { buildCitationItems, buildCitationItemsFromContext } from '../../lib/utils/citation';
-import { normalizeSourceUrl } from '../../lib/utils/sourceUrl';
-import { stripDirectionalOverrides } from '../../lib/utils/visibleText';
 import type { RagResponse } from '../../types/rag';
 
 type MarkdownRendererProps = {
@@ -190,17 +188,6 @@ function preserveOpenMath(this: Processor) {
   };
 }
 
-const InLink = createContext(false);
-
-// Never load an image named by an answer: the request alone can send data to its host.
-function ImageLink({ src = '', alt }: { src?: string; alt?: string }) {
-  const inLink = useContext(InLink);
-  const label = stripDirectionalOverrides(alt || 'Image');
-  const url = normalizeSourceUrl(src.startsWith('//') ? `https:${src}` : src);
-  if (!url || inLink) return <>{label}</>;
-  return <a href={url} target="_blank" rel="noreferrer">{label} ({new URL(url).host})</a>;
-}
-
 const markdownComponents: Components = {
   pre({ node, children, ...props }) {
     const code = node?.children[0];
@@ -214,11 +201,10 @@ const markdownComponents: Components = {
     return <pre {...props}>{children}</pre>;
   },
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer">
-      <InLink.Provider value>{children}</InLink.Provider>
-    </a>
+    <a href={href} target="_blank" rel="noreferrer">{children}</a>
   ),
-  img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
+  // Never load an image named by an answer: the request alone can send data to its host.
+  img: ({ alt }) => <>{alt || 'Image'}</>,
 };
 
 export default memo(function MarkdownRenderer({
