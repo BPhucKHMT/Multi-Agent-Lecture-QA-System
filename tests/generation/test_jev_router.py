@@ -199,6 +199,7 @@ def test_tutor_route_maps_query_expansion_in_same_jev_request(
             "query": "what is a decision tree",
             "expand_query": expected,
         },
+        "effort": "single",
     }
     assert len(requests) == 1
     payload = json.loads(requests[0].content)
@@ -234,6 +235,7 @@ def test_tutor_route_defaults_to_expand_for_missing_or_invalid_decisions(
     assert decision == {
         "name": "AskTutor",
         "args": {"query": "what is CNN", "expand_query": True},
+        "effort": "single",
     }
     assert len(requests) == 1
 
@@ -268,6 +270,7 @@ def test_experiential_systemone_maps_quiz_answers_and_noul_flags(monkeypatch):
             "difficulty": "hard",
             "language": "en",
         },
+        "effort": "single",
     }
     request = requests[0]
     assert str(request.url) == "https://api.experientiallabs.ai/v1/systemone"
@@ -280,6 +283,7 @@ def test_experiential_systemone_maps_quiz_answers_and_noul_flags(monkeypatch):
     }
     assert set(payload["questions"]) == {
         "route",
+        "effort",
         "query_expansion",
         "num_questions",
         "difficulty",
@@ -389,7 +393,35 @@ def test_non_quiz_route_keeps_only_original_query(monkeypatch):
     assert decision == {
         "name": "MathSolver",
         "args": {"query": "Compute derivative of x^2"},
+        "effort": "single",
     }
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (_choice("team"), "team"),
+        (_choice("single"), "single"),
+        (_choice("unknown"), "single"),
+        ({"choice": ["team"]}, "single"),
+        ("team", "single"),
+        (None, "single"),
+    ],
+)
+def test_effort_is_read_in_the_same_request_and_defaults_to_single(monkeypatch, answer, expected):
+    answers = {"route": _choice("AskTutor")}
+    if answer is not None:
+        answers["effort"] = answer
+    requests, _ = _mock_experiential(monkeypatch, {"answers": answers})
+
+    decision = asyncio.run(jev_router.route_with_jev(
+        "Explain attention, then derive the scaling factor", [], {"AskTutor": "Lectures"},
+    ))
+
+    assert decision["effort"] == expected
+    assert len(requests) == 1
+    question = json.loads(requests[0].content)["questions"]["effort"]
+    assert set(question["criteria"]) == {"single", "team"}
 
 
 def test_rejects_route_outside_allowlist(monkeypatch):

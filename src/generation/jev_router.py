@@ -57,6 +57,16 @@ QUERY_EXPANSION_CHOICES = {
         "too broad, or needs synonyms/variants to improve recall."
     ),
 }
+EFFORT_CHOICES = {
+    "single": (
+        "One skill is enough: one concept, one calculation, one piece of code, one quiz, or small talk. "
+        "Choose this when unsure."
+    ),
+    "team": (
+        "The request clearly needs two or more of: lecture explanation, mathematical derivation, code, quiz; "
+        "or it compares or connects several lecture topics."
+    ),
+}
 QUIZ_COUNT_CHOICES = {
     "unspecified": "No question count specified.",
     "other": "Requests a question count outside 1–20; preserve the exact number from the original request.",
@@ -201,6 +211,11 @@ async def route_with_jev(
             ),
             "criteria": QUERY_EXPANSION_CHOICES,
         },
+        "effort": {
+            "type": "choice",
+            "instructions": "Decide whether one agent can answer the whole request or several must work together.",
+            "criteria": EFFORT_CHOICES,
+        },
         "num_questions": {
             "type": "choice",
             "instructions": (
@@ -289,6 +304,8 @@ async def route_with_jev(
             expansion = answers.get("query_expansion")
             choice = expansion.get("choice") if isinstance(expansion, dict) else None
             args["expand_query"] = choice != "skip"
+        effort = answers.get("effort")
+        needs_team = isinstance(effort, dict) and effort.get("choice") == "team"
         outcome = "success"
     except httpx.HTTPStatusError as error:
         outcome = "http_429" if error.response.status_code == 429 else "http_other"
@@ -305,4 +322,4 @@ async def route_with_jev(
     finally:
         if started is not None:
             _record_jev_metrics(outcome, perf_counter() - started)
-    return {"name": route, "args": args}
+    return {"name": route, "args": args, "effort": "team" if needs_team else "single"}
