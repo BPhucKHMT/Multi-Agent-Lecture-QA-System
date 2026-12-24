@@ -446,6 +446,8 @@ def is_cache_lookup_allowed(query: str) -> CacheDecision:
 def is_response_cacheable(prompt: str, response: dict[str, Any]) -> bool:
     if not is_cache_lookup_allowed(prompt).allowed:
         return False
+    if response.get("incomplete"):
+        return False
     text = response.get("text") or ""
     response_type = response.get("type") or "rag"
     if response_type == "error" or response_type not in {"rag", "direct", "tutor"}:
