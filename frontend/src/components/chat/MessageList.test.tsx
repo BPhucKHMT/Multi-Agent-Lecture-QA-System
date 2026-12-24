@@ -49,6 +49,30 @@ describe("assistant Markdown", () => {
   });
 });
 
+describe("combined answer", () => {
+  const response = {
+    type: "rag" as const,
+    text: "Attention weighs tokens [0].",
+    video_url: ["https://youtu.be/a"], title: ["Attention"], filename: ["a.txt"],
+    start_timestamp: ["00:00:01"], end_timestamp: ["00:01:00"], confidence: ["medium" as const],
+  };
+  const quizzes = [{ question: "What scales the scores?", options: ["d_k", "n"], correct_answer: "d_k" }];
+  const render = (extra: object) => renderToStaticMarkup(<MessageList messages={[{
+    id: "team", role: "assistant", content: response.text, response: { ...response, ...extra },
+  }]} />);
+
+  it("shows the quiz under the Markdown answer", () => {
+    const html = render({ quizzes });
+
+    expect(html.indexOf("Attention weighs tokens")).toBeGreaterThan(-1);
+    expect(html.indexOf("What scales the scores?")).toBeGreaterThan(html.indexOf("Attention weighs tokens"));
+  });
+
+  it("shows no quiz for an ordinary lecture answer", () => {
+    expect(render({})).not.toContain("What scales the scores?");
+  });
+});
+
 describe("study notes action", () => {
   const response = {
     type: "direct" as const,
