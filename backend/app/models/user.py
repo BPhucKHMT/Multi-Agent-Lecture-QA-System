@@ -112,7 +112,6 @@ class AnswerFeedback(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chat_history.id", ondelete="CASCADE"), index=True, nullable=False)
     rating: Mapped[str] = mapped_column(String(10), nullable=False)  # 'up' | 'down'
-    reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
 

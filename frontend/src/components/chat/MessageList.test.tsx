@@ -80,7 +80,7 @@ describe("study notes action", () => {
   });
 
   it("shows feedback controls only on completed answers with a server message id", () => {
-    const noopSave = async () => ({ rating: "up" as const });
+    const noopSave = async () => {};
     const noopRemove = async () => {};
     const html = renderToStaticMarkup(
       <MessageList

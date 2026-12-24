@@ -120,26 +120,10 @@ class VideoSummaryResponse(BaseModel):
 
 class AnswerFeedbackRequest(BaseModel):
     rating: Literal["up", "down"]
-    reason: Optional[str] = Field(default=None, max_length=500)
-
-    @field_validator("reason")
-    @classmethod
-    def normalize_reason(cls, v: Optional[str]) -> Optional[str]:
-        if v is None:
-            return None
-        stripped = v.strip()
-        return stripped or None
-
-    @model_validator(mode="after")
-    def clear_reason_for_up(self) -> "AnswerFeedbackRequest":
-        if self.rating == "up":
-            self.reason = None
-        return self
 
 
 class AnswerFeedbackResponse(BaseModel):
     rating: Literal["up", "down"]
-    reason: Optional[str] = None
     updated_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}

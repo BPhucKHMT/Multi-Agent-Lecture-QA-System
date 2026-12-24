@@ -6,14 +6,14 @@ import QuizComponent from "./QuizComponent";
 import MathComponent from "./MathComponent";
 import { downloadStudyNotes } from "../../lib/utils/studyNotes";
 import { hasVisibleText } from "../../lib/utils/visibleText";
-import type { AnswerFeedback, AnswerFeedbackRating } from "../../types/api";
+import type { AnswerFeedbackRating } from "../../types/api";
 import type { ConversationMessage } from "../../store/conversationStore";
 
 type MessageListProps = {
   messages: ConversationMessage[];
   isLoading?: boolean;
   streamingStatus?: string | null;
-  onFeedbackSave?: (messageId: string, rating: AnswerFeedbackRating, reason?: string | null) => Promise<AnswerFeedback>;
+  onFeedbackSave?: (messageId: string, rating: AnswerFeedbackRating) => Promise<void>;
   onFeedbackRemove?: (messageId: string) => Promise<void>;
 };
 

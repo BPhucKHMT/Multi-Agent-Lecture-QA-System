@@ -22,7 +22,6 @@ def upgrade():
                     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     message_id uuid NOT NULL REFERENCES chat_history(id) ON DELETE CASCADE,
                     rating varchar(10) NOT NULL CHECK (rating IN ('up', 'down')),
-                    reason varchar(500),
                     created_at timestamptz NOT NULL DEFAULT now(),
                     updated_at timestamptz NOT NULL DEFAULT now(),
                     CONSTRAINT uq_answer_feedback_user_message UNIQUE (user_id, message_id)

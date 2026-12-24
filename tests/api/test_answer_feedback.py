@@ -40,6 +40,9 @@ class _FakeLangfuseClient:
         self.fail_delete = fail_delete
         self.created_scores = []
         self.deleted_score_ids = []
+        self.queued_scores = []
+        self.scores = {}
+        self.on_flush = None
         self.api = SimpleNamespace(
             legacy=SimpleNamespace(score_v1=SimpleNamespace(delete=self._delete_score))
         )
@@ -55,11 +58,24 @@ class _FakeLangfuseClient:
         if self.fail_create:
             raise RuntimeError("langfuse create failure")
         self.created_scores.append(kwargs)
+        self.queued_scores.append(kwargs)
+
+    def flush(self):
+        on_flush, self.on_flush = self.on_flush, None
+        if on_flush is not None:
+            on_flush()
+        for score in self.queued_scores:
+            self.scores[score["score_id"]] = score
+        self.queued_scores = []
 
     def _delete_score(self, *, score_id):
         if self.fail_delete is not None:
             raise self.fail_delete
         self.deleted_score_ids.append(score_id)
+        if self.scores.pop(score_id, None) is None:
+            error = RuntimeError("not found")
+            error.status_code = 404
+            raise error
 
 
 class _DirectWorkflow:
@@ -110,6 +126,7 @@ def feedback_api(monkeypatch, tmp_path, chat_body_without_quota):
     })
     monkeypatch.setattr(service, "get_langfuse_client", lambda: None)
     monkeypatch.setattr(observability, "get_langfuse_client", lambda: None)
+    monkeypatch.setattr(service, "SessionLocal", lambda: Session(engine))
     monkeypatch.setattr(service, "SEMANTIC_CACHE_ENABLED", False)
     monkeypatch.setattr(service, "SHARED_ANSWER_CACHE_ENABLED", False)
     with TestClient(app) as client:
@@ -165,25 +182,13 @@ def test_feedback_create_change_remove_and_history_contract(feedback_api, monkey
     assert metadata_event["type"] == "metadata"
     message_id = metadata_event["message_id"]
     assert uuid.UUID(message_id)
-    assert metadata_event["feedback"] is None
+    assert "feedback" not in metadata_event
 
-    # Save thumbs up (reason ignored/cleared for up).
-    res = client.put(
-        f"/chat/messages/{message_id}/feedback",
-        json={"rating": "up", "reason": "should not be kept"},
-    )
-    assert res.status_code == 200
-    assert res.json()["rating"] == "up"
-    assert res.json()["reason"] is None
-
-    # Change to thumbs down with optional reason.
-    res = client.put(
-        f"/chat/messages/{message_id}/feedback",
-        json={"rating": "down", "reason": "  Missing complexity analysis  "},
-    )
-    assert res.status_code == 200
-    assert res.json()["rating"] == "down"
-    assert res.json()["reason"] == "Missing complexity analysis"
+    for rating in ("up", "down"):
+        res = client.put(f"/chat/messages/{message_id}/feedback", json={"rating": rating})
+        assert res.status_code == 200
+        assert set(res.json()) == {"rating", "updated_at"}
+        assert res.json()["rating"] == rating
 
     # History reflects saved feedback; older messages without feedback return null.
     older_id = _insert_answer(
@@ -192,26 +197,14 @@ def test_feedback_create_change_remove_and_history_contract(feedback_api, monkey
     history = client.get("/chat/history", params={"session_id": "conv-1"}).json()
     by_id = {row["id"]: row for row in history}
     assert by_id[message_id]["feedback"]["rating"] == "down"
-    assert by_id[message_id]["feedback"]["reason"] == "Missing complexity analysis"
     assert by_id[str(older_id)]["feedback"] is None
 
-    # Replay returns same message_id and current feedback.
+    # Replay returns same message_id; saved ratings come only from history.
     replay = _sse_events(client.post("/chat/stream", json=payload))[-2]
     assert replay["message_id"] == message_id
-    assert replay["feedback"]["rating"] == "down"
+    assert "feedback" not in replay
 
-    # Switch back to up clears reason.
-    res = client.put(f"/chat/messages/{message_id}/feedback", json={"rating": "up"})
-    assert res.status_code == 200
-    assert res.json()["rating"] == "up"
-    assert res.json()["reason"] is None
-
-    # Invalid rating / overly long reason rejected.
     assert client.put(f"/chat/messages/{message_id}/feedback", json={"rating": "meh"}).status_code == 422
-    assert client.put(
-        f"/chat/messages/{message_id}/feedback",
-        json={"rating": "down", "reason": "x" * 501},
-    ).status_code == 422
 
     # Remove rating (idempotent 204).
     assert client.delete(f"/chat/messages/{message_id}/feedback").status_code == 204
@@ -243,8 +236,8 @@ def test_feedback_cascades_on_conversation_and_user_delete(feedback_api):
         assert db.get(User, other_user_id) is not None
 
 
-def test_langfuse_score_sync_privacy_and_cached_turn_trace(feedback_api, monkeypatch, jwt_secret):
-    client, engine, user_id, _, _ = feedback_api
+def test_langfuse_score_sync_and_cached_turn_trace(feedback_api, monkeypatch, jwt_secret):
+    client, engine, _, _, _ = feedback_api
     trace_1 = "a" * 32
     trace_2 = "b" * 32
     fake_langfuse = _FakeLangfuseClient(trace_ids=[trace_1, trace_2])
@@ -285,19 +278,17 @@ def test_langfuse_score_sync_privacy_and_cached_turn_trace(feedback_api, monkeyp
         assert row_1.trace_id == trace_1
         assert row_2.trace_id == trace_2
 
-    # Rate cached turn 1 up, then change to down with private reason.
+    # Rate cached turn 1 up, then change to down.
     assert client.put(f"/chat/messages/{msg_1}/feedback", json={"rating": "up"}).status_code == 200
-    assert client.put(
-        f"/chat/messages/{msg_1}/feedback",
-        json={"rating": "down", "reason": "private-reason-canary"},
-    ).status_code == 200
+    assert client.put(f"/chat/messages/{msg_1}/feedback", json={"rating": "down"}).status_code == 200
     # Rate cached turn 2 up on trace_2.
     assert client.put(f"/chat/messages/{msg_2}/feedback", json={"rating": "up"}).status_code == 200
 
     assert len(fake_langfuse.created_scores) == 3
     score_1_up, score_1_down, score_2_up = fake_langfuse.created_scores
-    expected_id_1 = observability.feedback_score_id(str(user_id), msg_1)
-    expected_id_2 = observability.feedback_score_id(str(user_id), msg_2)
+    expected_id_1 = score_1_up["score_id"]
+    expected_id_2 = score_2_up["score_id"]
+    assert expected_id_1 != expected_id_2
 
     assert score_1_up == {
         "name": "user_feedback",
@@ -314,13 +305,62 @@ def test_langfuse_score_sync_privacy_and_cached_turn_trace(feedback_api, monkeyp
         "data_type": "BOOLEAN",
     }
     assert score_2_up["trace_id"] == trace_2
-    assert score_2_up["score_id"] == expected_id_2
-    assert "private-reason-canary" not in repr(fake_langfuse.created_scores)
 
     # Removing rating deletes the matching Langfuse score once.
     assert client.delete(f"/chat/messages/{msg_1}/feedback").status_code == 204
     assert client.delete(f"/chat/messages/{msg_1}/feedback").status_code == 204
     assert fake_langfuse.deleted_score_ids == [expected_id_1]
+    assert set(fake_langfuse.scores) == {expected_id_2}
+
+
+@pytest.mark.parametrize("actions, expected", [
+    (("up", None), []),
+    (("up", "down"), [0]),
+    (("up", None, "down"), [0]),
+])
+@pytest.mark.parametrize("overlapping", [False, True])
+def test_langfuse_score_matches_last_saved_rating(feedback_api, monkeypatch, actions, expected, overlapping):
+    client, engine, user_id, _, _ = feedback_api
+    fake_langfuse = _FakeLangfuseClient()
+    monkeypatch.setattr(observability, "get_langfuse_client", lambda: fake_langfuse)
+    message_id = _insert_answer(
+        engine, user_id, metadata_json={"type": "direct", "text": "Traced"}, trace_id="d" * 32
+    )
+
+    def act(rating):
+        url = f"/chat/messages/{message_id}/feedback"
+        response = client.delete(url) if rating is None else client.put(url, json={"rating": rating})
+        assert response.status_code in (200, 204)
+
+    def later_actions():
+        for rating in actions[1:]:
+            act(rating)
+
+    if overlapping:
+        fake_langfuse.on_flush = later_actions
+    act(actions[0])
+    if not overlapping:
+        later_actions()
+
+    assert [score["value"] for score in fake_langfuse.scores.values()] == expected
+
+
+def test_delayed_delete_cannot_remove_a_newer_rating(feedback_api, monkeypatch):
+    client, engine, user_id, _, _ = feedback_api
+    fake_langfuse = _FakeLangfuseClient()
+    monkeypatch.setattr(observability, "get_langfuse_client", lambda: fake_langfuse)
+    message_id = _insert_answer(
+        engine, user_id, metadata_json={"type": "direct", "text": "Traced"}, trace_id="e" * 32
+    )
+    url = f"/chat/messages/{message_id}/feedback"
+
+    assert client.put(url, json={"rating": "up"}).status_code == 200
+    assert client.delete(url).status_code == 204
+    assert client.put(url, json={"rating": "down"}).status_code == 200
+    for score_id in fake_langfuse.deleted_score_ids:
+        fake_langfuse.scores.pop(score_id, None)
+
+    assert [score["value"] for score in fake_langfuse.scores.values()] == [0]
 
 
 def test_langfuse_failures_and_missing_trace_never_fail_student_actions(feedback_api, monkeypatch):

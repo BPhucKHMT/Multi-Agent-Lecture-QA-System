@@ -53,7 +53,7 @@ type ConversationStoreValue = {
   switchSession: (sessionId: string) => Promise<void>;
   deletingSessionId: string | null;
   deleteConversation: (sessionId: string) => Promise<boolean>;
-  submitFeedback: (messageId: string, rating: AnswerFeedbackRating, reason?: string | null) => Promise<AnswerFeedback>;
+  submitFeedback: (messageId: string, rating: AnswerFeedbackRating) => Promise<void>;
   removeFeedback: (messageId: string) => Promise<void>;
   refreshSessions: () => Promise<ChatSession[] | undefined>;
   login: (accessToken: string, refreshToken: string) => Promise<void>;
@@ -328,7 +328,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
           (token) => {
             if (requestToken === requestTokenRef.current) buffer.append(token);
           },
-          (metadata, serverConvId, meta) => {
+          (metadata, serverConvId, messageId) => {
             if (requestToken !== requestTokenRef.current) return;
             // Metadata contains the full answer, including any text not yet displayed.
             buffer.cancel();
@@ -338,8 +338,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
             setMessages((previous) =>
               withAssistantContent(previous, assistantMessageId, (message) => ({
                 ...message,
-                messageId: meta?.messageId ?? message.messageId,
-                feedback: meta?.feedback ?? null,
+                messageId,
                 isStreaming: false,
                 response: metadata,
                 content: metadata.text,
@@ -422,15 +421,13 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   const submitFeedback = useCallback(async (
     messageId: string,
     rating: AnswerFeedbackRating,
-    reason?: string | null,
   ) => {
-    const saved = await saveAnswerFeedback(messageId, rating, reason);
+    const saved = await saveAnswerFeedback(messageId, rating);
     setMessages((previous) =>
       previous.map((message) =>
         message.messageId === messageId ? { ...message, feedback: saved } : message
       ),
     );
-    return saved;
   }, []);
 
   const removeFeedback = useCallback(async (messageId: string) => {

@@ -16,7 +16,6 @@ from backend.app.db.redis import get_redis_binary
 from backend.app.deps import get_current_user, limit_chat_rate
 from backend.app.models.user import User
 from backend.app.services import chat as chat_service
-from src.shared.observability import delete_feedback_score, submit_feedback_score
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -77,7 +76,6 @@ def set_message_feedback(
         current_user.id,
         message_id,
         rating=body.rating,
-        reason=body.reason,
     )
     if result is None:
         raise HTTPException(
@@ -85,13 +83,7 @@ def set_message_feedback(
         )
     feedback, trace_id = result
     if trace_id:
-        background_tasks.add_task(
-            submit_feedback_score,
-            trace_id=trace_id,
-            user_id=str(current_user.id),
-            message_id=str(message_id),
-            rating=feedback.rating,
-        )
+        background_tasks.add_task(chat_service.sync_answer_feedback, feedback.id, trace_id)
     return feedback
 
 
@@ -103,19 +95,15 @@ def remove_message_feedback(
     db: Session = Depends(get_db),
 ) -> Response:
     """Remove feedback for one of the current user's completed answers."""
-    answer_exists, feedback_deleted, trace_id = chat_service.delete_answer_feedback(
+    answer_exists, feedback_id, trace_id = chat_service.delete_answer_feedback(
         db, current_user.id, message_id
     )
     if not answer_exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Answer not found."
         )
-    if feedback_deleted and trace_id:
-        background_tasks.add_task(
-            delete_feedback_score,
-            user_id=str(current_user.id),
-            message_id=str(message_id),
-        )
+    if feedback_id and trace_id:
+        background_tasks.add_task(chat_service.sync_answer_feedback, feedback_id, trace_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
