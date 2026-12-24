@@ -11,10 +11,20 @@ type ChatStreamTokenEvent = {
   content: string;
 };
 
+export type AnswerFeedbackRating = "up" | "down";
+
+export type AnswerFeedback = {
+  rating: AnswerFeedbackRating;
+  reason?: string | null;
+  updated_at?: string | null;
+};
+
 type ChatStreamMetadataEvent = {
   type: "metadata";
   conversation_id: string;
   response: Partial<RagResponse>;
+  message_id?: string;
+  feedback?: AnswerFeedback | null;
 };
 
 type ChatStreamContextEvent = {

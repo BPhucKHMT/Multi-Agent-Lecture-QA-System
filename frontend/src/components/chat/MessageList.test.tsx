@@ -78,4 +78,24 @@ describe("study notes action", () => {
 
     expect(html).not.toContain("Download notes");
   });
+
+  it("shows feedback controls only on completed answers with a server message id", () => {
+    const noopSave = async () => ({ rating: "up" as const });
+    const noopRemove = async () => {};
+    const html = renderToStaticMarkup(
+      <MessageList
+        messages={[
+          { ...answer, messageId: "msg-1" },
+          { ...answer, id: "no-id" },
+          { ...answer, id: "stream", messageId: "msg-2", isStreaming: true },
+          { ...answer, id: "err", messageId: "msg-3", response: { ...response, type: "error" as const } },
+        ]}
+        onFeedbackSave={noopSave}
+        onFeedbackRemove={noopRemove}
+      />,
+    );
+
+    expect(html.match(/aria-label="Helpful"/g)).toHaveLength(1);
+    expect(html.match(/aria-label="Not helpful"/g)).toHaveLength(1);
+  });
 });

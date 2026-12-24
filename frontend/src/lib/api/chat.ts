@@ -1,7 +1,7 @@
 import { ApiRequestError, apiClient, authenticatedFetch } from "./client";
 import { normalizeSourceUrl } from "../utils/sourceUrl";
 import { hasVisibleText, stripDirectionalOverrides } from "../utils/visibleText";
-import type { ChatRequest, ChatStreamEvent } from "../../types/api";
+import type { AnswerFeedback, AnswerFeedbackRating, ChatRequest, ChatStreamEvent } from "../../types/api";
 import type { MathData, QuizQuestion, RagConfidence, RagResponse, RagResponseType } from "../../types/rag";
 
 const VALID_TYPES: RagResponseType[] = ["rag", "direct", "quiz", "math", "coding", "error"];
@@ -108,10 +108,25 @@ function finalChatResponse(value: unknown): RagResponse | undefined {
   return response;
 }
 
+export function normalizeAnswerFeedback(value: unknown): AnswerFeedback | null {
+  if (!isRecord(value)) return null;
+  if (value.rating !== "up" && value.rating !== "down") return null;
+  return {
+    rating: value.rating,
+    reason: typeof value.reason === "string" && value.reason.trim() ? value.reason : null,
+    updated_at: typeof value.updated_at === "string" ? value.updated_at : null,
+  };
+}
+
+export type ChatStreamMetadataMeta = {
+  messageId?: string;
+  feedback?: AnswerFeedback | null;
+};
+
 export async function streamChat(
   payload: ChatRequest,
   onToken: (token: string) => void,
-  onMetadata: (metadata: RagResponse, conversationId: string) => void,
+  onMetadata: (metadata: RagResponse, conversationId: string, meta?: ChatStreamMetadataMeta) => void,
   onContext: (docs: any[]) => void,
   onStatus: (status: string) => void,
   onError: (error: Error) => void,
@@ -136,7 +151,7 @@ export async function streamChat(
 
     const decoder = new TextDecoder();
     let buffer = "";
-    let final: { response: RagResponse; conversationId: string } | undefined;
+    let final: { response: RagResponse; conversationId: string; meta?: ChatStreamMetadataMeta } | undefined;
     const cancelReader = () => { void reader.cancel().catch(() => {}); };
     signal?.addEventListener("abort", cancelReader, { once: true });
 
@@ -160,7 +175,11 @@ export async function streamChat(
           if (!data) continue;
 
           if (data === "[DONE]" && final) {
-            onMetadata(final.response, final.conversationId);
+            if (final.meta !== undefined) {
+              onMetadata(final.response, final.conversationId, final.meta);
+            } else {
+              onMetadata(final.response, final.conversationId);
+            }
             return;
           }
           if (data === "[DONE]") {
@@ -176,7 +195,14 @@ export async function streamChat(
             if (final || typeof event.conversation_id !== "string" || !event.conversation_id || !result) {
               throw new Error("Invalid chat response. Please try again.");
             }
-            final = { response: result, conversationId: event.conversation_id };
+            const hasMeta = event.message_id !== undefined || event.feedback !== undefined;
+            const meta: ChatStreamMetadataMeta | undefined = hasMeta
+              ? {
+                messageId: typeof event.message_id === "string" && event.message_id ? event.message_id : undefined,
+                feedback: normalizeAnswerFeedback(event.feedback),
+              }
+              : undefined;
+            final = { response: result, conversationId: event.conversation_id, meta };
           } else if (event.type === "token") {
             onToken(event.content);
           } else if (event.type === "context") {
@@ -207,6 +233,25 @@ export async function fetchChatHistory(sessionId: string): Promise<any[]> {
 
 export async function fetchChatSessions(): Promise<any[]> {
   return apiClient.get<any[]>("/api/v1/chat/sessions");
+}
+
+export async function saveAnswerFeedback(
+  messageId: string,
+  rating: AnswerFeedbackRating,
+  reason?: string | null,
+): Promise<AnswerFeedback> {
+  const payload = rating === "down" && reason && reason.trim()
+    ? { rating, reason: reason.trim() }
+    : { rating };
+  const result = await apiClient.put<AnswerFeedback>(
+    `/api/v1/chat/messages/${encodeURIComponent(messageId)}/feedback`,
+    payload,
+  );
+  return normalizeAnswerFeedback(result) ?? { rating, reason: rating === "down" ? reason?.trim() || null : null };
+}
+
+export async function deleteAnswerFeedback(messageId: string): Promise<void> {
+  await apiClient.delete(`/api/v1/chat/messages/${encodeURIComponent(messageId)}/feedback`);
 }
 
 export async function deleteChatSession(sessionId: string, signal?: AbortSignal): Promise<void> {

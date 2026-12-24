@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { normalizeRagResponse, streamChat } from "./chat";
+import { deleteAnswerFeedback, normalizeRagResponse, saveAnswerFeedback, streamChat } from "./chat";
 
 const mathResponse = (content: string, goal = "Find x") => ({
   type: "math", text: "Solution",
@@ -349,6 +349,44 @@ it("cancels the reader and suppresses retry errors after a context change", asyn
     expect(body.locked).toBe(false);
     expect(metadata).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("forwards server message_id and feedback on metadata frames and saves/deletes feedback", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const frame = {
+    type: "metadata",
+    conversation_id: "c1",
+    message_id: "msg-42",
+    feedback: { rating: "down", reason: "Too short" },
+    response: { type: "direct", text: "Hello" },
+  };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ rating: "up", reason: null }), { status: 200 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const metadata = vi.fn();
+
+  try {
+    await streamChat({ conversation_id: "c1", user_message: "Ask" }, vi.fn(), metadata, vi.fn(), vi.fn(), vi.fn());
+    expect(metadata).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Hello" }),
+      "c1",
+      { messageId: "msg-42", feedback: { rating: "down", reason: "Too short", updated_at: null } },
+    );
+
+    const saved = await saveAnswerFeedback("msg-42", "up", "ignored");
+    expect(saved).toEqual({ rating: "up", reason: null, updated_at: null });
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/chat/messages/msg-42/feedback");
+    expect(fetchMock.mock.calls[1][1].method).toBe("PUT");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ rating: "up" });
+
+    await deleteAnswerFeedback("msg-42");
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/v1/chat/messages/msg-42/feedback");
+    expect(fetchMock.mock.calls[2][1].method).toBe("DELETE");
   } finally {
     vi.unstubAllGlobals();
   }

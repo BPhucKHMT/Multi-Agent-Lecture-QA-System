@@ -2,18 +2,29 @@ import { createContext, createElement, useCallback, useContext, useMemo, useRef,
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AUTH_EXPIRED_EVENT } from "../lib/api/client";
-import { streamChat, fetchChatHistory, fetchChatSessions, deleteChatSession, normalizeRagResponse } from "../lib/api/chat";
+import {
+  streamChat,
+  fetchChatHistory,
+  fetchChatSessions,
+  deleteChatSession,
+  deleteAnswerFeedback,
+  normalizeAnswerFeedback,
+  normalizeRagResponse,
+  saveAnswerFeedback,
+} from "../lib/api/chat";
 import { hasVisibleText } from "../lib/utils/visibleText";
 import { createStreamBuffer } from "./streamBuffer";
-import type { ChatRequest } from "../types/api";
+import type { AnswerFeedback, AnswerFeedbackRating, ChatRequest } from "../types/api";
 import type { RagResponse } from "../types/rag";
 
 type ConversationMessage = {
   id: string;
+  messageId?: string;
   role: "user" | "assistant";
   content: string;
   isStreaming?: boolean;
   response?: RagResponse;
+  feedback?: AnswerFeedback | null;
   tempContext?: any[];
 };
 
@@ -42,6 +53,8 @@ type ConversationStoreValue = {
   switchSession: (sessionId: string) => Promise<void>;
   deletingSessionId: string | null;
   deleteConversation: (sessionId: string) => Promise<boolean>;
+  submitFeedback: (messageId: string, rating: AnswerFeedbackRating, reason?: string | null) => Promise<AnswerFeedback>;
+  removeFeedback: (messageId: string) => Promise<void>;
   refreshSessions: () => Promise<ChatSession[] | undefined>;
   login: (accessToken: string, refreshToken: string) => Promise<void>;
   logout: () => void;
@@ -182,9 +195,11 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       if (requestToken !== requestTokenRef.current) return;
       setMessages(history.map((h) => ({
         id: h.id,
+        messageId: h.role === "assistant" && typeof h.id === "string" ? h.id : undefined,
         role: h.role,
         content: h.content,
         response: h.metadata_json ? normalizeRagResponse(h.metadata_json) : undefined,
+        feedback: h.role === "assistant" ? normalizeAnswerFeedback(h.feedback) : null,
       })));
     } catch {
       if (requestToken === requestTokenRef.current) {
@@ -313,7 +328,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
           (token) => {
             if (requestToken === requestTokenRef.current) buffer.append(token);
           },
-          (metadata, serverConvId) => {
+          (metadata, serverConvId, meta) => {
             if (requestToken !== requestTokenRef.current) return;
             // Metadata contains the full answer, including any text not yet displayed.
             buffer.cancel();
@@ -323,6 +338,8 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
             setMessages((previous) =>
               withAssistantContent(previous, assistantMessageId, (message) => ({
                 ...message,
+                messageId: meta?.messageId ?? message.messageId,
+                feedback: meta?.feedback ?? null,
                 isStreaming: false,
                 response: metadata,
                 content: metadata.text,
@@ -402,6 +419,29 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
   }, [logout, navigate]);
 
+  const submitFeedback = useCallback(async (
+    messageId: string,
+    rating: AnswerFeedbackRating,
+    reason?: string | null,
+  ) => {
+    const saved = await saveAnswerFeedback(messageId, rating, reason);
+    setMessages((previous) =>
+      previous.map((message) =>
+        message.messageId === messageId ? { ...message, feedback: saved } : message
+      ),
+    );
+    return saved;
+  }, []);
+
+  const removeFeedback = useCallback(async (messageId: string) => {
+    await deleteAnswerFeedback(messageId);
+    setMessages((previous) =>
+      previous.map((message) =>
+        message.messageId === messageId ? { ...message, feedback: null } : message
+      ),
+    );
+  }, []);
+
   const clearError = useCallback(() => {
     setError(null);
   }, []);
@@ -436,11 +476,13 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
       switchSession,
       deletingSessionId,
       deleteConversation,
+      submitFeedback,
+      removeFeedback,
       refreshSessions,
       login,
       logout,
     }),
-    [clearConversation, clearError, conversationId, deletingSessionId, deleteConversation, error, failedPromptState, historyLoadFailed, isLoading, chatTurn, messages, retryConversationLoad, retryLastFailedPrompt, sendPrompt, addMessage, streamingStatus, sessions, switchSession, refreshSessions, login, logout],
+    [clearConversation, clearError, conversationId, deletingSessionId, deleteConversation, error, failedPromptState, historyLoadFailed, isLoading, chatTurn, messages, removeFeedback, retryConversationLoad, retryLastFailedPrompt, sendPrompt, submitFeedback, addMessage, streamingStatus, sessions, switchSession, refreshSessions, login, logout],
   );
 
   return createElement(ConversationStoreContext.Provider, { value }, children);

@@ -1,9 +1,20 @@
-"""SQLAlchemy models — User, UserProfile, UserSession, ChatHistory, AuditLog."""
+"""SQLAlchemy models — User, UserProfile, UserSession, ChatHistory, AnswerFeedback, AuditLog."""
 from datetime import datetime, timezone
 from typing import List, Optional
 import uuid
 
-from sqlalchemy import ForeignKey, Index, String, Boolean, DateTime, Text, JSON, BigInteger
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -82,10 +93,28 @@ class ChatHistory(Base):
     role: Mapped[str] = mapped_column(String(20))  # 'user' | 'assistant'
     content: Mapped[str] = mapped_column(Text, nullable=False)
     agent_type: Mapped[Optional[str]] = mapped_column(String(50))  # 'rag' | 'coding' | 'math' | 'direct'
+    trace_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     metadata_json: Mapped[Optional[dict]] = mapped_column(JSON)  # citations, token_count, etc.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
 
     user: Mapped["User"] = relationship(back_populates="chat_history")
+
+
+class AnswerFeedback(Base):
+    """Stores one user rating per assistant message."""
+    __tablename__ = "answer_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "message_id", name="uq_answer_feedback_user_message"),
+        CheckConstraint("rating IN ('up', 'down')", name="ck_answer_feedback_rating"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chat_history.id", ondelete="CASCADE"), index=True, nullable=False)
+    rating: Mapped[str] = mapped_column(String(10), nullable=False)  # 'up' | 'down'
+    reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
 
 
 class AuditLog(Base):

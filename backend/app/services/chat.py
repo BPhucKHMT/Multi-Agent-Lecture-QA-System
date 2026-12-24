@@ -37,7 +37,7 @@ from src.shared.metrics import (
     measure_chat_stage,
 )
 from src.shared.observability import get_langfuse_client, trace_content_enabled
-from backend.app.models.user import ChatHistory, User
+from backend.app.models.user import AnswerFeedback, ChatHistory, User
 from backend.app.core.config import settings
 from backend.app.core.cache.semantic import (
     SemanticCache,
@@ -384,9 +384,19 @@ class _ChatTurnError(Exception):
     """Chat turn error that can be surfaced directly to the user."""
 
 
-def _saved_turn_response(
+def serialize_feedback(feedback: AnswerFeedback | None) -> dict | None:
+    if feedback is None:
+        return None
+    return {
+        "rating": feedback.rating,
+        "reason": feedback.reason,
+        "updated_at": feedback.updated_at.isoformat() if feedback.updated_at else None,
+    }
+
+
+def _saved_turn_entry(
     db: Session, user_id: Any, session_id: str, turn_id: str, user_message: str,
-) -> dict | None:
+) -> tuple[dict, uuid.UUID, dict | None] | None:
     rows = db.query(ChatHistory).filter(
         ChatHistory.user_id == user_id,
         ChatHistory.session_id == session_id,
@@ -398,7 +408,19 @@ def _saved_turn_response(
     messages = {row.role: row for row in rows}
     if messages["user"].content != user_message:
         raise _ChatTurnError("This turn ID has already been used for a different question.")
-    return messages["assistant"].metadata_json or {}
+    assistant = messages["assistant"]
+    feedback = db.query(AnswerFeedback).filter(
+        AnswerFeedback.user_id == user_id,
+        AnswerFeedback.message_id == assistant.id,
+    ).first()
+    return assistant.metadata_json or {}, assistant.id, serialize_feedback(feedback)
+
+
+def _saved_turn_response(
+    db: Session, user_id: Any, session_id: str, turn_id: str, user_message: str,
+) -> dict | None:
+    entry = _saved_turn_entry(db, user_id, session_id, turn_id, user_message)
+    return entry[0] if entry is not None else None
 
 
 async def _run_db(operation, *args):
@@ -419,9 +441,9 @@ async def _run_db(operation, *args):
 
 def _load_stream_turn(
     db: Session, user_id: Any, session_id: str, turn_id: str | None, user_message: str,
-) -> tuple[dict | None, list[HumanMessage | AIMessage], uuid.UUID | None]:
+) -> tuple[tuple[dict, uuid.UUID, dict | None] | None, list[HumanMessage | AIMessage], uuid.UUID | None]:
     saved = (
-        _saved_turn_response(db, user_id, session_id, turn_id, user_message) if turn_id is not None else None
+        _saved_turn_entry(db, user_id, session_id, turn_id, user_message) if turn_id is not None else None
     )
     messages = []
     previous_message_id = None
@@ -451,7 +473,8 @@ def _save_completed_turn(
     response: dict,
     route: str,
     previous_message_id: uuid.UUID | None,
-) -> tuple[dict, bool]:
+    trace_id: str | None = None,
+) -> tuple[dict, bool, uuid.UUID, dict | None]:
     _lock_chat_writes(db, user_id)
     if previous_message_id is not None and db.query(ChatHistory.id).filter(
         ChatHistory.id == previous_message_id,
@@ -460,13 +483,17 @@ def _save_completed_turn(
 
     # Save both messages in one short transaction so retries never leave duplicate questions.
     completed_at = datetime.now(timezone.utc)
+    assistant_message_id = uuid.uuid4()
+    stored_trace_id = trace_id if isinstance(trace_id, str) and trace_id else None
     db.add(ChatHistory(
         user_id=user_id, session_id=session_id, turn_id=turn_id,
         role="user", content=user_message, created_at=completed_at,
     ))
     db.add(ChatHistory(
+        id=assistant_message_id,
         user_id=user_id, session_id=session_id, turn_id=turn_id,
         role="assistant", content=response["text"], agent_type=route,
+        trace_id=stored_trace_id,
         metadata_json=response, created_at=completed_at + timedelta(microseconds=1),
     ))
     try:
@@ -474,22 +501,35 @@ def _save_completed_turn(
     except IntegrityError:
         db.rollback()
         if turn_id is not None:
-            saved = _saved_turn_response(db, user_id, session_id, turn_id, user_message)
+            saved = _saved_turn_entry(db, user_id, session_id, turn_id, user_message)
             db.rollback()
             if saved is not None:
-                return saved, False
+                return saved[0], False, saved[1], saved[2]
         raise
-    return response, True
+    return response, True, assistant_message_id, None
 
 
 def _success_frames(
-    telemetry: _StreamTelemetry, trace_client: Any | None, session_id: str, response: dict,
+    telemetry: _StreamTelemetry,
+    trace_client: Any | None,
+    session_id: str,
+    response: dict,
+    message_id: uuid.UUID | None = None,
+    feedback: dict | None = None,
 ) -> Iterator[str]:
     if not _has_answer(response):
         raise _ChatTurnError("Did not receive a valid response from the AI. Please try again.")
     telemetry.complete(response)
+    payload: dict[str, Any] = {
+        "type": "metadata",
+        "conversation_id": session_id,
+        "response": response,
+    }
+    if message_id is not None:
+        payload["message_id"] = str(message_id)
+        payload["feedback"] = feedback
     with _request_stage(trace_client, "sse_finalize"):
-        yield f"data: {json_lib.dumps({'type': 'metadata', 'conversation_id': session_id, 'response': response})}\n\n"
+        yield f"data: {json_lib.dumps(payload)}\n\n"
         yield "data: [DONE]\n\n"
 
 
@@ -566,6 +606,7 @@ async def _generate_chat_stream(
     callbacks: list,
     trace_client: Any | None,
     turn_id: str | None,
+    trace_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Load history, stream response, and persist both Q&A messages before reporting success."""
     with _request_stage(trace_client, "history_load"):
@@ -574,7 +615,7 @@ async def _generate_chat_stream(
         )
 
     if saved is not None:
-        for frame in _success_frames(telemetry, trace_client, session_id, saved):
+        for frame in _success_frames(telemetry, trace_client, session_id, saved[0], saved[1], saved[2]):
             yield frame
         return
 
@@ -625,10 +666,10 @@ async def _generate_chat_stream(
             await asyncio.sleep(0.018 if chunk.strip() else 0.006)
 
         with _request_stage(trace_client, "assistant_message_commit"):
-            response, _ = await _run_db(
-                _save_completed_turn, db, user_id, session_id, turn_id, user_message, cached_resp, "cache", previous_message_id,
+            response, _, assistant_message_id, saved_feedback = await _run_db(
+                _save_completed_turn, db, user_id, session_id, turn_id, user_message, cached_resp, "cache", previous_message_id, trace_id,
             )
-        for frame in _success_frames(telemetry, trace_client, session_id, response):
+        for frame in _success_frames(telemetry, trace_client, session_id, response, assistant_message_id, saved_feedback):
             yield frame
         return
 
@@ -723,8 +764,8 @@ async def _generate_chat_stream(
         raise _ChatTurnError("Did not receive a response from the AI. Please try again.")
 
     with _request_stage(trace_client, "assistant_message_commit"):
-        response, saved = await _run_db(
-            _save_completed_turn, db, user_id, session_id, turn_id, user_message, final_response, telemetry.route, previous_message_id,
+        response, saved, assistant_message_id, saved_feedback = await _run_db(
+            _save_completed_turn, db, user_id, session_id, turn_id, user_message, final_response, telemetry.route, previous_message_id, trace_id,
         )
 
     if (
@@ -746,7 +787,7 @@ async def _generate_chat_stream(
         except Exception as error:
             logger.warning("Unable to write to semantic cache (%s)", type(error).__name__)
 
-    for frame in _success_frames(telemetry, trace_client, session_id, response):
+    for frame in _success_frames(telemetry, trace_client, session_id, response, assistant_message_id, saved_feedback):
         yield frame
 
 
@@ -790,6 +831,7 @@ async def generate_chat_stream(
                 attributes = nullcontext()
             with attributes:
                 try:
+                    trace_id = getattr(root, "trace_id", None)
                     stream = _generate_chat_stream(
                         db,
                         user_id,
@@ -800,6 +842,7 @@ async def generate_chat_stream(
                         callbacks,
                         client,
                         turn_id,
+                        trace_id=trace_id if isinstance(trace_id, str) and trace_id else None,
                     )
                     async with aclosing(stream):
                         async for frame in stream:
@@ -818,7 +861,7 @@ async def generate_chat_stream(
                         saved = None
                         try:
                             saved = await _run_db(
-                                _saved_turn_response, db, user_id, session_id, turn_id, user_message,
+                                _saved_turn_entry, db, user_id, session_id, turn_id, user_message,
                             )
                         except _ChatTurnError as conflict:
                             error = conflict
@@ -826,8 +869,8 @@ async def generate_chat_stream(
                             logger.warning("Unable to read saved chat turn (%s)", type(lookup_error).__name__)
                         finally:
                             await _run_db(db.rollback)
-                        if _has_answer(saved):
-                            for frame in _success_frames(telemetry, client, session_id, saved):
+                        if saved is not None and _has_answer(saved[0]):
+                            for frame in _success_frames(telemetry, client, session_id, saved[0], saved[1], saved[2]):
                                 yield frame
                             return
                     telemetry.outcome = "error"
@@ -893,6 +936,132 @@ def delete_chat_session(db: Session, user_id: Any, session_id: str) -> bool:
     ).delete(synchronize_session=False)
     db.commit()
     return deleted > 0
+
+
+def attach_feedback(db: Session, user_id: Any, history: List[ChatHistory]) -> List[ChatHistory]:
+    """Attach the current user's saved feedback to loaded assistant messages."""
+    assistant_ids = [row.id for row in history if row.role == "assistant"]
+    feedback_by_message: dict[uuid.UUID, AnswerFeedback] = {}
+    if assistant_ids:
+        rows = (
+            db.query(AnswerFeedback)
+            .filter(
+                AnswerFeedback.user_id == user_id,
+                AnswerFeedback.message_id.in_(assistant_ids),
+            )
+            .all()
+        )
+        feedback_by_message = {row.message_id: row for row in rows}
+    for row in history:
+        setattr(row, "feedback", feedback_by_message.get(row.id))
+    return history
+
+
+def _get_owned_completed_answer(
+    db: Session, user_id: Any, message_id: uuid.UUID
+) -> ChatHistory | None:
+    row = (
+        db.query(ChatHistory)
+        .filter(
+            ChatHistory.id == message_id,
+            ChatHistory.user_id == user_id,
+            ChatHistory.role == "assistant",
+        )
+        .first()
+    )
+    if row is None or not _has_answer(row.metadata_json):
+        return None
+    return row
+
+
+def upsert_answer_feedback(
+    db: Session,
+    user_id: Any,
+    message_id: uuid.UUID,
+    rating: str,
+    reason: str | None = None,
+) -> tuple[AnswerFeedback, str | None] | None:
+    """Create or update the user's rating for their own completed assistant answer."""
+    _lock_chat_writes(db, user_id)
+    message = _get_owned_completed_answer(db, user_id, message_id)
+    if message is None:
+        db.rollback()
+        return None
+
+    stored_reason = reason if rating == "down" else None
+    feedback = (
+        db.query(AnswerFeedback)
+        .filter(
+            AnswerFeedback.user_id == user_id,
+            AnswerFeedback.message_id == message.id,
+        )
+        .first()
+    )
+    if feedback is None:
+        feedback = AnswerFeedback(
+            user_id=user_id,
+            message_id=message.id,
+            rating=rating,
+            reason=stored_reason,
+        )
+        db.add(feedback)
+    else:
+        feedback.rating = rating
+        feedback.reason = stored_reason
+        feedback.updated_at = datetime.now(timezone.utc)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        _lock_chat_writes(db, user_id)
+        message = _get_owned_completed_answer(db, user_id, message_id)
+        if message is None:
+            db.rollback()
+            return None
+        feedback = (
+            db.query(AnswerFeedback)
+            .filter(
+                AnswerFeedback.user_id == user_id,
+                AnswerFeedback.message_id == message.id,
+            )
+            .first()
+        )
+        if feedback is None:
+            raise
+        feedback.rating = rating
+        feedback.reason = stored_reason
+        feedback.updated_at = datetime.now(timezone.utc)
+        db.commit()
+    db.refresh(feedback)
+    return feedback, message.trace_id
+
+
+def delete_answer_feedback(
+    db: Session,
+    user_id: Any,
+    message_id: uuid.UUID,
+) -> tuple[bool, bool, str | None]:
+    """Delete the user's rating for their own completed answer.
+
+    Returns (answer_exists, feedback_deleted, trace_id).
+    """
+    _lock_chat_writes(db, user_id)
+    message = _get_owned_completed_answer(db, user_id, message_id)
+    if message is None:
+        db.rollback()
+        return False, False, None
+
+    deleted = (
+        db.query(AnswerFeedback)
+        .filter(
+            AnswerFeedback.user_id == user_id,
+            AnswerFeedback.message_id == message.id,
+        )
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return True, deleted > 0, message.trace_id
 
 
 def get_chat_history(

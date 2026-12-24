@@ -13,7 +13,7 @@ import os
 import re
 import threading
 from typing import Any
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from langfuse import Langfuse
 from langfuse.types import (
@@ -381,11 +381,61 @@ def mask_otel_spans(*, params: MaskOtelSpansParams) -> MaskOtelSpansResult:
 
     return MaskOtelSpansResult(span_patches=patches)
 
+def feedback_score_id(user_id: str, message_id: str) -> str:
+    """Return a deterministic, opaque Langfuse score ID for one user rating."""
+    return str(uuid5(NAMESPACE_URL, f"puq-answer-feedback:{user_id}:{message_id}"))
+
+
+def submit_feedback_score(
+    *, trace_id: str, user_id: str, message_id: str, rating: str
+) -> None:
+    """Send or update a binary user feedback score without any free-text reason."""
+    client = get_langfuse_client()
+    if client is None or not _safe_internal_id(trace_id):
+        return
+    value = 1 if rating == "up" else (0 if rating == "down" else None)
+    if value is None:
+        return
+    try:
+        client.create_score(
+            name="user_feedback",
+            value=value,
+            trace_id=trace_id,
+            score_id=feedback_score_id(user_id, message_id),
+            data_type="BOOLEAN",
+        )
+    except Exception as error:
+        logger.warning(
+            "Failed to submit Langfuse feedback score (%s)", type(error).__name__
+        )
+
+
+def delete_feedback_score(*, user_id: str, message_id: str) -> None:
+    """Best-effort delete of a user feedback score in Langfuse."""
+    client = get_langfuse_client()
+    if client is None:
+        return
+    try:
+        # shortcut: Langfuse create_score is buffered asynchronously, so an immediate delete may see 404 before flush; upgrade if the SDK adds queued score-delete events.
+        client.api.legacy.score_v1.delete(
+            score_id=feedback_score_id(user_id, message_id)
+        )
+    except Exception as error:
+        if getattr(error, "status_code", None) == 404:
+            return
+        logger.warning(
+            "Failed to delete Langfuse feedback score (%s)", type(error).__name__
+        )
+
+
 __all__ = [
     "SAFE_ATTRIBUTES",
+    "delete_feedback_score",
+    "feedback_score_id",
     "get_langfuse_client",
     "initialize_langfuse",
     "mask_otel_spans",
     "shutdown_langfuse",
+    "submit_feedback_score",
     "trace_content_enabled",
 ]

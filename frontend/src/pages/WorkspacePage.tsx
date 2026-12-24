@@ -356,6 +356,8 @@ export default function WorkspacePage() {
     switchSession,
     deletingSessionId,
     deleteConversation,
+    submitFeedback,
+    removeFeedback,
     logout,
   } = useConversationStore();
 
@@ -557,7 +559,13 @@ export default function WorkspacePage() {
             <ChatScrollArea key={messages[0]?.id} className="px-4 py-5 sm:px-8 sm:py-8" busy={isChatBusy}>
               <div className="mx-auto max-w-3xl">
                 {(!historyLoadFailed || messages.length > 0) && (
-                  <MessageList messages={messages} isLoading={isLoading} streamingStatus={streamingStatus} />
+                  <MessageList
+                    messages={messages}
+                    isLoading={isLoading}
+                    streamingStatus={streamingStatus}
+                    onFeedbackSave={submitFeedback}
+                    onFeedbackRemove={removeFeedback}
+                  />
                 )}
               </div>
             </ChatScrollArea>

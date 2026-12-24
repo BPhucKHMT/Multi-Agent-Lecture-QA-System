@@ -1,16 +1,20 @@
 import { BookOpen, Download, LoaderCircle, MessagesSquare } from "lucide-react";
+import AnswerFeedbackControls from "./AnswerFeedbackControls";
 import MarkdownRenderer from "./MarkdownRenderer";
 import CitationList from "./CitationList";
 import QuizComponent from "./QuizComponent";
 import MathComponent from "./MathComponent";
 import { downloadStudyNotes } from "../../lib/utils/studyNotes";
 import { hasVisibleText } from "../../lib/utils/visibleText";
+import type { AnswerFeedback, AnswerFeedbackRating } from "../../types/api";
 import type { ConversationMessage } from "../../store/conversationStore";
 
 type MessageListProps = {
   messages: ConversationMessage[];
   isLoading?: boolean;
   streamingStatus?: string | null;
+  onFeedbackSave?: (messageId: string, rating: AnswerFeedbackRating, reason?: string | null) => Promise<AnswerFeedback>;
+  onFeedbackRemove?: (messageId: string) => Promise<void>;
 };
 
 function MessageLoading({ status, compact = false }: { status: string; compact?: boolean }) {
@@ -30,7 +34,13 @@ function MessageLoading({ status, compact = false }: { status: string; compact?:
   );
 }
 
-export default function MessageList({ messages, isLoading = false, streamingStatus }: MessageListProps) {
+export default function MessageList({
+  messages,
+  isLoading = false,
+  streamingStatus,
+  onFeedbackSave,
+  onFeedbackRemove,
+}: MessageListProps) {
   if (messages.length === 0) {
     if (isLoading) {
       return <MessageLoading status={streamingStatus || "Loading conversation…"} />;
@@ -98,14 +108,24 @@ export default function MessageList({ messages, isLoading = false, streamingStat
                 )}
                 {message.response && <CitationList response={message.response} />}
                 {notesResponse && (
-                  <button
-                    type="button"
-                    className="puq-button touch-manipulation"
-                    onClick={() => downloadStudyNotes(message.content, notesResponse)}
-                  >
-                    <Download aria-hidden="true" className="h-4 w-4 shrink-0" />
-                    Download notes
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="puq-button touch-manipulation"
+                      onClick={() => downloadStudyNotes(message.content, notesResponse)}
+                    >
+                      <Download aria-hidden="true" className="h-4 w-4 shrink-0" />
+                      Download notes
+                    </button>
+                    {message.messageId && onFeedbackSave && onFeedbackRemove && (
+                      <AnswerFeedbackControls
+                        messageId={message.messageId}
+                        feedback={message.feedback}
+                        onSave={onFeedbackSave}
+                        onRemove={onFeedbackRemove}
+                      />
+                    )}
+                  </div>
                 )}
               </>
             )}
