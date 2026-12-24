@@ -61,7 +61,8 @@ _REQUESTED_QUESTION_COUNT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _SOURCE_QUESTION_PREFIX_PATTERN = re.compile(
-    r"\b(?:từ|trong|bộ|danh\s+sách|ngân\s+hàng|from|among|in|bank\s+of|list\s+of)\s*$",
+    r"\b(?:(?:từ|trong)(?:\s+(?:bộ|danh\s+sách))?|ngân\s+hàng"
+    r"|(?:from|among|in)(?:\s+(?:a|the)\s+list\s+of)?|bank\s+of)\s*$",
     re.IGNORECASE,
 )
 _OPTION_COUNT_PATTERN = re.compile(
@@ -316,10 +317,7 @@ async def node_quiz(state: State):
     if quiz_args.get("options_per_question_from_query") is True and settings["options_per_question"] is None:
         return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["options_per_question"])}
 
-    language = settings["language"].lower()
-    vietnamese = language in ("vi", "vietnamese", "tiếng việt") or (
-        language not in ("en", "english") and uses_vietnamese(student_request)
-    )
+    vietnamese = uses_vietnamese(student_request, settings["language"])
     labels = _QUIZ_LABELS["vi" if vietnamese else "en"]
 
     retriever = await resource_manager.acquire_resource(resource_manager.get_vector_retriever)

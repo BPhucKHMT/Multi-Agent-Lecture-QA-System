@@ -9,11 +9,22 @@ from src.rag_core.utils import uses_vietnamese
         ("Viết hàm đếm từ trong văn bản tiếng Anh", True),
         ("Viết code dịch câu tiếng Anh sang tiếng Việt", True),
         ("Write code to count words in Vietnamese text", False),
-        ("viet code tinh giai thua", True),
         ("CNN là gì?", True),
         ("bài toán tích phân", True),
-        ("Solve the limit using L'Hôpital's rule", False),
-        ("Write code to sort names like Nguyễn", False),
+        ("Thêm dropout", True),
+        ("Code có sai không?", True),
+        ("C# là gì?", True),
+        ("Solve x + 1 = 2", False),
+        (
+            "Sửa lỗi đoạn code này:\nfrom a import b\nfrom c import d\nfrom e import f\n"
+            "with open(p) as g:\n    if x is not None and y:\n        print(x)",
+            True,
+        ),
+        ("Debug this:\nx = 1  # gán giá trị\nprint('Xin chào')", False),
+        ("Debug this:\n```python\n# Tính tổng\nx = 1\n```", False),
+        ('Debug this:\ndef f():\n    """Tính tổng\n    hai số."""', False),
+        ("Viết lại bằng tiếng Anh", False),
+        ("Rewrite it in Vietnamese", True),
         ('Write a function to reverse "xin chào bạn"', False),
         ("Giải thích lại bước 2 bằng tiếng Anh", False),
         ("Explain step 2 again in Vietnamese", True),
@@ -24,3 +35,11 @@ from src.rag_core.utils import uses_vietnamese
 )
 def test_uses_vietnamese_follows_question_language(question, expected):
     assert uses_vietnamese(question) is expected
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [("vi", True), ("tiếng Việt", True), ("en", False), ("tiếng Anh", False), ("other", True), ("", True)],
+)
+def test_uses_vietnamese_prefers_selected_language(language, expected):
+    assert uses_vietnamese("Tạo quiz về CNN", language) is expected

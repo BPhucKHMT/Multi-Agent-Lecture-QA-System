@@ -447,6 +447,11 @@ def test_quiz_settings_leaves_language_unspecified_unless_provided():
         ("Tạo 25 câu trắc nghiệm, 21 phương án", 25, 21),
         ("Từ ngân hàng 25 câu hỏi, chọn 3 câu", 3, 4),
         ("Tạo quiz từ 25 câu hỏi ôn tập", None, 4),
+        ("Tạo bộ 25 câu hỏi về CNN", 25, 4),
+        ("Tạo danh sách 25 câu hỏi về CNN", 25, 4),
+        ("Tạo quiz từ bộ 25 câu hỏi ôn tập", None, 4),
+        ("Create a list of 25 questions about CNN", 25, 4),
+        ("Create a quiz from a list of 25 questions", None, 4),
     ],
 )
 def test_quiz_settings_reads_vietnamese_counts(query, expected_count, expected_options):

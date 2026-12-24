@@ -57,6 +57,11 @@ def test_should_use_rag_false_for_generic_prompt():
     assert coding_retrieval.should_use_rag("write a function to sort an array ascending") is False
 
 
+def test_should_use_rag_false_for_source_code_requests():
+    for query in ("Viết mã nguồn Python tính giai thừa", "Write source code for factorial"):
+        assert coding_retrieval.should_use_rag(query) is False, query
+
+
 def test_should_use_rag_false_for_ai_substring_in_cai_dat():
     assert coding_retrieval.should_use_rag("cai dat quicksort") is False
 

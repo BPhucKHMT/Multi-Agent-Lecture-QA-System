@@ -16,20 +16,18 @@ _URL_WHITESPACE_OR_CONTROL = re.compile(
     r"\u2028\u2029\u202f\u205f\u3000\ufeff]"
 )
 
-_QUOTED_TEXT = re.compile(r'["“`][^"“”`]*["”`]')
+_CODE_TEXT = re.compile(
+    r"```.*?(?:```|\Z)"
+    r"|\"\"\".*?(?:\"\"\"|\Z)|'''.*?(?:'''|\Z)"
+    r"|\"[^\"\n]*\"|'[^'\n]*'"
+    r"|(?:^|(?<=\s))(?:#|//)[^\n]*",
+    re.DOTALL,
+)
 _ANSWER_LANGUAGE = re.compile(
-    r"\b(?:answer|explain|respond|reply|tra loi|giai thich|trinh bay)"
+    r"\b(?:answer|explain|respond|reply|rewrite|tra loi|giai thich|trinh bay|viet lai)"
     r"(?: \S+){0,3} (?:in (english|vietnamese)|bang tieng (anh|viet))\b"
 )
-_VIETNAMESE_LETTERS = re.compile("[àáãâìíòõùúýăđơư\u1ea0-\u1ef9]")
-_VIETNAMESE_WORDS = frozenset(
-    "bai bang buoc cau cho chao cua dinh duoc gi giai hay hoi khong la lai mot nao nhu "
-    "phan phuong tao thich tich tim tinh toan toi trinh va ve viet xin".split()
-)
-_ENGLISH_WORDS = frozenset(
-    "about and are create does explain find from generate give how is of please prove show "
-    "solve that the this to using what why with write".split()
-)
+_VIETNAMESE_LETTERS = re.compile("[àáãâêìíòóôõùúýăđơư\u1ea0-\u1ef9]")
 
 
 def normalize_for_matching(text: str) -> str:
@@ -40,19 +38,18 @@ def normalize_for_matching(text: str) -> str:
     return " ".join(collapsed.split())
 
 
-def uses_vietnamese(question: object) -> bool:
+def uses_vietnamese(question: object, language: str = "") -> bool:
     """Decide whether fixed answer text should be Vietnamese (otherwise English)."""
-    text = _QUOTED_TEXT.sub(" ", unicodedata.normalize("NFC", str(question or "")).lower())
-    requested = _ANSWER_LANGUAGE.search(normalize_for_matching(text))
+    language = normalize_for_matching(language)
+    if language in ("vi", "vietnamese", "tieng viet"):
+        return True
+    if language in ("en", "english", "tieng anh"):
+        return False
+    prose = _CODE_TEXT.sub(" ", unicodedata.normalize("NFC", str(question or "")).lower())
+    requested = _ANSWER_LANGUAGE.search(normalize_for_matching(prose))
     if requested:
         return (requested.group(1) or requested.group(2)) in ("vietnamese", "viet")
-    words = re.findall(r"\w+", text)
-    vietnamese = sum(
-        bool(_VIETNAMESE_LETTERS.search(word)) or normalize_for_matching(word) in _VIETNAMESE_WORDS
-        for word in words
-    )
-    english = sum(word in _ENGLISH_WORDS for word in words)
-    return vietnamese > 0 and vietnamese >= english
+    return _VIETNAMESE_LETTERS.search(prose) is not None
 
 
 def strip_directional_overrides(value: str) -> str:

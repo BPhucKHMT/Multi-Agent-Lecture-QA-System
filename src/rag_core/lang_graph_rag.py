@@ -135,7 +135,8 @@ SUPERVISOR_SYSTEM_PROMPT = (
     "CRITICAL RULES:\n"
     "- You are a pure router. You MUST call exactly one tool.\n"
     "- Do NOT answer the user's question directly.\n"
-    "- Return only the tool call with no extra explanatory text.\n\n"
+    "- Return only the tool call with no extra explanatory text.\n"
+    "- In `query`, keep the language and wording of the student's message; do not translate or paraphrase it.\n\n"
 
     "CLASSIFICATION RULES (HIGH PRIORITY):\n"
     "- If the question contains technical terms (e.g., diffusion, transformer, CNN, loss, model, training, AI) "
