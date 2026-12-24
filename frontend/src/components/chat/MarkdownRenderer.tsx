@@ -203,18 +203,8 @@ const markdownComponents: Components = {
   a: ({ href, children }) => (
     <a href={href} target="_blank" rel="noreferrer">{children}</a>
   ),
-  img: ({ src, alt }) => (
-    <span className="not-prose my-4 block">
-      <img
-        src={src}
-        alt={alt || 'Chart'}
-        className="mx-auto max-w-full rounded-xl border border-slate-200 shadow-md"
-      />
-      {alt && (
-        <span className="mt-2 block text-center text-xs text-slate-500">{alt}</span>
-      )}
-    </span>
-  ),
+  // Never load an image named by an answer: the request alone can send data to its host.
+  img: ({ alt }) => <>{alt || 'Image'}</>,
 };
 
 export default memo(function MarkdownRenderer({

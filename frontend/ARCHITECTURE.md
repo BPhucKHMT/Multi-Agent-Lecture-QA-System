@@ -46,6 +46,7 @@ The most complex component in the system, responsible for rendering LLM output:
 - **Code blocks**: Provides syntax highlighting and copies the code snapshot present when clicked. Copy feedback is cleared when the displayed code changes.
 - **Math formulas**: Uses KaTeX to render equations. While streaming, inline formatting follows the Markdown parse result of the content received so far. An incomplete trailing math block may temporarily appear as source until its closing boundary is determined or the final response arrives.
 - **Table Support**: Supports Markdown tables (GFM).
+- **Images**: Markdown images are never loaded; only their alt text is shown (`Image` when there is none).
 
 ### 🔍 Citation System
 When the Tutor Agent returns a RAG result, the payload includes `citations` (reference sources).

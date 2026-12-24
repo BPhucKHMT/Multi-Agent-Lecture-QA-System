@@ -19,6 +19,36 @@ it.each([
   expect(html).toContain(`Read <a href="${url}" target="_blank" rel="noreferrer">[0]</a>`);
 });
 
+it.each([
+  ["http", "http://attacker.test/a.png?q=secret"],
+  ["https", "https://attacker.test/a.png?q=secret"],
+  ["protocol-relative", "//attacker.test/a.png?q=secret"],
+  ["data", "data:image/png;base64,iVBORw0KGgo="],
+])("shows only the alt text for an image with a %s URL", (_kind, src) => {
+  const link = '<a href="https://example.test/page" target="_blank" rel="noreferrer">Plot</a>';
+  for (const [content, expected] of [
+    [`![Plot](${src})`, "<p>Plot</p>"],
+    [`![Plot][ref]\n\n[ref]: ${src}`, "<p>Plot</p>"],
+    [`[![Plot](${src})](https://example.test/page)`, `<p>${link}</p>`],
+  ]) {
+    const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);
+
+    expect(html).not.toContain("<img");
+    expect(html).toContain(expected);
+  }
+});
+
+it("names an image that has no alt text", () => {
+  expect(renderToStaticMarkup(<MarkdownRenderer content="![](/logo.png)" />)).toContain("<p>Image</p>");
+});
+
+it.each([
+  ["raw HTML", '<img src="https://attacker.test/a.png">'],
+  ["KaTeX", String.raw`$\includegraphics{https://attacker.test/a.png}$`],
+])("creates no image element from %s", (_kind, content) => {
+  expect(renderToStaticMarkup(<MarkdownRenderer content={content} />)).not.toContain("<img");
+});
+
 it("renders unfinished display math as source until the math fence closes", () => {
   const partial = String.raw`Derivative $x^2$.
 
