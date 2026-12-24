@@ -381,6 +381,7 @@ def mask_otel_spans(*, params: MaskOtelSpansParams) -> MaskOtelSpansResult:
 
     return MaskOtelSpansResult(span_patches=patches)
 
+
 def sync_feedback_score(*, score_id: str, trace_id: str, rating: str | None) -> bool:
     """Write the user feedback score, or delete it when rating is None; return whether it was sent."""
     client = get_langfuse_client()
