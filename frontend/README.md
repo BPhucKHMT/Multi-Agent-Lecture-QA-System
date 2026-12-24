@@ -37,6 +37,8 @@ frontend/
 │   ├── components/
 │   │   ├── README.md
 │   │   ├── chat/
+│   │   │   ├── AnswerFeedbackControls.tsx      # Helpful / not helpful buttons
+│   │   │   ├── AnswerFeedbackControls.test.tsx # Feedback control tests
 │   │   │   ├── ChatInput.tsx        # Prompt submission input
 │   │   │   ├── CitationList.tsx     # Displays citation/video timestamps
 │   │   │   ├── MarkdownRenderer.tsx # Renders Markdown + code + math
@@ -161,7 +163,7 @@ The frontend calls the backend via `src/lib/api/`:
 | Module | Endpoints |
 |---|---|
 | `client.ts` | Base fetch wrapper, auth token injection |
-| `chat.ts` | Stream chat (SSE), history, list and delete sessions |
+| `chat.ts` | Stream chat (SSE), history, list and delete sessions, save and remove answer ratings |
 | `videos.ts` | Video list and metadata |
 
 See the [chat API contract](../backend/README.md#chat-streaming-contract) for the SSE format and history structure.

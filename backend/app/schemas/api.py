@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr, AnyHttpUrl, Field, JsonValue
 from pydantic import field_validator, model_validator
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 
 # --- Auth Schemas ---
@@ -118,6 +118,17 @@ class VideoSummaryResponse(BaseModel):
 # --- Chat Schemas ---
 
 
+class AnswerFeedbackRequest(BaseModel):
+    rating: Literal["up", "down"]
+
+
+class AnswerFeedbackResponse(BaseModel):
+    rating: Literal["up", "down"]
+    updated_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
 class ChatHistoryEntry(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
@@ -127,6 +138,7 @@ class ChatHistoryEntry(BaseModel):
     agent_type: Optional[str]
     metadata_json: JsonValue
     created_at: datetime
+    feedback: Optional[AnswerFeedbackResponse] = None
 
     model_config = {"from_attributes": True}
 

@@ -91,6 +91,8 @@ backend/
 | `POST /api/v1/auth/logout` | Sign out |
 | `POST /api/v1/chat/stream` | Stream chat responses over SSE |
 | `GET /api/v1/chat/history` | Read message history for a conversation |
+| `PUT /api/v1/chat/messages/{message_id}/feedback` | Rate an answer as helpful or not helpful |
+| `DELETE /api/v1/chat/messages/{message_id}/feedback` | Remove the rating from an answer |
 | `GET /api/v1/chat/sessions` | List conversations by most recent activity |
 | `DELETE /api/v1/chat/sessions/{session_id}` | Delete all messages in a conversation owned by the current user |
 | `GET /api/v1/videos` | List lecture videos |
@@ -111,11 +113,13 @@ Each SSE frame starts with `data:` and ends with a blank line. `status`,
 exactly one valid `metadata` frame followed by `data: [DONE]`.
 
 ```text
-data: {"type":"metadata","conversation_id":"...","response":{"type":"direct","text":"Hello!"}}
+data: {"type":"metadata","conversation_id":"...","response":{"type":"direct","text":"Hello!"},"message_id":"..."}
 
 data: [DONE]
 
 ```
+
+`message_id` identifies the saved answer and is used to [rate it](#answer-feedback).
 
 When processing fails, the backend emits a JSON frame `{"type":"error","content":"..."}`
 followed by `[DONE]`. If the stream ends before receiving both valid metadata
@@ -124,7 +128,8 @@ and `[DONE]`, the client treats the turn as failed.
 `GET /api/v1/chat/history?session_id=...` returns up to the 50 most recent
 messages in the current user's conversation in reading order. If `session_id`
 is omitted, the API selects the most recently active conversation. Responses
-follow [ChatHistoryEntry](app/schemas/api.py).
+follow [ChatHistoryEntry](app/schemas/api.py). Saved ratings are returned here in
+`feedback`, not in the stream.
 
 `GET /api/v1/chat/sessions` returns up to 20 conversations ordered by most
 recent activity. Title and `created_at` come from the first message in each
@@ -138,6 +143,20 @@ Other users cannot access these cache entries. First-turn answers may still
 remain in the [shared answer cache](app/core/cache/README.md#shared-answer-cache)
 and be returned to other users asking the same question; this cache stores
 neither the question nor the user identity.
+
+### Answer Feedback
+
+`PUT /api/v1/chat/messages/{message_id}/feedback` accepts `{"rating":"up"}` or
+`{"rating":"down"}` and creates or replaces the current user's rating. `DELETE`
+on the same path removes it and returns `204`, even if there was no rating. Both
+return `404` unless the message is a completed answer owned by the current user.
+
+PostgreSQL is the source of truth for ratings. If the answer has a Langfuse
+trace, a background task then writes the rating to that trace as the boolean
+score `user_feedback` (`1` for up, `0` for down), or deletes the score when the
+rating is removed. Langfuse failures are logged and not retried, and do not
+affect the response. Deleting a conversation deletes its ratings from PostgreSQL
+but leaves existing Langfuse scores in place.
 
 ### Local SSE Chat Load Benchmark
 

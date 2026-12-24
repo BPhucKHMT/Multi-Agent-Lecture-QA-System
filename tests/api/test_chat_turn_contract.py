@@ -95,8 +95,9 @@ def test_api_retries_and_recovers_a_saved_turn(chat_api, monkeypatch):
         ("user", "Question"), ("assistant", "Saved answer"),
     ]
     assert all(set(row) == {
-        "id", "user_id", "session_id", "role", "content", "agent_type", "metadata_json", "created_at",
+        "id", "user_id", "session_id", "role", "content", "agent_type", "metadata_json", "created_at", "feedback",
     } for row in history)
+    assert all(row["feedback"] is None for row in history)
     assert history[1]["metadata_json"] == success[-2]["response"]
 
 

@@ -12,9 +12,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from jose import jwt
 from sqlalchemy import DateTime, Integer, Uuid, create_engine
+from sqlalchemy.dialects.sqlite import DATETIME
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from sqlalchemy.types import TypeDecorator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -22,7 +22,7 @@ from backend.app import main
 from backend.app.api.v1.endpoints import auth
 from backend.app.core.config import Settings
 from backend.app.deps import get_redis_dep
-from backend.app.models.user import AuditLog, UserSession
+from backend.app.models.user import AuditLog
 
 
 def test_security_library_imports_without_jwt_secret(tmp_path):
@@ -51,20 +51,21 @@ def test_jwt_secret_prefers_process_env_to_working_directory_dotenv(tmp_path, jw
     assert Settings(_env_file=dotenv).JWT_SECRET == jwt_secret
 
 
-class _SQLiteSessionId(TypeDecorator):
-    impl = Uuid
-    cache_ok = True
-
-    def process_bind_param(self, value, dialect):
-        return uuid.UUID(value) if isinstance(value, str) else value
+class _SQLiteUuid(Uuid):
+    def bind_processor(self, dialect):
+        process = super().bind_processor(dialect)
+        return lambda value: process(uuid.UUID(value) if isinstance(value, str) else value)
 
 
-class _SQLiteSessionExpiry(TypeDecorator):
-    impl = DateTime
-    cache_ok = True
+class _SQLiteUtcDateTime(DATETIME):
+    def result_processor(self, dialect, coltype):
+        process = super().result_processor(dialect, coltype)
 
-    def process_result_value(self, value, dialect):
-        return value.replace(tzinfo=timezone.utc)
+        def to_utc(value):
+            value = process(value)
+            return value and value.replace(tzinfo=timezone.utc)
+
+        return to_utc
 
 
 class _MemoryRedis:
@@ -99,8 +100,10 @@ def test_login_access_refresh_and_logout_with_configured_secret(monkeypatch, alg
             yield db
 
     # Preserve PostgreSQL UUID, UTC, and autoincrement semantics in the SQLite fixture.
-    monkeypatch.setattr(UserSession.__table__.c.id, "type", _SQLiteSessionId())
-    monkeypatch.setattr(UserSession.__table__.c.expires_at, "type", _SQLiteSessionExpiry())
+    # Set types on this engine: the ORM memoizes column types once any earlier test uses them.
+    engine.dialect.colspecs = {
+        **engine.dialect.colspecs, Uuid: _SQLiteUuid, DateTime: _SQLiteUtcDateTime
+    }
     monkeypatch.setattr(AuditLog.__table__.c.id, "type", Integer())
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setattr(main.settings, "JWT_SECRET", jwt_secret)
