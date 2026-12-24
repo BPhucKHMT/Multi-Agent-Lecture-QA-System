@@ -675,7 +675,7 @@ async def _generate_chat_stream(
 
             # Stream Tokens
             if event_type == "on_chat_model_stream":
-                if node_name in ["supervisor", "agent", "gen_sympy", "verify"]:
+                if node_name in ["supervisor", "agent"]:
                     continue
 
                 tags = event.get("tags", [])

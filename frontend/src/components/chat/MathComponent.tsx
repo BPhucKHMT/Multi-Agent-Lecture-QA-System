@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Target, Lightbulb, CheckCircle2, AlertCircle, Calculator } from "lucide-react";
+import { Target, Lightbulb, CheckCircle2, AlertCircle } from "lucide-react";
 import type { MathData } from "../../types/rag";
 import MarkdownRenderer from "./MarkdownRenderer";
 
@@ -94,12 +94,6 @@ export default function MathComponent({ data }: MathComponentProps) {
           </div>
         </div>
       </motion.div>
-
-      {/* Mini CTA */}
-      <div className="flex items-center justify-center gap-2 py-2 opacity-50">
-        <Calculator className="h-3.5 w-3.5" />
-        <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">Smart math solving powered by SymPy AI</span>
-      </div>
     </div>
   );
 }

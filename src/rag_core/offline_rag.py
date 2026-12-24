@@ -28,6 +28,7 @@ import os
 import time
 
 
+from src.rag_core.utils import answer_language_line
 from src.shared.metrics import (
     RAG_QUERY_EXPANSION_DECISIONS,
     RAG_RERANK_INPUT_DOCUMENTS,
@@ -93,8 +94,8 @@ MATH FORMATTING RULES (CRITICAL):
 3. Present the explanation cleanly using Markdown.
 
 CONTENT REQUIREMENTS:
-1. Use only information present in the retrieved transcripts. If the transcripts lack enough information, reply: "I do not have enough information in the lecture transcripts to answer accurately."
-2. Write `text` in clear, concise English with inline citation markers like [0], [1], ...
+1. Use only information present in the retrieved transcripts. If the transcripts lack enough information, reply clearly in the same language as the current question (unless the student requests another language) that the lecture transcripts do not contain enough information to answer accurately.
+2. Write `text` clearly and concisely in the same language as the current question (unless the student explicitly requests another language), with inline citation markers like [0], [1], ...
 3. Citation indices in `text` must match the indices in `video_url`.
 4. `video_url` must contain only sources actually cited in `text`.
 5. Return ONLY ONE valid JSON object with no extra text outside the JSON.
@@ -108,6 +109,7 @@ Transcript JSON:
 
 Current question:
 {question}
+{answer_language}
 
 Format instructions:
 {format_instructions}
@@ -322,9 +324,12 @@ ALWAYS place the "text" key FIRST in the JSON object to support lowest-latency s
     def get_answer_chain(self):
         """Chain containing only the answer generation step for clean streaming."""
         from langchain_core.output_parsers import JsonOutputParser
+        from langchain_core.runnables import RunnablePassthrough
 
         parser = JsonOutputParser(pydantic_object=TutorOutput)
 
-        return self.prompt.partial(
+        return RunnablePassthrough.assign(
+            answer_language=lambda inputs: answer_language_line(inputs["question"])
+        ) | self.prompt.partial(
             format_instructions=parser.get_format_instructions()
         ) | self.llm.with_config(tags=["final_answer_json"])

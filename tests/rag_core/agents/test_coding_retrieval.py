@@ -38,12 +38,28 @@ def test_should_use_rag_true_for_lecture_signal():
     assert coding_retrieval.should_use_rag("Explain based on the lecture about linear regression") is True
 
 
+def test_should_use_rag_true_for_vietnamese_lecture_signals():
+    for query in (
+        "Viết code theo bài giảng hồi quy tuyến tính",
+        "Theo slide chương 3 hãy cài đặt",
+        "Cần trích dẫn từ tài liệu",
+        "Cho biết nguồn tham khảo",
+        "Cài đặt thuật toán trí tuệ nhân tạo",
+    ):
+        assert coding_retrieval.should_use_rag(query) is True, query
+
+
 def test_should_use_rag_with_course_name():
     assert coding_retrieval.should_use_rag("Summarize machine learning course concepts") is True
 
 
 def test_should_use_rag_false_for_generic_prompt():
     assert coding_retrieval.should_use_rag("write a function to sort an array ascending") is False
+
+
+def test_should_use_rag_false_for_source_code_requests():
+    for query in ("Viết mã nguồn Python tính giai thừa", "Write source code for factorial"):
+        assert coding_retrieval.should_use_rag(query) is False, query
 
 
 def test_should_use_rag_false_for_ai_substring_in_cai_dat():

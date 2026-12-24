@@ -502,3 +502,32 @@ async def test_reranker_failure_is_counted_without_changing_exception(monkeypatc
         await rag.get_context("What is CNN?")
 
     assert (REGISTRY.get_sample_value("puq_rag_stage_duration_seconds_count", labels) or 0) == before + 1
+
+
+@pytest.mark.parametrize(
+    ("question", "answer_language"),
+    [
+        ("CNN là gì?", "Vietnamese, unless"),
+        ("What is a CNN?", "English, unless"),
+        ("CNN la gi", "English, unless the request is Vietnamese typed without accents, then Vietnamese"),
+        ("Explain CNN in Vietnamese", "Vietnamese."),
+    ],
+)
+def test_answer_chain_sends_question_history_and_language_rule(question, answer_language):
+    prompts = []
+
+    async def answer(prompt):
+        prompts.append(prompt.to_string())
+        return AIMessage(content="{}")
+
+    rag = Offline_RAG(llm=RunnableLambda(answer), retriever=object(), reranker=object())
+    asyncio.run(rag.get_answer_chain().ainvoke({
+        "context": "[]",
+        "question": question,
+        "chat_history": "User: Xin chào\n",
+    }))
+
+    [prompt] = prompts
+    assert f"Current question:\n{question}\nAnswer language: {answer_language}" in prompt
+    assert "User: Xin chào" in prompt
+    assert "same language as the current question" in prompt

@@ -17,7 +17,7 @@ import time
 from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
-from src.rag_core.utils import _extract_tool_args_from_state
+from src.rag_core.utils import _extract_tool_args_from_state, format_chat_history
 
 
 logger = logging.getLogger(__name__)
@@ -141,10 +141,7 @@ async def node_tutor(state: State):
             current_turn_index = index
             break
 
-    history_str = ""
-    for m in messages[:current_turn_index]:
-        role = "User" if m.type == "human" else "Assistant"
-        history_str += f"{role}: {m.content}\n"
+    history_str = format_chat_history(messages)
 
     tool_args = _extract_tool_args_from_state(state, "AskTutor")
     query = str(tool_args.get("query") or "").strip()

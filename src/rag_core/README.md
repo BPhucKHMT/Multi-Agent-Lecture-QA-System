@@ -62,7 +62,7 @@ The Supervisor selects an agent based on intent:
 | `Quiz` | Requests to generate practice questions or quizzes |
 | `Direct` | Greetings and general questions without retrieval |
 
-The Supervisor selects the route via Jev and falls back to Luna on Jev failure; Direct only treats greetings as direct when the tool passes no query.
+The Supervisor selects the route via Jev and falls back to Luna on Jev failure; Direct answers the latest human message when the tool passes no query.
 
 ---
 
@@ -87,4 +87,4 @@ Complete responses must contain displayable content and equal-length source arra
 - `state.py` affects the entire graph; edit with care.
 - Avoid large prompt rewrites in `agents/` when making small fixes.
 - When adding a new agent, update `lang_graph_rag.py`, routing, and docs.
-- Coding and Math explicitly mark results as unverified because Python execution is disabled.
+- Python execution is disabled, so Math solutions and Coding replies that contain code are marked as unverified.

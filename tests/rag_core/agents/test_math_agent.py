@@ -26,7 +26,7 @@ class _FakeLLM:
 
 
 def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
-    generated_text = "Solution generated from verification output."
+    generated_text = "Solution generated step by step."
     generated_data = {
         "text": generated_text,
         "goal": "Compute the area of a circle",
@@ -42,8 +42,6 @@ def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
         math_agent.generate_derivation(
             {
                 "query": "Compute the area of a circle",
-                "is_success": True,
-                "math_result": "area = 25\nradius = 5",
             }
         )
     )
@@ -58,8 +56,8 @@ def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
             {"title": "Conclusion", "content": "The area is $25$."},
         ],
         "verification": {
-            "status": "success",
-            "details": "area = 25\nradius = 5",
+            "status": "warning",
+            "details": "Not verified: automated Python code execution verification is disabled.",
         },
     }
     for metadata_key in (
@@ -86,31 +84,53 @@ def test_generate_derivation_rejects_invalid_model_output(monkeypatch, model_out
         asyncio.run(math_agent.generate_derivation({"query": "Solve equation x + 1 = 2"}))
 
 
-def test_generate_derivation_sanitizes_undefined_verification_result(monkeypatch):
+def test_math_subgraph_makes_single_llm_call_with_history_and_language_rules(monkeypatch):
+    prompts = []
+    tags_seen = []
     generated_data = {
-        "text": "Solution independent of verification result.",
-        "goal": "Check expression",
+        "text": "Giải thích lại bước 2.",
+        "goal": "Giải thích bước 2",
         "steps": [
-            {"title": "Analysis", "content": "Check the problem constraints."},
+            {"title": "Bước 2", "content": "Thay $x = 2$ vào phương trình."},
         ],
     }
-    monkeypatch.setattr(
-        math_agent,
-        "get_llm",
-        lambda: _FakeLLM(json.dumps(generated_data, ensure_ascii=False)),
-    )
 
+    class _RecordingLLM:
+        async def ainvoke(self, prompt, **kwargs):
+            prompts.append(prompt)
+            tags_seen.append(kwargs.get("config", {}).get("tags", []))
+            return _FakeResponse(json.dumps(generated_data, ensure_ascii=False))
+
+    monkeypatch.setattr(math_agent, "get_llm", lambda: _RecordingLLM())
+
+    graph = math_agent.build_math_subgraph()
     result = asyncio.run(
-        math_agent.generate_derivation(
+        graph.ainvoke(
             {
-                "query": "Check expression",
-                "is_success": False,
-                "math_result": "undefined",
+                "query": "Giải thích lại bước 2",
+                "chat_history": "User: Giải phương trình x + 1 = 3\nAssistant: Bước 1: x = 3 - 1.\n",
             }
         )
     )
 
+    assert len(prompts) == 1
+    assert "final_answer_json" in tags_seen[0]
+    assert "in English" not in prompts[0]
+    assert "same language as the student's current request" in prompts[0]
+    assert "User: Giải phương trình x + 1 = 3" in prompts[0]
+    assert "Assistant: Bước 1: x = 3 - 1." in prompts[0]
     verification = result["response"]["math_data"]["verification"]
     assert verification["status"] == "warning"
-    assert verification["details"] == "Automated verification did not return a valid result."
-    assert "undefined" not in verification["details"].lower()
+    assert "Chưa kiểm chứng" in verification["details"]
+
+
+def test_math_fallback_text_follows_question_language(monkeypatch):
+    output = json.dumps({"steps": [{"title": "Bước 1", "content": "$x = 1$"}]})
+    monkeypatch.setattr(math_agent, "get_llm", lambda: _FakeLLM(output))
+
+    vietnamese = asyncio.run(math_agent.generate_derivation({"query": "Giải phương trình x + 1 = 2"}))
+    english = asyncio.run(math_agent.generate_derivation({"query": "Solve x + 1 = 2"}))
+
+    assert vietnamese["response"]["text"].startswith("## 🎯 Mục tiêu:")
+    assert vietnamese["response"]["math_data"]["goal"].startswith("Giải bài toán:")
+    assert english["response"]["text"].startswith("## 🎯 Goal:")

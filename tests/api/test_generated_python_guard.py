@@ -25,12 +25,13 @@ def test_chat_stream_reports_generated_python_as_unverified(
     monkeypatch, agent, tool, response_type, chat_body_without_quota
 ):
     code = "print(6 * 7)"
-    replies = [f"```python\n{code}\n```"]
     steps = [{"title": "Multiply", "content": "$6 \\times 7 = 42$"}]
-    if agent is math:
-        replies.append(json.dumps({
+    if agent is coding:
+        replies = [f"```python\n{code}\n```"]
+    else:
+        replies = [json.dumps({
             "text": "The result is $42$.", "goal": "Compute product", "steps": steps
-        }))
+        })]
 
     prompts = []
 
@@ -42,8 +43,7 @@ def test_chat_stream_reports_generated_python_as_unverified(
     async def route(query, _history, _criteria):
         return {"name": tool, "args": {"query": query}}
 
-    runner = agent.execute_python_code
-    assert runner is sandbox.execute_python_code
+    runner = sandbox.execute_python_code
     runner_calls = []
 
     def call_runner(generated_code):
@@ -51,7 +51,11 @@ def test_chat_stream_reports_generated_python_as_unverified(
         return runner(generated_code)
 
     monkeypatch.setattr(agent, "get_llm", FakeLLM)
-    monkeypatch.setattr(agent, "execute_python_code", call_runner)
+    if agent is coding:
+        assert coding.execute_python_code is sandbox.execute_python_code
+        monkeypatch.setattr(coding, "execute_python_code", call_runner)
+    else:
+        monkeypatch.setattr(sandbox, "execute_python_code", call_runner)
     monkeypatch.setattr(lang_graph_rag, "route_with_jev", route)
     monkeypatch.setattr(chat.chat_service, "SEMANTIC_CACHE_ENABLED", False)
 
@@ -88,8 +92,9 @@ def test_chat_stream_reports_generated_python_as_unverified(
             assert all(event["type"] != "error" for event in events)
             [result] = [event["response"] for event in events if event["type"] == "metadata"]
             assert result["type"] == response_type
-            assert runner_calls == [code]
+            assert runner_calls == ([code] if agent is coding else [])
             assert not replies
+            assert len(prompts) == 1
             assert all(result[key] == [] for key in (
                 "video_url", "title", "filename", "start_timestamp", "end_timestamp", "confidence"
             ))
@@ -102,8 +107,8 @@ def test_chat_stream_reports_generated_python_as_unverified(
         assert f"```python\n{code}\n```" in result["text"]
         assert "disabled" in result["text"]
     else:
-        assert "No computed verification result available." in prompts[-1]
         assert result["math_data"]["steps"] == steps
         verification = result["math_data"]["verification"]
         assert verification["status"] == "warning"
-        assert "disabled" in verification["details"]
+        assert "not verified" in verification["details"].lower()
+        assert "disabled" in verification["details"].lower()

@@ -8,15 +8,24 @@ from langgraph.graph import END, START, StateGraph
 
 from src.generation.llm_model import get_llm
 from src.rag_core.tools.sandbox import execute_python_code, is_long_running
+from src.rag_core.utils import uses_vietnamese
 
 
 class CodingState(TypedDict):
     query: str
+    chat_history: str
     code: str
     is_heavy: bool
     explanation: str
     response: dict
     references: list
+
+
+_EXPLANATION_MARKER = "EXPLANATION:"
+_OUTPUT_RULES = f"""
+- If the student asks for an explanation, start the reply with {_EXPLANATION_MARKER} and answer in prose in the same language as the student's current request, unless the student explicitly asks for another language. Use the conversation history when the request refers to earlier turns, and include code only if useful.
+- Otherwise, return only Python code inside a ```python...``` block. Make sure to print the result (`print`).
+"""
 
 
 def extract_code(text: str) -> str:
@@ -39,7 +48,7 @@ def extract_code(text: str) -> str:
 
 
 async def generate_code(state: CodingState):
-    """Generate initial Python code for the user's request.
+    """Generate Python code, or a prose explanation when the student asks for one.
 
     If the request references lecture content, retrieve extra context so the
     code aligns with course terminology and patterns.
@@ -51,6 +60,8 @@ async def generate_code(state: CodingState):
 
     llm = get_llm()
     query = state.get("query", "")
+    chat_history = state.get("chat_history", "")
+    history_section = f"\nConversation history:\n{chat_history}\n" if chat_history else ""
     lecture_context = ""
     references = []
     if should_use_rag(query):
@@ -62,24 +73,36 @@ You are a Python programming expert supporting students.
 
 Relevant lecture context (may be in Vietnamese):
 {context}
-
+{history_section}
 Request: {query}
-Write Python code that solves the request above, staying faithful to the terminology and approach from the lecture when applicable.
-Return only the code inside a ```python...``` block. Make sure to print the result (`print`).
-""")
+Fulfill the request above, staying faithful to the terminology and approach from the lecture when applicable.
+""" + _OUTPUT_RULES)
         res = await llm.ainvoke(
-            prompt.format(query=query, context=lecture_context)
+            prompt.format(
+                query=query,
+                context=lecture_context,
+                history_section=history_section,
+            )
         )
 
     else:
         prompt = ChatPromptTemplate.from_template("""
-You are a Python programming expert. Write Python code to solve the following request:
+You are a Python programming expert supporting students. Fulfill the following request:
+{history_section}
 Request: {query}
-Return only Python code inside a ```python...``` block. Make sure to print the result (`print`).
-""")
+""" + _OUTPUT_RULES)
         res = await llm.ainvoke(
-            prompt.format(query=query)
+            prompt.format(query=query, history_section=history_section)
         )
+
+    content = res.content.strip()
+    if content.startswith(_EXPLANATION_MARKER):
+        return {
+            "code": "",
+            "is_heavy": False,
+            "explanation": content.removeprefix(_EXPLANATION_MARKER).strip(),
+            "references": references,
+        }
 
     code = extract_code(res.content)
     return {"code": code, "is_heavy": is_long_running(code), "references": references}
@@ -88,40 +111,78 @@ Return only Python code inside a ```python...``` block. Make sure to print the r
 async def explain_heavy_code(state: CodingState):
     """Ask the LLM to explain each part of the code for students."""
     llm = get_llm()
+    query = state.get("query", "")
+    chat_history = state.get("chat_history", "")
+    history_section = f"\nConversation history:\n{chat_history}\n" if chat_history else ""
     prompt = ChatPromptTemplate.from_template("""
-Briefly explain each main part of the following Python snippet in English.
+Briefly explain each main part of the following Python snippet in the same language as the student's current request, unless the student explicitly asks for another language.
 Write from a teaching perspective: explain why each part is done, not just what it does.
 Do not repeat the code. Return only the explanation.
+{history_section}
+Student request: {query}
 
 ```python
 {code}
 ```
 """)
-    res = await llm.ainvoke(prompt.format(code=state["code"]))
+    res = await llm.ainvoke(
+        prompt.format(
+            code=state["code"],
+            query=query,
+            history_section=history_section,
+        )
+    )
     return {"explanation": res.content}
 
 
 def format_response(state: CodingState):
-    """Format the generated code, verification status, and local training instructions if needed."""
+    """Format the explanation, or the code with verification status and training instructions."""
     code = state["code"]
-    result = execute_python_code(code)
-    text = (
-        f"### Code for your request\n\n"
-        f"```python\n{code}\n```\n\n"
-        f"⚠️ **{result['stderr']}**\n\n"
-    )
-    if state["is_heavy"]:
-        explanation = state.get("explanation", "")
-        if explanation.strip():
-            text += f"### 📖 Step-by-step Explanation\n\n{explanation}\n\n"
-        text += (
-            "⚠️ **This training script needs to be run locally.**\n\n"
-            "**How to run:**\n"
-            "1. Install required dependencies (e.g., `pip install tensorflow` or `pip install torch`)\n"
-            "2. Save the code to `solution.py`\n"
-            "3. Run: `python solution.py`\n\n"
-            "**Training note:** Adjust `epochs` and `batch_size` to fit your machine's resources."
+    vietnamese = uses_vietnamese(state.get("query", ""))
+    if vietnamese:
+        unverified = "⚠️ **Chức năng xác minh thực thi mã Python đã bị tắt.**"
+    else:
+        unverified = f"⚠️ **{execute_python_code(code)['stderr']}**"
+    if not code:
+        text = state.get("explanation", "")
+        if "```" in text:
+            text += f"\n\n{unverified}"
+    elif vietnamese:
+        text = (
+            f"### Mã nguồn cho yêu cầu của bạn\n\n"
+            f"```python\n{code}\n```\n\n"
+            f"{unverified}\n\n"
         )
+        if state["is_heavy"]:
+            explanation = state.get("explanation", "")
+            if explanation.strip():
+                text += f"### 📖 Giải thích từng bước\n\n{explanation}\n\n"
+            text += (
+                "⚠️ **Đoạn mã huấn luyện này cần được chạy cục bộ.**\n\n"
+                "**Cách chạy:**\n"
+                "1. Cài đặt các thư viện cần thiết (ví dụ: `pip install tensorflow` hoặc `pip install torch`)\n"
+                "2. Lưu mã vào tệp `solution.py`\n"
+                "3. Chạy lệnh: `python solution.py`\n\n"
+                "**Lưu ý huấn luyện:** Điều chỉnh `epochs` và `batch_size` cho phù hợp với tài nguyên máy của bạn."
+            )
+    else:
+        text = (
+            f"### Code for your request\n\n"
+            f"```python\n{code}\n```\n\n"
+            f"{unverified}\n\n"
+        )
+        if state["is_heavy"]:
+            explanation = state.get("explanation", "")
+            if explanation.strip():
+                text += f"### 📖 Step-by-step Explanation\n\n{explanation}\n\n"
+            text += (
+                "⚠️ **This training script needs to be run locally.**\n\n"
+                "**How to run:**\n"
+                "1. Install required dependencies (e.g., `pip install tensorflow` or `pip install torch`)\n"
+                "2. Save the code to `solution.py`\n"
+                "3. Run: `python solution.py`\n\n"
+                "**Training note:** Adjust `epochs` and `batch_size` to fit your machine's resources."
+            )
     refs = state.get("references", [])
     return {"response": {
         "text": text,
