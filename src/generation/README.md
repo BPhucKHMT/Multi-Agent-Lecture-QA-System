@@ -34,6 +34,7 @@ generation/
 | `myAPIKey` | OpenAI API key |
 | `OPENAI_MODEL` | Default chat model (`gpt-6-luna`) |
 | `OPENAI_SUPERVISOR_MODEL` | Fallback model when Experiential Jev fails (`gpt-6-luna`) |
+| `OPENAI_PROXY` | Optional proxy for all `ChatOpenAI` traffic; takes precedence over `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`. New `ChatOpenAI` clients must use `openai_proxy_kwargs()` to keep that precedence |
 | `EXPERIENTIAL_API_KEY` | Server-side Experiential Labs API key (`xpl_...`) |
 
 ---

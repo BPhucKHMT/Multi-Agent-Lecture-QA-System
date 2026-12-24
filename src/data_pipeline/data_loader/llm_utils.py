@@ -23,11 +23,13 @@ def call_llm_api(
         raise ValueError("Missing myAPIKey in environment to call the LLM API.")
 
     from langchain_openai import ChatOpenAI
+    from src.generation.llm_model import openai_proxy_kwargs
 
     model_name = os.getenv("OPENAI_MODEL", "gpt-6-luna")
     llm = ChatOpenAI(
         api_key=auth_token,
         model=model_name,
+        **openai_proxy_kwargs(),
     )
 
     messages = [{"role": "system", "content": system_prompt}]

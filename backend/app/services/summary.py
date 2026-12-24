@@ -130,7 +130,7 @@ async def summarize_video(video_id: str, redis_client=None) -> dict[str, str]:
     prompt = SUMMARY_PROMPT.format(transcript_text=transcript_text[:24000])
     try:
         response = await get_llm().ainvoke([HumanMessage(content=prompt)])
-        summary = response.text().strip()
+        summary = response.text.strip()
     except Exception as error:
         logger.error("Failed to generate video summary (%s).", type(error).__name__)
         raise SummaryUnavailableError from None

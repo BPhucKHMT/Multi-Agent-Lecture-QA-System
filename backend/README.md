@@ -76,7 +76,7 @@ backend/
 - SQLAlchemy 2.0 + psycopg2 + Alembic (PostgreSQL)
 - redis 5.1.1
 - python-jose + passlib (JWT + bcrypt)
-- pydantic 2.9.2 + pydantic-settings
+- pydantic + pydantic-settings (versions pinned in `requirements.txt`)
 - httpx (internal HTTP calls)
 
 ---

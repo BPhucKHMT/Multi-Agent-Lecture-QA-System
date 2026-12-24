@@ -1,4 +1,4 @@
-from langchain.retrievers import EnsembleRetriever
+from langchain_classic.retrievers import EnsembleRetriever
 
 '''
 Ensemble retriever usage:
