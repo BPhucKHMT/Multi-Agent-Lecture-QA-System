@@ -51,9 +51,25 @@ def get_supervisor_llm():
         "reasoning_effort": "none",
         "streaming": False,
         "max_tokens": max_tokens,
+        # Keep Chat Completions API for gpt-6* tool calling to match pre-upgrade behavior.
+        "use_responses_api": False,
     }
     openai_proxy = os.getenv("OPENAI_PROXY")
     if openai_proxy:
+        verify = httpx.create_ssl_context(trust_env=True)
+        # Prevent HTTP(S)_PROXY/NO_PROXY from shadowing explicit OPENAI_PROXY under langchain-openai 1.x.
+        # Clear openai_proxy on ChatOpenAI so it accepts our preconfigured clients instead of rejecting both.
+        kwargs["openai_proxy"] = None
+        kwargs["http_client"] = DefaultHttpxClient(
+            proxy=openai_proxy,
+            trust_env=False,
+            verify=verify,
+        )
+        kwargs["http_async_client"] = DefaultAsyncHttpxClient(
+            proxy=openai_proxy,
+            trust_env=False,
+            verify=verify,
+        )
         return ChatOpenAI(**kwargs)
 
     # Dedicated transport skips system proxies while still honoring CA certs from the environment.

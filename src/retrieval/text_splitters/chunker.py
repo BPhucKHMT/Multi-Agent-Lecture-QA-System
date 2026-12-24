@@ -5,7 +5,7 @@ from collections import deque
 from pathlib import Path
 from typing import List, Any
 from dotenv import load_dotenv
-from langchain.schema import Document
+from langchain_core.documents import Document
 
 from src.data_pipeline.data_loader.utils import load_config
 

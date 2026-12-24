@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 
 from langchain_experimental.text_splitter import SemanticChunker
 from langchain_huggingface import HuggingFaceEmbeddings
-from langchain.schema import Document
+from langchain_core.documents import Document
 from dotenv import load_dotenv
 
 # Ensure UTF-8 output on Windows
