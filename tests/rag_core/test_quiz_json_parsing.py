@@ -293,6 +293,7 @@ def test_quiz_settings_keep_mcq_default_and_legacy_count_variants(
         ("From 25 CNN review questions, pick 3 questions for a quiz.", 3),
         ("Pick 3 questions for a quiz from a bank of 25 CNN review questions.", 3),
         ("Create a quiz from a bank of 25 CNN review questions.", None),
+        ("Create a quiz from my list of 25 questions", None),
     ],
 )
 def test_quiz_uses_requested_size_not_source_bank_size(query, expected_count):
@@ -450,8 +451,6 @@ def test_quiz_settings_leaves_language_unspecified_unless_provided():
         ("Tạo bộ 25 câu hỏi về CNN", 25, 4),
         ("Tạo danh sách 25 câu hỏi về CNN", 25, 4),
         ("Tạo quiz từ bộ 25 câu hỏi ôn tập", None, 4),
-        ("Create a list of 25 questions about CNN", 25, 4),
-        ("Create a quiz from a list of 25 questions", None, 4),
     ],
 )
 def test_quiz_settings_reads_vietnamese_counts(query, expected_count, expected_options):

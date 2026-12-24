@@ -62,7 +62,7 @@ _REQUESTED_QUESTION_COUNT_PATTERN = re.compile(
 )
 _SOURCE_QUESTION_PREFIX_PATTERN = re.compile(
     r"\b(?:(?:từ|trong)(?:\s+(?:bộ|danh\s+sách))?|ngân\s+hàng"
-    r"|(?:from|among|in)(?:\s+(?:a|the)\s+list\s+of)?|bank\s+of)\s*$",
+    r"|from|among|in|bank\s+of|list\s+of)\s*$",
     re.IGNORECASE,
 )
 _OPTION_COUNT_PATTERN = re.compile(
