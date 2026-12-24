@@ -19,6 +19,44 @@ it.each([
   expect(html).toContain(`Read <a href="${url}" target="_blank" rel="noreferrer">[0]</a>`);
 });
 
+it.each([
+  ["http", "http://attacker.test/a.png?q=secret", "http://attacker.test/a.png?q=secret"],
+  ["https", "https://attacker.test/a.png?q=secret", "https://attacker.test/a.png?q=secret"],
+  ["protocol-relative", "//attacker.test/a.png?q=secret", "https://attacker.test/a.png?q=secret"],
+])("shows a link instead of loading an %s image", (_kind, src, href) => {
+  for (const content of [`![Plot](${src})`, `![Plot][ref]\n\n[ref]: ${src}`]) {
+    const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);
+
+    expect(html).not.toContain("<img");
+    expect(html).toContain(`<a href="${href}" target="_blank" rel="noreferrer">Plot (attacker.test)</a>`);
+  }
+});
+
+it.each([
+  ["![Plot](data:image/png;base64,iVBORw0KGgo=)", "<p>Plot</p>"],
+  ["![](/logo.png)", "<p>Image</p>"],
+  ["[![Plot](https://attacker.test/a.png)](https://example.test/page)",
+    '<p><a href="https://example.test/page" target="_blank" rel="noreferrer">Plot</a></p>'],
+])("shows only text for an image that gets no link of its own in %s", (content, expected) => {
+  const html = renderToStaticMarkup(<MarkdownRenderer content={content} />);
+
+  expect(html).not.toContain("<img");
+  expect(html).toContain(expected);
+});
+
+it.each([
+  ["raw HTML", '<img src="https://attacker.test/a.png">'],
+  ["KaTeX", String.raw`$\includegraphics{https://attacker.test/a.png}$`],
+])("creates no image element from %s", (_kind, content) => {
+  expect(renderToStaticMarkup(<MarkdownRenderer content={content} />)).not.toContain("<img");
+});
+
+it("keeps the host readable after a direction override in the alt text", () => {
+  const html = renderToStaticMarkup(<MarkdownRenderer content={"![\u202ePlot](https://attacker.test/a.png)"} />);
+
+  expect(html).toContain(">Plot (attacker.test)</a>");
+});
+
 it("renders unfinished display math as source until the math fence closes", () => {
   const partial = String.raw`Derivative $x^2$.
 
