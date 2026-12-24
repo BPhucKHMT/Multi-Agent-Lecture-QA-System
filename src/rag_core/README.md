@@ -38,6 +38,7 @@ rag_core/
 ├── state.py               # State schema used in the graph
 ├── resource_manager.py    # Prewarm/cache heavy resources
 ├── offline_rag.py         # Tutor retrieval and answer generation
+├── team/                  # Agent team: planner, parallel specialists, synthesizer, call limits
 ├── agents/
 │   ├── tutor.py           # Lecture knowledge RAG agent
 │   ├── coding.py          # Code generation and explanation agent
@@ -64,6 +65,18 @@ The Supervisor selects an agent based on intent:
 
 The Supervisor selects the route via Jev and falls back to Luna on Jev failure; Direct answers the latest human message when the tool passes no query.
 
+### Agent team
+
+In the same request, Jev also answers `effort`: `single` or `team`. When `AGENT_TEAM_ENABLED=true`, `effort` is `team`, and the route is not Direct, the question goes to `team/graph.py` instead of one agent:
+
+1. **Planner**: one model call splits the question into 1–3 standalone tasks. An unusable plan becomes one task for the agent the Supervisor chose.
+2. **Specialists**: the existing Tutor, Math, Coding, and Quiz agents run in parallel, each with a 60-second limit. At most one Coding and one Quiz task run per question.
+3. **Synthesizer**: one model call combines the results. Only its tokens are streamed. Lecture passages from all Tutor tasks are merged and renumbered; citation metadata comes from those passages, not from model output.
+
+If some specialists fail, the answer names the missing parts, sets `incomplete`, and is not cached. If all fail, the chat turn fails. A Luna fallback in the Supervisor always uses the single-agent path.
+
+`PUQ_MAX_MODEL_CALLS` (default 12, counting the Jev request) stops any question before it makes more model calls. HTTP retries inside the SDK are not counted.
+
 ---
 
 ## Response Contract
@@ -78,7 +91,7 @@ Agents should return a dict shaped like:
 }
 ```
 
-Complete responses must contain displayable content and equal-length source arrays. For `rag` responses, non-empty source URLs must be absolute HTTP(S) URLs. The Math agent must return valid `math_data` containing the goal, steps, and verification status. Math results missing valid structure are treated as chat turn errors. The Quiz agent must return valid `quizzes`. See [Quiz rules](agents/README.md#quiz) and [backend service flow](../../backend/app/services/README.md#chat-service).
+Complete responses must contain displayable content and equal-length source arrays. For `rag` responses, non-empty source URLs must be absolute HTTP(S) URLs. The Math agent must return valid `math_data` containing the goal, steps, and verification status. Math results missing valid structure are treated as chat turn errors. The Quiz agent must return valid `quizzes`. A `rag` response from the agent team may also carry `quizzes`, shown under the text. See [Quiz rules](agents/README.md#quiz) and [backend service flow](../../backend/app/services/README.md#chat-service).
 
 ---
 
