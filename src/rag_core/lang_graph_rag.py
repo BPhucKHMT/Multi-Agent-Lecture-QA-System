@@ -39,7 +39,7 @@ from src.rag_core.agents.quiz import node_quiz
 from src.rag_core.agents.coding import build_coding_subgraph
 from src.rag_core.agents.math import build_math_subgraph
 
-from src.rag_core.utils import _extract_tool_args_from_state
+from src.rag_core.utils import _extract_tool_args_from_state, format_chat_history
 from src.rag_core.agents.direct import node_direct_answer
 
 logger = logging.getLogger(__name__)
@@ -226,10 +226,10 @@ async def node_supervisor(
 ):
     """Route via Experiential Labs Jev, falling back to GPT-6 Luna on failure."""
     messages = state.get("messages", [])
+    input_text = ""
 
     try:
         chat_history = messages[:-1] if messages and isinstance(messages[-1], HumanMessage) else messages
-        input_text = ""
         if messages:
             last_message = messages[-1]
             if isinstance(last_message, HumanMessage):
@@ -318,7 +318,7 @@ async def node_supervisor(
         logger.error("Supervisor error: %s", type(error).__name__)
         return {
             "tool_calls": [
-                {"name": "AskGeneral", "args": {"query": "Supervisor routing error."}}
+                {"name": "AskGeneral", "args": {"query": input_text}}
             ]
         }
 
@@ -368,9 +368,13 @@ async def node_coding_wrapper(
     """Adapter between the shared graph State and the Coding subgraph."""
     args = _extract_tool_args_from_state(state, "CodeAssistant")
     query = args.get("query", "")
+    chat_history = format_chat_history(state.get("messages", []))
+    payload = {"query": query}
+    if chat_history:
+        payload["chat_history"] = chat_history
     invoke_kwargs = {"config": config} if config is not None else {}
     res = await coding_subgraph.ainvoke(
-        {"query": query},
+        payload,
         **invoke_kwargs,
     )
     return {"response": res.get("response", {})}
@@ -382,8 +386,12 @@ async def node_math_wrapper(
     """Adapter between the shared graph State and the Math subgraph."""
     args = _extract_tool_args_from_state(state, "MathSolver")
     query = args.get("query", "")
+    chat_history = format_chat_history(state.get("messages", []))
+    payload = {"query": query}
+    if chat_history:
+        payload["chat_history"] = chat_history
     invoke_kwargs = {"config": config} if config is not None else {}
-    res = await math_subgraph.ainvoke({"query": query}, **invoke_kwargs)
+    res = await math_subgraph.ainvoke(payload, **invoke_kwargs)
     return {"response": res.get("response", {})}
 
 

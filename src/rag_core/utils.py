@@ -37,6 +37,25 @@ def normalize_source_url(value: str) -> str | None:
     return url
 
 
+def format_chat_history(messages: list) -> str:
+    """Format messages before the latest human turn as plain conversation history."""
+    if not messages:
+        return ""
+
+    current_turn_index = len(messages) - 1
+    # Supervisor fallback may append a tool call after the latest human message.
+    for index in range(current_turn_index, -1, -1):
+        if getattr(messages[index], "type", None) == "human":
+            current_turn_index = index
+            break
+
+    history_str = ""
+    for message in messages[:current_turn_index]:
+        role = "User" if getattr(message, "type", None) == "human" else "Assistant"
+        history_str += f"{role}: {getattr(message, 'content', '')}\n"
+    return history_str
+
+
 def _extract_tool_args_from_state(state: State, tool_name: str) -> dict:
     """Extract tool arguments from state or messages."""
     tool_calls = state.get("tool_calls") or []

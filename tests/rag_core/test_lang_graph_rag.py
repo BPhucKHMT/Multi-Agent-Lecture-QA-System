@@ -490,3 +490,91 @@ def test_node_supervisor_falls_back_to_tutor_when_output_empty_and_no_tool_calls
 
     assert result["tool_calls"][0]["name"] == "AskTutor"
     assert result["tool_calls"][0]["args"]["query"] == "what is a linear regression model"
+
+
+def test_node_supervisor_keeps_student_question_when_supervisor_fails(monkeypatch):
+    class _BrokenLLM:
+        async def ainvoke(self, _messages, **_kwargs):
+            raise RuntimeError("luna unavailable")
+
+    monkeypatch.setattr(lang_graph_rag, "supervisor_llm", _BrokenLLM())
+
+    result = asyncio.run(lang_graph_rag.node_supervisor(
+        {"messages": [HumanMessage(content="Giải thích lại bước 2")]}
+    ))
+
+    assert result["tool_calls"] == [
+        {"name": "AskGeneral", "args": {"query": "Giải thích lại bước 2"}}
+    ]
+
+
+def test_nested_coding_and_math_wrappers_forward_chat_history(monkeypatch):
+    class _NestedSubgraph:
+        def __init__(self, response_type):
+            self.response_type = response_type
+            self.calls = []
+
+        async def ainvoke(self, payload, **kwargs):
+            self.calls.append((payload, kwargs))
+            return {"response": {"type": self.response_type}}
+
+    coding_nested = _NestedSubgraph("coding")
+    math_nested = _NestedSubgraph("math")
+    monkeypatch.setattr(lang_graph_rag, "coding_subgraph", coding_nested)
+    monkeypatch.setattr(lang_graph_rag, "math_subgraph", math_nested)
+
+    messages = [
+        HumanMessage(content="Solve x + 1 = 3"),
+        AIMessage(content="Step 1: subtract 1. Step 2: x = 2."),
+        HumanMessage(content="Explain step 2 again"),
+    ]
+    expected_history = "User: Solve x + 1 = 3\nAssistant: Step 1: subtract 1. Step 2: x = 2.\n"
+
+    asyncio.run(lang_graph_rag.node_coding_wrapper({
+        "messages": messages,
+        "tool_calls": [{"name": "CodeAssistant", "args": {"query": "Explain step 2 again"}}],
+    }))
+    asyncio.run(lang_graph_rag.node_math_wrapper({
+        "messages": messages,
+        "tool_calls": [{"name": "MathSolver", "args": {"query": "Explain step 2 again"}}],
+    }))
+
+    assert coding_nested.calls == [(
+        {"query": "Explain step 2 again", "chat_history": expected_history},
+        {},
+    )]
+    assert math_nested.calls == [(
+        {"query": "Explain step 2 again", "chat_history": expected_history},
+        {},
+    )]
+
+
+def test_node_direct_answer_passes_history_language_and_vietnamese_greeting(monkeypatch):
+    from src.rag_core.agents import direct as direct_agent
+
+    prompts = []
+    tags_seen = []
+
+    class _RecordingLLM:
+        async def ainvoke(self, prompt, **kwargs):
+            prompts.append(prompt)
+            tags_seen.append(kwargs.get("config", {}).get("tags", []))
+            return AIMessage(content="Xin chào!")
+
+    monkeypatch.setattr(direct_agent, "get_llm", lambda: _RecordingLLM())
+
+    result = asyncio.run(direct_agent.node_direct_answer({
+        "messages": [
+            HumanMessage(content="Tôi tên là An"),
+            AIMessage(content="Chào An!"),
+            HumanMessage(content="Xin chào"),
+        ]
+    }))
+
+    assert result["response"]["text"] == "Xin chào!"
+    assert len(prompts) == 1
+    assert "final_answer" in tags_seen[0]
+    assert "in English" not in prompts[0]
+    assert "same language as the student's current message" in prompts[0]
+    assert "User: Tôi tên là An" in prompts[0]
+    assert "Assistant: Chào An!" in prompts[0]

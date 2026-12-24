@@ -21,6 +21,7 @@ from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
 from src.rag_core.utils import (
+    format_chat_history,
     has_visible_text,
     normalize_source_url,
     strip_directional_overrides,
@@ -67,6 +68,18 @@ _OPTION_COUNT_PATTERN = re.compile(
     r"\b([1-9]\d*)\s*(?:options?|choices?)\b",
     re.IGNORECASE,
 )
+_HISTORY_REFERENCE_PATTERN = re.compile(
+    r"\b(?:this|that|it|above|previous|earlier|same|those|these|"
+    r"just\s+(?:discussed|covered|explained|learned)|"
+    r"này|đó|nó|trên|trước|vừa\s+(?:rồi|học|nói|giải\s+thích))\b",
+    re.IGNORECASE,
+)
+
+
+def _refers_to_history(text: str) -> bool:
+    return bool(text) and _HISTORY_REFERENCE_PATTERN.search(text) is not None
+
+
 QUIZ_INPUT_ERRORS = {
     "num_questions": "Quiz error: Could not determine the requested number of questions.",
     "options_per_question": "Quiz error: Could not determine the requested number of options.",
@@ -212,7 +225,7 @@ def _quiz_settings(args: dict, query: str) -> dict:
         "question_type": question_type,
         "num_questions": question_count,
         "difficulty": _text_setting(args, "difficulty"),
-        "language": _text_setting(args, "language", "en"),
+        "language": _text_setting(args, "language", "").strip(),
         "options_per_question": option_count,
         "target_audience": _text_setting(args, "target_audience"),
         "include_answers": include_answers if isinstance(include_answers, bool) else True,
@@ -289,18 +302,26 @@ async def node_quiz(state: State):
     if quiz_args.get("options_per_question_from_query") is True and settings["options_per_question"] is None:
         return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["options_per_question"])}
 
+    chat_history = format_chat_history(messages)
+    history_section = f"\nConversation history:\n{chat_history}\n" if chat_history else ""
+    retrieval_query = (
+        f"{chat_history}\n{query}"
+        if chat_history and (_refers_to_history(settings["topic"]) or _refers_to_history(query))
+        else query
+    )
+
     retriever = await resource_manager.acquire_resource(resource_manager.get_vector_retriever)
     reranker = await resource_manager.acquire_resource(resource_manager.get_reranker)
     from langchain_core.runnables import RunnableLambda
 
     with measure_rag_stage("retrieval"):
         docs = (
-            await retriever.ainvoke(query)
+            await retriever.ainvoke(retrieval_query)
             if hasattr(retriever, "ainvoke")
-            else await retriever.aget_relevant_documents(query)
+            else await retriever.aget_relevant_documents(retrieval_query)
         )
     rerank_chain = RunnableLambda(
-        lambda d: reranker.rerank(d, query)[:5]
+        lambda d: reranker.rerank(d, retrieval_query)[:5]
     ).with_config(run_name="rag_rerank")
     with measure_rag_stage("rerank"):
         reranked_docs = await rerank_chain.ainvoke(docs)
@@ -328,15 +349,16 @@ REQUIREMENTS:
 - For multiple_choice: generate exactly options_per_question options; if null, follow the count in the original request; if unspecified, generate 4 (A, B, C, D).
 - For true_false: generate exactly two True/False options in the requested language.
 - For short_answer: options must be an empty array; do not turn short-answer questions into multiple-choice questions.
-- Apply difficulty, language, topic, target_audience, and tags when provided; if language is "other", follow the language named in the original request. Default to English when unspecified.
+- Apply difficulty, language, topic, target_audience, and tags when provided. If language is explicitly set, use that language; if language is "other", follow the language named in the original request; if language is empty or unspecified, write the quiz in the same language as the student's current request unless the student explicitly requests another language.
+- Use the conversation history if the request or topic refers to earlier messages.
 - Test concepts, principles, and reasoning; avoid trivia or memorized numbers.
 - Every question must include the exact video_url, video_title, and timestamp from the transcript.
 - Always generate correct_answer and explanation in the internal JSON; the system strips fields the user asked to hide.
-- Keep explanations concise and natural; write content in the requested language (English by default).
+- Keep explanations concise and natural; write all quiz content in the language determined above.
 
 TRANSCRIPT DATA:
 {context}
-
+{history_section}
 Original user request:
 {query}
 
@@ -351,6 +373,7 @@ Return raw JSON matching the schema without markdown fences.
     chain = llm_chain | parser
     invoke_input = {
         "context": context_str,
+        "history_section": history_section,
         "query": query,
         "quiz_settings": json.dumps(settings, ensure_ascii=False),
         "format_instructions": parser.get_format_instructions(),

@@ -5,14 +5,19 @@ import unicodedata
 from src.rag_core import resource_manager
 
 _LECTURE_SIGNALS = (
+    "bài giảng",
     "lecture",
+    "theo slide",
     "according to the slides",
     "from the slides",
+    "trích dẫn",
     "citation",
     "cite",
+    "nguồn",
     "source",
     "machine learning",
     "deep learning",
+    "trí tuệ nhân tạo",
     "artificial intelligence",
 )
 
