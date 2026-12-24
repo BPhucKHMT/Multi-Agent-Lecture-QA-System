@@ -142,6 +142,7 @@ def missing_modules(module_names: list[str]) -> list[str]:
 
 def create_llm() -> Any:
     from langchain_openai import ChatOpenAI
+    from src.generation.llm_model import openai_proxy_kwargs
 
     api_key = os.getenv("myAPIKey") or os.getenv("OPENAI_API_KEY")
     if not api_key:
@@ -152,6 +153,7 @@ def create_llm() -> Any:
         model=os.getenv("QA_BENCHMARK_OPENAI_MODEL", os.getenv("OPENAI_MODEL", "gpt-6-luna")),
         streaming=False,
         max_tokens=int(os.getenv("QA_BENCHMARK_MAX_TOKENS", "512")),
+        **openai_proxy_kwargs(),
     )
 
 

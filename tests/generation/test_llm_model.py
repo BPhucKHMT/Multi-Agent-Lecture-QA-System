@@ -84,13 +84,19 @@ def test_supervisor_keeps_default_stream_usage(monkeypatch, proxy_env):
         asyncio.run(model.root_async_client.close())
 
 
-def test_supervisor_preserves_explicit_provider_proxy(monkeypatch, proxy_env):
-    monkeypatch.setenv("OPENAI_PROXY", "http://provider-proxy.example.test:8080")
-    model = get_supervisor_llm()
+@pytest.mark.parametrize("factory", [get_llm, get_internal_llm, get_supervisor_llm])
+def test_explicit_provider_proxy_overrides_environment_proxies(monkeypatch, proxy_env, factory):
+    monkeypatch.setenv("OPENAI_PROXY", "http://provider-proxy.example.test:9090")
+    model = factory()
     try:
-        url = httpx.URL("https://direct.example.test")
-        for client in (model.http_client, model.http_async_client):
-            assert client._transport_for_url(url) is not client._transport
+        for client in (model.root_client._client, model.root_async_client._client):
+            for url in (
+                "http://supervisor.example.test",
+                "https://supervisor.example.test",
+                "https://direct.example.test",
+            ):
+                transport = client._transport_for_url(httpx.URL(url))
+                assert transport._pool._proxy_url.host == b"provider-proxy.example.test"
     finally:
         model.root_client.close()
         asyncio.run(model.root_async_client.close())

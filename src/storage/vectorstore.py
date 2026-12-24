@@ -1,6 +1,6 @@
 from langchain_chroma import Chroma
 from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain.schema import Document
+from langchain_core.documents import Document
 import os
 from src.shared.config import get_path
 
@@ -107,4 +107,4 @@ if __name__ == "__main__":
     print("VectorDB initialized.")
     print("Fetching documents...")
     retriver = vector_db.get_retriever()
-    print("retrieve", retriver.get_relevant_documents("what is naive bayes?"))
+    print("retrieve", retriver.invoke("what is naive bayes?"))

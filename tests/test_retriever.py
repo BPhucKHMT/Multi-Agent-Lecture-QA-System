@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-from langchain.schema import Document
+from langchain_core.documents import Document
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.fspath(PROJECT_ROOT))
