@@ -28,6 +28,7 @@ import os
 import time
 
 
+from src.rag_core.utils import answer_language_line
 from src.shared.metrics import (
     RAG_QUERY_EXPANSION_DECISIONS,
     RAG_RERANK_INPUT_DOCUMENTS,
@@ -108,6 +109,7 @@ Transcript JSON:
 
 Current question:
 {question}
+{answer_language}
 
 Format instructions:
 {format_instructions}
@@ -322,9 +324,12 @@ ALWAYS place the "text" key FIRST in the JSON object to support lowest-latency s
     def get_answer_chain(self):
         """Chain containing only the answer generation step for clean streaming."""
         from langchain_core.output_parsers import JsonOutputParser
+        from langchain_core.runnables import RunnablePassthrough
 
         parser = JsonOutputParser(pydantic_object=TutorOutput)
 
-        return self.prompt.partial(
+        return RunnablePassthrough.assign(
+            answer_language=lambda inputs: answer_language_line(inputs["question"])
+        ) | self.prompt.partial(
             format_instructions=parser.get_format_instructions()
         ) | self.llm.with_config(tags=["final_answer_json"])

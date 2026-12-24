@@ -513,7 +513,8 @@ def test_node_quiz_ignores_history_and_localizes_labels(
 
     assert retrievals == [retrieval_query]
     [prompt] = prompts
-    assert f"Original user request:\n{message}\n" in prompt
+    language = "Vietnamese" if vietnamese else "English"
+    assert f"Original user request:\n{message}\nAnswer language: {language}" in prompt
     assert "gradient descent" not in prompt
     assert "same language as the student's current request" in prompt
     expected = (

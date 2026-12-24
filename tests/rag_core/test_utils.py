@@ -1,6 +1,6 @@
 import pytest
 
-from src.rag_core.utils import uses_vietnamese
+from src.rag_core.utils import answer_language_line, uses_vietnamese
 
 
 @pytest.mark.parametrize(
@@ -43,3 +43,24 @@ def test_uses_vietnamese_follows_question_language(question, expected):
 )
 def test_uses_vietnamese_prefers_selected_language(language, expected):
     assert uses_vietnamese("Tạo quiz về CNN", language) is expected
+
+
+@pytest.mark.parametrize(
+    ("question", "language", "expected"),
+    [
+        ("What is a CNN?", "", "English, unless the request is Vietnamese typed without accents, then Vietnamese"),
+        ("CNN la gi", "", "English, unless the request is Vietnamese typed without accents, then Vietnamese"),
+        ("CNN là gì?", "", "Vietnamese, unless the request asks for another language."),
+        ("Tạo quiz bằng tiếng Pháp", "other", "Vietnamese, unless the request asks for another language."),
+        ("Giải thích CNN bằng tiếng Anh", "", "English."),
+        ("Giai thich CNN bang tieng Anh", "", "English."),
+        ("Explain CNN in Vietnamese", "", "Vietnamese."),
+        ("Tạo quiz về CNN", "en", "English."),
+        ("Create a quiz about CNN", "vi", "Vietnamese."),
+        ("Create a quiz about CNN", "French", "French."),
+    ],
+)
+def test_answer_language_line_names_target_language(question, language, expected):
+    line = answer_language_line(question, language)
+    assert line.startswith(f"Answer language: {expected}")
+    assert line.endswith("Translate lecture content into the answer language.")

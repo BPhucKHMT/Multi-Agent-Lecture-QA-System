@@ -52,6 +52,28 @@ def uses_vietnamese(question: object, language: str = "") -> bool:
     return _VIETNAMESE_LETTERS.search(prose) is not None
 
 
+def answer_language_line(question: object, language: str = "") -> str:
+    """Name the answer language for prompts that carry Vietnamese lecture transcripts."""
+    language = language.strip()
+    vietnamese = uses_vietnamese(question, language)
+    prose = normalize_for_matching(_CODE_TEXT.sub(" ", str(question or "").lower()))
+    if normalize_for_matching(language) in ("", "other"):
+        if _ANSWER_LANGUAGE.search(prose):
+            target = "Vietnamese" if vietnamese else "English"
+        elif vietnamese:
+            target = "Vietnamese, unless the request asks for another language"
+        else:
+            target = (
+                "English, unless the request is Vietnamese typed without accents, "
+                "then Vietnamese; if it asks for another language, use that one"
+            )
+    elif vietnamese:
+        target = "Vietnamese"
+    else:
+        target = "English" if language.lower() == "en" else language
+    return f"Answer language: {target}. Translate lecture content into the answer language."
+
+
 def strip_directional_overrides(value: str) -> str:
     return _DIRECTIONAL_OVERRIDES.sub("", value)
 

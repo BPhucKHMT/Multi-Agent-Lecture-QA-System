@@ -21,6 +21,7 @@ from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
 from src.rag_core.utils import (
+    answer_language_line,
     has_visible_text,
     normalize_source_url,
     strip_directional_overrides,
@@ -370,6 +371,7 @@ TRANSCRIPT DATA:
 
 Original user request:
 {query}
+{answer_language}
 
 Quiz settings:
 {quiz_settings}
@@ -383,6 +385,7 @@ Return raw JSON matching the schema without markdown fences.
     invoke_input = {
         "context": context_str,
         "query": student_request,
+        "answer_language": answer_language_line(student_request, settings["language"]),
         "quiz_settings": json.dumps(settings, ensure_ascii=False),
         "format_instructions": parser.get_format_instructions(),
     }
