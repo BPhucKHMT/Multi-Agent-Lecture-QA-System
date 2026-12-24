@@ -132,6 +132,25 @@ async function post<TResponse>(path: string, body: unknown): Promise<TResponse> 
   return (await response.json()) as TResponse;
 }
 
+async function put<TResponse>(path: string, body: unknown): Promise<TResponse> {
+  const response = await withTimeout(
+    (signal) =>
+      authenticatedFetch(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+      }),
+    resolveTimeoutMs(),
+  );
+
+  if (!response.ok) {
+    throw new ApiRequestError(response.status);
+  }
+
+  return (await response.json()) as TResponse;
+}
+
 async function get<TResponse>(path: string): Promise<TResponse> {
   const response = await withTimeout(
     (signal) =>
@@ -165,4 +184,5 @@ export const apiClient = {
   delete: remove,
   get,
   post,
+  put,
 };

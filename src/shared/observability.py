@@ -381,11 +381,38 @@ def mask_otel_spans(*, params: MaskOtelSpansParams) -> MaskOtelSpansResult:
 
     return MaskOtelSpansResult(span_patches=patches)
 
+
+def sync_feedback_score(*, score_id: str, trace_id: str, rating: str | None) -> bool:
+    """Write the user feedback score, or delete it when rating is None; return whether it was sent."""
+    client = get_langfuse_client()
+    if client is None or not _safe_internal_id(trace_id):
+        return False
+    try:
+        if rating is None:
+            client.api.legacy.score_v1.delete(score_id=score_id)
+        else:
+            client.create_score(
+                name="user_feedback",
+                value=1 if rating == "up" else 0,
+                trace_id=trace_id,
+                score_id=score_id,
+                data_type="BOOLEAN",
+            )
+            client.flush()
+    except Exception as error:
+        if rating is None and getattr(error, "status_code", None) == 404:
+            return True
+        logger.warning("Failed to sync Langfuse feedback score (%s)", type(error).__name__)
+        return False
+    return True
+
+
 __all__ = [
     "SAFE_ATTRIBUTES",
     "get_langfuse_client",
     "initialize_langfuse",
     "mask_otel_spans",
     "shutdown_langfuse",
+    "sync_feedback_score",
     "trace_content_enabled",
 ]

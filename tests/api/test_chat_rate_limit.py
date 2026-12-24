@@ -61,6 +61,7 @@ def chat_quota(monkeypatch):
     def save_turn(user_id, conversation_id, turn_id):
         for role in ("user", "assistant"):
             records[ChatHistory].append(SimpleNamespace(
+                id=uuid4(),
                 user_id=user_id, session_id=conversation_id, turn_id=turn_id,
                 role=role, content=CHAT_MESSAGE, metadata_json={},
             ))

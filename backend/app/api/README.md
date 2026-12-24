@@ -12,7 +12,7 @@ api/
     ├── router.py          # Mount endpoint groups onto API v1
     └── endpoints/
         ├── auth.py        # Register/login/refresh/logout
-        ├── chat.py        # SSE chat stream/history/sessions
+        ├── chat.py        # SSE chat stream/history/sessions/answer feedback
         ├── videos.py      # Video list/metadata
         └── schemas.py     # Local endpoint request/response schemas
 ```
