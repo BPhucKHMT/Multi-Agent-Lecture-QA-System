@@ -57,7 +57,7 @@ def test_generate_derivation_parses_json_and_builds_math_response(monkeypatch):
         ],
         "verification": {
             "status": "warning",
-            "details": math_agent._NOT_VERIFIED_DETAILS,
+            "details": "Not verified: automated Python code execution verification is disabled.",
         },
     }
     for metadata_key in (
@@ -121,5 +121,16 @@ def test_math_subgraph_makes_single_llm_call_with_history_and_language_rules(mon
     assert "Assistant: Bước 1: x = 3 - 1." in prompts[0]
     verification = result["response"]["math_data"]["verification"]
     assert verification["status"] == "warning"
-    assert "not verified" in verification["details"].lower()
-    assert "disabled" in verification["details"].lower()
+    assert "Chưa kiểm chứng" in verification["details"]
+
+
+def test_math_fallback_text_follows_question_language(monkeypatch):
+    output = json.dumps({"steps": [{"title": "Bước 1", "content": "$x = 1$"}]})
+    monkeypatch.setattr(math_agent, "get_llm", lambda: _FakeLLM(output))
+
+    vietnamese = asyncio.run(math_agent.generate_derivation({"query": "Giải phương trình x + 1 = 2"}))
+    english = asyncio.run(math_agent.generate_derivation({"query": "Solve x + 1 = 2"}))
+
+    assert vietnamese["response"]["text"].startswith("## 🎯 Mục tiêu:")
+    assert vietnamese["response"]["math_data"]["goal"].startswith("Giải bài toán:")
+    assert english["response"]["text"].startswith("## 🎯 Goal:")

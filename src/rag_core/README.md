@@ -62,7 +62,7 @@ The Supervisor selects an agent based on intent:
 | `Quiz` | Requests to generate practice questions or quizzes |
 | `Direct` | Greetings and general questions without retrieval |
 
-The Supervisor selects the route via Jev and falls back to Luna on Jev failure; Direct only treats greetings as direct when the tool passes no query.
+The Supervisor selects the route via Jev and falls back to Luna on Jev failure; Direct answers the latest human message when the tool passes no query.
 
 ---
 

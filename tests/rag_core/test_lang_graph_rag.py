@@ -437,21 +437,26 @@ def test_node_supervisor_maps_string_tool_input_to_query_arg(monkeypatch):
     assert result["tool_calls"][0]["args"]["query"] == "write a sort function"
 
 
-def test_node_direct_answer_fallback_to_default_when_last_ai_content_empty():
-    result = asyncio.run(lang_graph_rag.node_direct_answer(
-        {
-            "messages": [
-                HumanMessage(content="Please explain CNN"),
-                AIMessage(content=""),
-            ]
-        }
-    ))
+@pytest.mark.parametrize("messages", [
+    [HumanMessage(content="Please explain CNN"), AIMessage(content="")],
+    [AIMessage(content="I can help you."), HumanMessage(content="Please explain CNN")],
+])
+def test_node_direct_answer_uses_latest_human_message_without_query(monkeypatch, messages):
+    from src.rag_core.agents import direct as direct_agent
 
-    assert (
-        result["response"]["text"]
-        == "I did not receive a clear message. Could you please rephrase?"
-    )
-    assert result["response"]["type"] == "direct"
+    prompts = []
+
+    class _RecordingLLM:
+        async def ainvoke(self, prompt, **_kwargs):
+            prompts.append(prompt)
+            return AIMessage(content="Answer")
+
+    monkeypatch.setattr(direct_agent, "get_llm", _RecordingLLM)
+
+    result = asyncio.run(lang_graph_rag.node_direct_answer({"messages": messages}))
+
+    assert result["response"]["text"] == "Answer"
+    assert "Student: Please explain CNN" in prompts[0]
 
 
 def test_node_direct_answer_fallback_to_default_when_no_message_content():
@@ -466,18 +471,12 @@ def test_node_direct_answer_fallback_to_default_when_no_message_content():
     assert result["response"]["type"] == "direct"
 
 
-def test_node_direct_answer_does_not_echo_when_last_message_is_human():
-    user_text = "User content that must not be echoed."
-    result = asyncio.run(lang_graph_rag.node_direct_answer(
-        {"messages": [AIMessage(content="I can help you."), HumanMessage(content=user_text)]}
-    ))
+def test_node_direct_answer_localizes_empty_message_reply():
+    result = asyncio.run(lang_graph_rag.node_direct_answer({"messages": [
+        HumanMessage(content="Xin chào"), AIMessage(content="Chào bạn!"), HumanMessage(content=" "),
+    ]}))
 
-    assert (
-        result["response"]["text"]
-        == "I did not receive a clear message. Could you please rephrase?"
-    )
-    assert result["response"]["type"] == "direct"
-
+    assert "Mình chưa nhận được nội dung rõ ràng" in result["response"]["text"]
 
 
 def test_node_supervisor_falls_back_to_tutor_when_output_empty_and_no_tool_calls(monkeypatch):

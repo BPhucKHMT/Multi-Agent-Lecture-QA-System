@@ -8,6 +8,7 @@ from langgraph.graph import END, START, StateGraph
 
 from src.generation.llm_model import get_llm
 from src.rag_core.tools.sandbox import execute_python_code, is_long_running
+from src.rag_core.utils import uses_vietnamese
 
 
 class CodingState(TypedDict):
@@ -20,27 +21,11 @@ class CodingState(TypedDict):
     references: list
 
 
-_VIETNAMESE_CHARS = re.compile(
-    r"[\u0102\u0103\u00c2\u00e2\u0110\u0111\u00ca\u00ea\u00d4\u00f4\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]"
-)
-_EXPLICIT_ENGLISH = re.compile(
-    r"\b(?:in\s+english|tiếng\s+anh|bằng\s+tiếng\s+anh)\b",
-    re.IGNORECASE,
-)
-_EXPLICIT_VIETNAMESE = re.compile(
-    r"\b(?:in\s+vietnamese|tiếng\s+việt|bằng\s+tiếng\s+việt)\b",
-    re.IGNORECASE,
-)
-
-
-def _use_vietnamese_wrapper(query: str) -> bool:
-    if not isinstance(query, str) or not query.strip():
-        return False
-    if _EXPLICIT_ENGLISH.search(query):
-        return False
-    if _EXPLICIT_VIETNAMESE.search(query):
-        return True
-    return _VIETNAMESE_CHARS.search(query) is not None
+_EXPLANATION_MARKER = "EXPLANATION:"
+_OUTPUT_RULES = f"""
+- If the student asks for an explanation, start the reply with {_EXPLANATION_MARKER} and answer in prose in the same language as the student's current request, unless the student explicitly asks for another language. Use the conversation history when the request refers to earlier turns, and include code only if useful.
+- Otherwise, return only Python code inside a ```python...``` block. Make sure to print the result (`print`).
+"""
 
 
 def extract_code(text: str) -> str:
@@ -63,7 +48,7 @@ def extract_code(text: str) -> str:
 
 
 async def generate_code(state: CodingState):
-    """Generate initial Python code for the user's request.
+    """Generate Python code, or a prose explanation when the student asks for one.
 
     If the request references lecture content, retrieve extra context so the
     code aligns with course terminology and patterns.
@@ -77,11 +62,10 @@ async def generate_code(state: CodingState):
     query = state.get("query", "")
     chat_history = state.get("chat_history", "")
     history_section = f"\nConversation history:\n{chat_history}\n" if chat_history else ""
-    retrieval_query = f"{chat_history}\n{query}" if chat_history else query
     lecture_context = ""
     references = []
-    if should_use_rag(retrieval_query):
-        lecture_context, references = await retrieve_lecture_context(retrieval_query)
+    if should_use_rag(query):
+        lecture_context, references = await retrieve_lecture_context(query)
 
     if lecture_context:
         prompt = ChatPromptTemplate.from_template("""
@@ -91,9 +75,8 @@ Relevant lecture context (may be in Vietnamese):
 {context}
 {history_section}
 Request: {query}
-Write Python code that solves the request above, staying faithful to the terminology and approach from the lecture when applicable.
-Return only the code inside a ```python...``` block. Make sure to print the result (`print`).
-""")
+Fulfill the request above, staying faithful to the terminology and approach from the lecture when applicable.
+""" + _OUTPUT_RULES)
         res = await llm.ainvoke(
             prompt.format(
                 query=query,
@@ -104,14 +87,22 @@ Return only the code inside a ```python...``` block. Make sure to print the resu
 
     else:
         prompt = ChatPromptTemplate.from_template("""
-You are a Python programming expert. Write Python code to solve the following request:
+You are a Python programming expert supporting students. Fulfill the following request:
 {history_section}
 Request: {query}
-Return only Python code inside a ```python...``` block. Make sure to print the result (`print`).
-""")
+""" + _OUTPUT_RULES)
         res = await llm.ainvoke(
             prompt.format(query=query, history_section=history_section)
         )
+
+    content = res.content.strip()
+    if content.startswith(_EXPLANATION_MARKER):
+        return {
+            "code": "",
+            "is_heavy": False,
+            "explanation": content.removeprefix(_EXPLANATION_MARKER).strip(),
+            "references": references,
+        }
 
     code = extract_code(res.content)
     return {"code": code, "is_heavy": is_long_running(code), "references": references}
@@ -145,14 +136,22 @@ Student request: {query}
 
 
 def format_response(state: CodingState):
-    """Format the generated code, verification status, and local training instructions if needed."""
+    """Format the explanation, or the code with verification status and training instructions."""
     code = state["code"]
-    result = execute_python_code(code)
-    if _use_vietnamese_wrapper(state.get("query", "")):
+    vietnamese = uses_vietnamese(state.get("query", ""))
+    if vietnamese:
+        unverified = "⚠️ **Chức năng xác minh thực thi mã Python đã bị tắt.**"
+    else:
+        unverified = f"⚠️ **{execute_python_code(code)['stderr']}**"
+    if not code:
+        text = state.get("explanation", "")
+        if "```" in text:
+            text += f"\n\n{unverified}"
+    elif vietnamese:
         text = (
             f"### Mã nguồn cho yêu cầu của bạn\n\n"
             f"```python\n{code}\n```\n\n"
-            f"⚠️ **Chức năng xác minh thực thi mã Python đã bị tắt.**\n\n"
+            f"{unverified}\n\n"
         )
         if state["is_heavy"]:
             explanation = state.get("explanation", "")
@@ -170,7 +169,7 @@ def format_response(state: CodingState):
         text = (
             f"### Code for your request\n\n"
             f"```python\n{code}\n```\n\n"
-            f"⚠️ **{result['stderr']}**\n\n"
+            f"{unverified}\n\n"
         )
         if state["is_heavy"]:
             explanation = state.get("explanation", "")

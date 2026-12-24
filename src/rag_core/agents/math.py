@@ -11,12 +11,9 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from src.generation.llm_model import get_llm
+from src.rag_core.utils import uses_vietnamese
 
 logger = logging.getLogger(__name__)
-
-_NOT_VERIFIED_DETAILS = (
-    "Not verified: automated Python code execution verification is disabled."
-)
 
 # --- Models for Structured Math Output ---
 
@@ -111,6 +108,7 @@ JSON FORMAT:
     if not isinstance(parsed, dict):
         raise ValueError("Derivation response did not contain valid JSON.")
 
+    vietnamese = uses_vietnamese(query)
     raw_steps = parsed.get("steps", parsed.get("Steps", []))
     steps = [
         MathStepModel(
@@ -123,10 +121,11 @@ JSON FORMAT:
         step.content = _clean_step_content(step.content)
     text = parsed.get("text", parsed.get("Text"))
     if text is None or text == "":
-        text = f"## 🎯 Goal: {query}\n\n" + "\n".join(f"### {step.title}\n{step.content}" for step in steps)
+        goal_label = "Mục tiêu" if vietnamese else "Goal"
+        text = f"## 🎯 {goal_label}: {query}\n\n" + "\n".join(f"### {step.title}\n{step.content}" for step in steps)
     math_data = MathDataModel(
         text=text,
-        goal=parsed.get("goal", parsed.get("Goal", f"Solve problem: {query}")),
+        goal=parsed.get("goal", parsed.get("Goal", f"{'Giải bài toán' if vietnamese else 'Solve problem'}: {query}")),
         steps=steps,
     )
 
@@ -144,7 +143,11 @@ JSON FORMAT:
             "steps": [step.model_dump() for step in math_data.steps],
             "verification": {
                 "status": "warning",
-                "details": _NOT_VERIFIED_DETAILS,
+                "details": (
+                    "Chưa kiểm chứng: chức năng tự động kiểm chứng bằng cách chạy mã Python đã bị tắt."
+                    if vietnamese
+                    else "Not verified: automated Python code execution verification is disabled."
+                ),
             }
         }
     }

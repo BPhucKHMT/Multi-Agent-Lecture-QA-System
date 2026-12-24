@@ -504,8 +504,21 @@ async def test_reranker_failure_is_counted_without_changing_exception(monkeypatc
     assert (REGISTRY.get_sample_value("puq_rag_stage_duration_seconds_count", labels) or 0) == before + 1
 
 
-def test_offline_rag_prompt_follows_question_language():
-    rag = Offline_RAG(llm=object(), retriever=object(), reranker=object())
-    template = rag.prompt.messages[0].prompt.template
-    assert "in clear, concise English" not in template
-    assert "same language as the current question" in template
+def test_answer_chain_sends_question_history_and_language_rule():
+    prompts = []
+
+    async def answer(prompt):
+        prompts.append(prompt.to_string())
+        return AIMessage(content="{}")
+
+    rag = Offline_RAG(llm=RunnableLambda(answer), retriever=object(), reranker=object())
+    asyncio.run(rag.get_answer_chain().ainvoke({
+        "context": "[]",
+        "question": "CNN là gì?",
+        "chat_history": "User: Xin chào\n",
+    }))
+
+    [prompt] = prompts
+    assert "Current question:\nCNN là gì?" in prompt
+    assert "User: Xin chào" in prompt
+    assert "same language as the current question" in prompt

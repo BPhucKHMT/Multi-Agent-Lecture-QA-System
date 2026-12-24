@@ -7,6 +7,7 @@ import pytest
 from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableLambda
 from prometheus_client import REGISTRY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -439,86 +440,86 @@ def test_quiz_settings_leaves_language_unspecified_unless_provided():
     assert quiz._quiz_settings({"language": "en"}, "Tạo 3 câu hỏi về CNN")["language"] == "en"
 
 
-def test_node_quiz_uses_history_for_referential_topic_and_follows_language(monkeypatch):
-    observed = {"retrievals": [], "prompts": [], "inputs": []}
-    generated_quiz = {
-        "quizzes": [{
-            "question_type": "short_answer",
-            "question": "CNN là gì?",
-            "options": [],
-            "correct_answer": "Mạng nơ-ron tích chập.",
-            "explanation": "Dùng kernel để trích đặc trưng.",
-            "video_url": "https://youtube.com/watch?v=abc",
-            "video_title": "CNN",
-            "timestamp": "00:00:01",
-        }]
-    }
+@pytest.mark.parametrize(
+    ("query", "expected_count", "expected_options"),
+    [
+        ("Tạo 25 câu hỏi về CNN, mỗi câu 22 lựa chọn", 25, 22),
+        ("Tạo 25 câu trắc nghiệm, 21 phương án", 25, 21),
+        ("Từ ngân hàng 25 câu hỏi, chọn 3 câu", 3, 4),
+        ("Tạo quiz từ 25 câu hỏi ôn tập", None, 4),
+    ],
+)
+def test_quiz_settings_reads_vietnamese_counts(query, expected_count, expected_options):
+    settings = quiz._quiz_settings({}, query)
+    assert settings["num_questions"] == expected_count
+    assert settings["options_per_question"] == expected_options
 
-    class _CapturingRetriever:
+
+@pytest.mark.parametrize(
+    ("args", "message", "retrieval_query", "vietnamese"),
+    [
+        ({"query": "Tạo 1 câu hỏi về CNN dựa trên bài giảng"}, "Tạo 1 câu hỏi về CNN dựa trên bài giảng",
+         "Tạo 1 câu hỏi về CNN dựa trên bài giảng", True),
+        ({"topic": "CNN"}, "Tạo quiz về CNN", "Create a quiz about CNN", True),
+        ({"query": "Create a quiz that covers CNN"}, "Create a quiz that covers CNN",
+         "Create a quiz that covers CNN", False),
+        ({"query": "Tạo quiz về CNN", "language": "en"}, "Tạo quiz về CNN", "Tạo quiz về CNN", False),
+        ({"query": "Create a quiz about CNN", "language": "vi"}, "Create a quiz about CNN",
+         "Create a quiz about CNN", True),
+    ],
+)
+def test_node_quiz_ignores_history_and_localizes_labels(
+    monkeypatch, args, message, retrieval_query, vietnamese
+):
+    retrievals = []
+    prompts = []
+
+    class _Retriever:
         async def ainvoke(self, query):
-            observed["retrievals"].append(query)
+            retrievals.append(query)
             return [_FakeDoc()]
 
-    class _CapturingChain:
-        async def ainvoke(self, inputs, config=None):
-            observed["inputs"].append(inputs)
-            return generated_quiz
+    async def generate(prompt):
+        prompts.append(prompt.to_string())
+        return AIMessage(content=json.dumps({"quizzes": [{
+            "question_type": "short_answer",
+            "question": "CNN?",
+            "options": [],
+            "correct_answer": "Convolution.",
+            "explanation": "Kernel.",
+            "video_url": "https://youtube.com/watch?v=abc",
+            "video_title": "",
+            "timestamp": "00:00:01",
+        }]}))
 
-    class _CapturingPrompt:
-        def __or__(self, _llm):
-            class _LlmChain:
-                def __or__(self, _parser):
-                    return _CapturingChain()
-            return _LlmChain()
-
-    class _CapturingPromptTemplate:
-        @staticmethod
-        def from_template(template):
-            observed["prompts"].append(template)
-            return _CapturingPrompt()
-
-    monkeypatch.setattr(quiz.resource_manager, "_build_vector_retriever", _CapturingRetriever)
+    monkeypatch.setattr(quiz.resource_manager, "_build_vector_retriever", _Retriever)
     monkeypatch.setattr(quiz.resource_manager, "_build_reranker", _FakeReranker)
-    monkeypatch.setattr(quiz, "get_llm", lambda: object())
-    monkeypatch.setattr(quiz, "JsonOutputParser", _FakeJsonOutputParser)
-    monkeypatch.setattr(quiz, "ChatPromptTemplate", _CapturingPromptTemplate)
+    monkeypatch.setattr(quiz, "get_llm", lambda: RunnableLambda(generate))
 
-    asyncio.run(quiz.node_quiz({
-        "messages": [
-            HumanMessage(content="Giải thích CNN"),
-            AIMessage(content="CNN là mạng nơ-ron tích chập."),
-            HumanMessage(content="Tạo 1 câu hỏi tự luận về chủ đề này"),
-        ],
-        "tool_calls": [{
-            "name": "GenerateQuiz",
-            "args": {
-                "query": "Tạo 1 câu hỏi tự luận về chủ đề này",
-                "question_type": "short_answer",
-                "num_questions": 1,
-            },
-        }],
-    }))
-
-    assert "Giải thích CNN" in observed["retrievals"][0]
-    assert "Giải thích CNN" in observed["inputs"][0]["history_section"]
-    assert json.loads(observed["inputs"][0]["quiz_settings"])["language"] == ""
-    assert "Default to English when unspecified." not in observed["prompts"][0]
-    assert "same language as the student's current request" in observed["prompts"][0]
-
-    asyncio.run(quiz.node_quiz({
+    response = asyncio.run(quiz.node_quiz({
         "messages": [
             HumanMessage(content="Explain gradient descent"),
-            AIMessage(content="Gradient descent minimizes loss."),
-            HumanMessage(content="Create 1 short-answer question about CNN"),
+            AIMessage(content="It minimizes loss."),
+            HumanMessage(content=message),
         ],
         "tool_calls": [{
-            "name": "GenerateQuiz",
-            "args": {
-                "query": "Create 1 short-answer question about CNN",
-                "question_type": "short_answer",
-                "num_questions": 1,
-            },
+            "name": "GenerateQuiz", "args": {**args, "question_type": "short_answer"},
         }],
-    }))
+    }))["response"]
 
-    assert observed["retrievals"][1] == "Create 1 short-answer question about CNN"
+    assert retrievals == [retrieval_query]
+    [prompt] = prompts
+    assert f"Original user request:\n{message}\n" in prompt
+    assert "gradient descent" not in prompt
+    assert "same language as the student's current request" in prompt
+    expected = (
+        ["Bộ câu hỏi dựa trên bài giảng", "**Câu 1:**", "Gợi ý: Xem lại [bài giảng tại 00:00:01]",
+         "**Đáp án tham khảo:**", "**Giải thích:**"]
+        if vietnamese else
+        ["Lecture-based Quiz", "**Question 1:**", "Hint: Review [lecture at 00:00:01]",
+         "**Reference Answer:**", "**Explanation:**"]
+    )
+    assert all(label in response["text"] for label in expected)
+    assert response["title"] == [
+        "Video bài giảng cho câu 1" if vietnamese else "Lecture video for question 1"
+    ]
