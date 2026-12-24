@@ -25,7 +25,7 @@ def get_shared_answer(client: Redis, prompt: str) -> tuple[str | None, Any]:
         return None, None
 
     data = json.dumps([revision, normalize_query(prompt)])
-    key = f"shared_answer:v1:{hashlib.sha256(data.encode()).hexdigest()}"
+    key = f"shared_answer:v2:{hashlib.sha256(data.encode()).hexdigest()}"
     payload = client.get(key)
     if payload is None:
         return key, None

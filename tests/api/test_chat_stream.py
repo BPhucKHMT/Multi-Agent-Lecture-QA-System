@@ -609,6 +609,12 @@ def test_semantic_cache_decision_logic():
     assert not is_response_cacheable("What is RAG?", {"text": "Sorry, I could not find that in the lectures.", "type": "rag"})  # Suspected low quality
     assert is_response_cacheable("What is RAG?", {"text": "RAG stands for Retrieval-Augmented Generation, a technique combining retrieval...", "type": "rag"})
 
+    vietnamese_question = "Mạng nơ-ron tích chập là gì?"
+    assert not is_cache_lookup_allowed("Giải thích thêm về câu trên").allowed
+    assert not is_cache_lookup_allowed("Tạo câu hỏi về CNN").allowed
+    assert not is_response_cacheable(vietnamese_question, {"text": "Xin lỗi, không tìm thấy thông tin này trong bài giảng.", "type": "rag"})
+    assert is_response_cacheable(vietnamese_question, {"text": "CNN dùng phép tích chập để trích xuất đặc trưng cục bộ của ảnh [0].", "type": "rag"})
+
     # 4. Intent matching
     assert same_intent("What is RAG?", "Define RAG?")
     assert not same_intent("Compare RAG and Fine-tuning", "What is RAG?")  # Compare vs Definition intent mismatch

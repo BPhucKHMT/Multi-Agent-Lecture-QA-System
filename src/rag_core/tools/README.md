@@ -13,4 +13,4 @@ tools/
 
 ---
 
-Coding and Math share `execute_python_code`. The function refuses execution because the service does not provide an isolated sandbox yet. Coding returns Python code along with an unverified notice. Math returns the solution along with verification status `warning`.
+Coding uses `execute_python_code`. The function refuses execution because the service does not provide an isolated sandbox yet. Coding returns Python code along with an unverified notice. Math does not run code and returns the solution along with verification status `warning`.

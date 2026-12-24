@@ -6,7 +6,8 @@ import threading
 import pytest
 from pathlib import Path
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableLambda
 from prometheus_client import REGISTRY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -292,6 +293,7 @@ def test_quiz_settings_keep_mcq_default_and_legacy_count_variants(
         ("From 25 CNN review questions, pick 3 questions for a quiz.", 3),
         ("Pick 3 questions for a quiz from a bank of 25 CNN review questions.", 3),
         ("Create a quiz from a bank of 25 CNN review questions.", None),
+        ("Create a quiz from my list of 25 questions", None),
     ],
 )
 def test_quiz_uses_requested_size_not_source_bank_size(query, expected_count):
@@ -430,3 +432,99 @@ def test_generated_quiz_preserves_exact_choice_and_ignores_invisible_optional_te
     assert question["video_title"] == question["explanation"] == ""
     assert "[lecture](https://example.test/lecture)" in response["text"]
     assert "**Explanation:**" not in response["text"]
+
+
+def test_quiz_settings_leaves_language_unspecified_unless_provided():
+    assert quiz._quiz_settings({}, "Tạo 3 câu hỏi về CNN")["language"] == ""
+    assert quiz._quiz_settings({"language": "  "}, "Tạo 3 câu hỏi về CNN")["language"] == ""
+    assert quiz._quiz_settings({"language": "vi"}, "Create a quiz about CNN")["language"] == "vi"
+    assert quiz._quiz_settings({"language": "en"}, "Tạo 3 câu hỏi về CNN")["language"] == "en"
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_count", "expected_options"),
+    [
+        ("Tạo 25 câu hỏi về CNN, mỗi câu 22 lựa chọn", 25, 22),
+        ("Tạo 25 câu trắc nghiệm, 21 phương án", 25, 21),
+        ("Từ ngân hàng 25 câu hỏi, chọn 3 câu", 3, 4),
+        ("Tạo quiz từ 25 câu hỏi ôn tập", None, 4),
+        ("Tạo bộ 25 câu hỏi về CNN", 25, 4),
+        ("Tạo danh sách 25 câu hỏi về CNN", 25, 4),
+        ("Tạo quiz từ bộ 25 câu hỏi ôn tập", None, 4),
+    ],
+)
+def test_quiz_settings_reads_vietnamese_counts(query, expected_count, expected_options):
+    settings = quiz._quiz_settings({}, query)
+    assert settings["num_questions"] == expected_count
+    assert settings["options_per_question"] == expected_options
+
+
+@pytest.mark.parametrize(
+    ("args", "message", "retrieval_query", "vietnamese"),
+    [
+        ({"query": "Tạo 1 câu hỏi về CNN dựa trên bài giảng"}, "Tạo 1 câu hỏi về CNN dựa trên bài giảng",
+         "Tạo 1 câu hỏi về CNN dựa trên bài giảng", True),
+        ({"topic": "CNN"}, "Tạo quiz về CNN", "Create a quiz about CNN", True),
+        ({"query": "Create a quiz that covers CNN"}, "Create a quiz that covers CNN",
+         "Create a quiz that covers CNN", False),
+        ({"query": "Tạo quiz về CNN", "language": "en"}, "Tạo quiz về CNN", "Tạo quiz về CNN", False),
+        ({"query": "Create a quiz about CNN", "language": "vi"}, "Create a quiz about CNN",
+         "Create a quiz about CNN", True),
+    ],
+)
+def test_node_quiz_ignores_history_and_localizes_labels(
+    monkeypatch, args, message, retrieval_query, vietnamese
+):
+    retrievals = []
+    prompts = []
+
+    class _Retriever:
+        async def ainvoke(self, query):
+            retrievals.append(query)
+            return [_FakeDoc()]
+
+    async def generate(prompt):
+        prompts.append(prompt.to_string())
+        return AIMessage(content=json.dumps({"quizzes": [{
+            "question_type": "short_answer",
+            "question": "CNN?",
+            "options": [],
+            "correct_answer": "Convolution.",
+            "explanation": "Kernel.",
+            "video_url": "https://youtube.com/watch?v=abc",
+            "video_title": "",
+            "timestamp": "00:00:01",
+        }]}))
+
+    monkeypatch.setattr(quiz.resource_manager, "_build_vector_retriever", _Retriever)
+    monkeypatch.setattr(quiz.resource_manager, "_build_reranker", _FakeReranker)
+    monkeypatch.setattr(quiz, "get_llm", lambda: RunnableLambda(generate))
+
+    response = asyncio.run(quiz.node_quiz({
+        "messages": [
+            HumanMessage(content="Explain gradient descent"),
+            AIMessage(content="It minimizes loss."),
+            HumanMessage(content=message),
+        ],
+        "tool_calls": [{
+            "name": "GenerateQuiz", "args": {**args, "question_type": "short_answer"},
+        }],
+    }))["response"]
+
+    assert retrievals == [retrieval_query]
+    [prompt] = prompts
+    language = "Vietnamese" if vietnamese else "English"
+    assert f"Original user request:\n{message}\nAnswer language: {language}" in prompt
+    assert "gradient descent" not in prompt
+    assert "same language as the student's current request" in prompt
+    expected = (
+        ["Bộ câu hỏi dựa trên bài giảng", "**Câu 1:**", "Gợi ý: Xem lại [bài giảng tại 00:00:01]",
+         "**Đáp án tham khảo:**", "**Giải thích:**"]
+        if vietnamese else
+        ["Lecture-based Quiz", "**Question 1:**", "Hint: Review [lecture at 00:00:01]",
+         "**Reference Answer:**", "**Explanation:**"]
+    )
+    assert all(label in response["text"] for label in expected)
+    assert response["title"] == [
+        "Video bài giảng cho câu 1" if vietnamese else "Lecture video for question 1"
+    ]

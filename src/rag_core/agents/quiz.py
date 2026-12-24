@@ -21,9 +21,11 @@ from src.rag_core import resource_manager
 from src.shared.metrics import measure_rag_stage
 from src.rag_core.state import State
 from src.rag_core.utils import (
+    answer_language_line,
     has_visible_text,
     normalize_source_url,
     strip_directional_overrides,
+    uses_vietnamese,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,22 +53,48 @@ class QuizOutput(BaseModel):
 
 _QUESTION_TYPE_MODIFIER = r"(?:(?:multiple[- ]choice|true[/ ]false|short[- ]answer)\s+)?"
 _QUESTION_COUNT_PATTERN = re.compile(
-    rf"\b([1-9]\d*)\s*{_QUESTION_TYPE_MODIFIER}questions?\b", re.IGNORECASE
+    rf"\b([1-9]\d*)\s*(?:câu(?:\s+hỏi)?|{_QUESTION_TYPE_MODIFIER}questions?)\b", re.IGNORECASE
 )
 _REQUESTED_QUESTION_COUNT_PATTERN = re.compile(
-    r"\b(?:create|generate|write|select|choose|pick)"
-    rf"\s+(?:(?:a|quiz|exactly)\s+)?([1-9]\d*)\s*{_QUESTION_TYPE_MODIFIER}"
-    r"questions?\b",
+    r"\b(?:tạo|soạn|viết|chọn|lấy|create|generate|write|select|choose|pick)"
+    r"\s+(?:(?:ra|đúng|a|quiz|exactly)\s+)?([1-9]\d*)\s*"
+    rf"(?:câu(?:\s+hỏi)?|{_QUESTION_TYPE_MODIFIER}questions?)\b",
     re.IGNORECASE,
 )
 _SOURCE_QUESTION_PREFIX_PATTERN = re.compile(
-    r"\b(?:from|among|in|bank\s+of|list\s+of)\s*$",
+    r"\b(?:(?:từ|trong)(?:\s+(?:bộ|danh\s+sách))?|ngân\s+hàng"
+    r"|from|among|in|bank\s+of|list\s+of)\s*$",
     re.IGNORECASE,
 )
 _OPTION_COUNT_PATTERN = re.compile(
-    r"\b([1-9]\d*)\s*(?:options?|choices?)\b",
+    r"\b([1-9]\d*)\s*(?:lựa\s*chọn|phương\s*án|options?|choices?)\b",
     re.IGNORECASE,
 )
+_QUIZ_LABELS = {
+    "vi": {
+        "heading": "Bộ câu hỏi dựa trên bài giảng",
+        "question": "Câu",
+        "lecture": "bài giảng",
+        "at": "tại",
+        "hint": "Gợi ý: Xem lại",
+        "answer": "Đáp án tham khảo",
+        "explanation": "Giải thích",
+        "video": "Video bài giảng",
+        "video_for": "Video bài giảng cho câu",
+    },
+    "en": {
+        "heading": "Lecture-based Quiz",
+        "question": "Question",
+        "lecture": "lecture",
+        "at": "at",
+        "hint": "Hint: Review",
+        "answer": "Reference Answer",
+        "explanation": "Explanation",
+        "video": "Lecture video",
+        "video_for": "Lecture video for question",
+    },
+}
+
 QUIZ_INPUT_ERRORS = {
     "num_questions": "Quiz error: Could not determine the requested number of questions.",
     "options_per_question": "Quiz error: Could not determine the requested number of options.",
@@ -212,7 +240,7 @@ def _quiz_settings(args: dict, query: str) -> dict:
         "question_type": question_type,
         "num_questions": question_count,
         "difficulty": _text_setting(args, "difficulty"),
-        "language": _text_setting(args, "language", "en"),
+        "language": _text_setting(args, "language", "").strip(),
         "options_per_question": option_count,
         "target_audience": _text_setting(args, "target_audience"),
         "include_answers": include_answers if isinstance(include_answers, bool) else True,
@@ -278,16 +306,20 @@ async def node_quiz(state: State):
                     query += f", {difficulty} difficulty"
         break
 
+    student_request = quiz_args.get("query") or next(
+        (message.content for message in reversed(messages) if message.type == "human"),
+        last_message.content,
+    )
     if not query:
-        query = next(
-            (message.content for message in reversed(messages) if message.type == "human"),
-            last_message.content,
-        )
+        query = student_request
     settings = _quiz_settings(quiz_args, query)
     if quiz_args.get("num_questions_from_query") is True and settings["num_questions"] is None:
         return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["num_questions"])}
     if quiz_args.get("options_per_question_from_query") is True and settings["options_per_question"] is None:
         return {"response": _quiz_error_response(QUIZ_INPUT_ERRORS["options_per_question"])}
+
+    vietnamese = uses_vietnamese(student_request, settings["language"])
+    labels = _QUIZ_LABELS["vi" if vietnamese else "en"]
 
     retriever = await resource_manager.acquire_resource(resource_manager.get_vector_retriever)
     reranker = await resource_manager.acquire_resource(resource_manager.get_reranker)
@@ -310,7 +342,7 @@ async def node_quiz(state: State):
                 {
                     "content": doc.page_content,
                     "url": doc.metadata.get("video_url", ""),
-                    "title": doc.metadata.get("title", "Lecture video"),
+                    "title": doc.metadata.get("title", labels["video"]),
                     "timestamp": doc.metadata.get("start_timestamp", ""),
                 }
                 for doc in reranked_docs
@@ -328,17 +360,18 @@ REQUIREMENTS:
 - For multiple_choice: generate exactly options_per_question options; if null, follow the count in the original request; if unspecified, generate 4 (A, B, C, D).
 - For true_false: generate exactly two True/False options in the requested language.
 - For short_answer: options must be an empty array; do not turn short-answer questions into multiple-choice questions.
-- Apply difficulty, language, topic, target_audience, and tags when provided; if language is "other", follow the language named in the original request. Default to English when unspecified.
+- Apply difficulty, language, topic, target_audience, and tags when provided. If language is explicitly set, use that language; if language is "other", follow the language named in the original request; if language is empty or unspecified, write the quiz in the same language as the student's current request unless the student explicitly requests another language.
 - Test concepts, principles, and reasoning; avoid trivia or memorized numbers.
 - Every question must include the exact video_url, video_title, and timestamp from the transcript.
 - Always generate correct_answer and explanation in the internal JSON; the system strips fields the user asked to hide.
-- Keep explanations concise and natural; write content in the requested language (English by default).
+- Keep explanations concise and natural; write all quiz content in the language determined above.
 
 TRANSCRIPT DATA:
 {context}
 
 Original user request:
 {query}
+{answer_language}
 
 Quiz settings:
 {quiz_settings}
@@ -351,7 +384,8 @@ Return raw JSON matching the schema without markdown fences.
     chain = llm_chain | parser
     invoke_input = {
         "context": context_str,
-        "query": query,
+        "query": student_request,
+        "answer_language": answer_language_line(student_request, settings["language"]),
         "quiz_settings": json.dumps(settings, ensure_ascii=False),
         "format_instructions": parser.get_format_instructions(),
     }
@@ -386,7 +420,7 @@ Return raw JSON matching the schema without markdown fences.
         if expected_count is not None and len(questions) != expected_count:
             raise ValueError(f"Quiz must contain exactly {expected_count} questions")
 
-        text_parts = ["### 📝 Lecture-based Quiz:\n"]
+        text_parts = [f"### 📝 {labels['heading']}:\n"]
         urls = []
         titles = []
         timestamps = []
@@ -422,10 +456,10 @@ Return raw JSON matching the schema without markdown fences.
                 if correct_answer is None:
                     raise ValueError("Correct answer must match one of the options")
                 question["correct_answer"] = correct_answer
-            text_parts.append(f"**Question {index}:** {question['question']}\n")
+            text_parts.append(f"**{labels['question']} {index}:** {question['question']}\n")
             text_parts.extend(f"- {strip_directional_overrides(option)}\n" for option in question["options"])
 
-            display_title = question.get("video_title") or "lecture"
+            display_title = question.get("video_title") or labels["lecture"]
             timestamp = question["timestamp"]
             video_url = question["video_url"]
             if video_url:
@@ -436,13 +470,13 @@ Return raw JSON matching the schema without markdown fences.
                     query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "t"]
                     query.append(("t", str(seconds)))
                     link = urlunsplit(parts._replace(query=urlencode(query)))
-                    display_title += f" at {timestamp}"
-                text_parts.append(f"\n> 📖 *Hint: Review [{display_title}]({link})*\n")
+                    display_title += f" {labels['at']} {timestamp}"
+                text_parts.append(f"\n> 📖 *{labels['hint']} [{display_title}]({link})*\n")
             if settings["include_answers"]:
                 answer = strip_directional_overrides(question["correct_answer"])
-                text_parts.append(f"\n**Reference Answer:** {answer}\n")
+                text_parts.append(f"\n**{labels['answer']}:** {answer}\n")
             if settings["include_explanations"] and question.get("explanation"):
-                text_parts.append(f"\n**Explanation:** {question['explanation']}\n")
+                text_parts.append(f"\n**{labels['explanation']}:** {question['explanation']}\n")
             text_parts.append("\n---\n")
 
             public_question = dict(question)
@@ -454,7 +488,7 @@ Return raw JSON matching the schema without markdown fences.
 
             if video_url and video_url not in urls:
                 urls.append(video_url)
-                titles.append(question.get("video_title") or f"Lecture video for question {index}")
+                titles.append(question.get("video_title") or f"{labels['video_for']} {index}")
                 timestamps.append(timestamp)
 
         data = {

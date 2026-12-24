@@ -9,7 +9,7 @@
 | File | Role |
 |---|---|
 | `tutor.py` | Answers lecture knowledge questions with RAG/context/citations |
-| `coding.py` | Programming help, returning code and unverified status |
+| `coding.py` | Programming help, returning code with unverified status or a prose explanation |
 | `coding_retrieval.py` | Dedicated retrieval support for coding when needed |
 | `math.py` | Presents step-by-step math solutions and unverified status |
 | `quiz.py` | Generates quizzes/practice questions from lecture content |
@@ -36,5 +36,5 @@ label for video links and hides empty explanations. See the
 ## Notes
 
 - Prompts are already tuned; avoid large rewrites for small bug fixes.
-- Coding and Math share the gate denying Python code execution.
+- Coding uses the gate denying Python code execution; Math does not generate or run code.
 - When adding new response fields, update frontend types and renderers as needed.

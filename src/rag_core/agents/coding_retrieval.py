@@ -1,41 +1,37 @@
 import asyncio
-import re
-import unicodedata
 
 from src.rag_core import resource_manager
+from src.rag_core.utils import normalize_for_matching
 
 _LECTURE_SIGNALS = (
+    "bài giảng",
     "lecture",
+    "theo slide",
     "according to the slides",
     "from the slides",
+    "trích dẫn",
     "citation",
     "cite",
-    "source",
+    "nguồn tham khảo",
+    "nguồn bài giảng",
+    "reference source",
     "machine learning",
     "deep learning",
+    "trí tuệ nhân tạo",
     "artificial intelligence",
 )
 
 _SCORE_KEYS = ("score", "relevance_score", "rerank_score", "cross_encoder_score")
 _MIN_RERANK_SCORE = -2.0
 
-
-def _normalize_for_matching(text: str) -> str:
-    lowered = text.lower().replace("đ", "d")
-    normalized = unicodedata.normalize("NFKD", lowered)
-    no_diacritics = "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn")
-    collapsed = re.sub(r"[^a-z0-9]+", " ", no_diacritics)
-    return " ".join(collapsed.split())
-
-
-_NORMALIZED_LECTURE_SIGNALS = tuple(_normalize_for_matching(signal) for signal in _LECTURE_SIGNALS)
+_NORMALIZED_LECTURE_SIGNALS = tuple(normalize_for_matching(signal) for signal in _LECTURE_SIGNALS)
 
 
 def should_use_rag(query: str) -> bool:
     """Check whether the query signals a need for lecture/citation grounding."""
     if not isinstance(query, str):
         return False
-    normalized_query = _normalize_for_matching(query)
+    normalized_query = normalize_for_matching(query)
     if not normalized_query:
         return False
     padded_query = f" {normalized_query} "

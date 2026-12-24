@@ -109,6 +109,15 @@ CONTEXT_DEPENDENT_PATTERNS = (
     "my code",
     "this file",
     "this content",
+    "câu trên",
+    "ở trên",
+    "vừa nói",
+    "tiếp tục",
+    "giải thích thêm",
+    "đoạn này",
+    "code của tôi",
+    "file này",
+    "nội dung này",
 )
 
 GENERATIVE_PATTERNS = (
@@ -119,6 +128,11 @@ GENERATIVE_PATTERNS = (
     "generate questions",
     "another example",
     "create new",
+    "tạo quiz",
+    "tạo câu hỏi",
+    "ra đề",
+    "cho ví dụ khác",
+    "tạo mới",
 )
 
 LOW_QUALITY_PATTERNS = (
@@ -128,6 +142,10 @@ LOW_QUALITY_PATTERNS = (
     "i'm sorry",
     "sorry",
     "i don't know",
+    "không chắc",
+    "không tìm thấy",
+    "không có thông tin",
+    "xin lỗi",
 )
 
 STOPWORDS = {
