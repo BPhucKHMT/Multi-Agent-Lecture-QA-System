@@ -40,7 +40,7 @@ npm --prefix frontend run build
 
 ## Code Conventions & Common Patterns
 
-- Python modules in `backend/` and `src/` use absolute imports (`from src.rag_core.state import State`); identifiers use `snake_case`/`PascalCase`. Comments, docstrings, prompts, and user-facing text are Vietnamese. Keep changes scoped and update the affected tests/contracts rather than duplicating an existing pattern.
+- Python modules in `backend/` and `src/` use absolute imports (`from src.rag_core.state import State`); identifiers use `snake_case`/`PascalCase`. Comments, docstrings, prompts, and UI text are English; answers follow the language of the student's question. Keep changes scoped and update the affected tests/contracts rather than duplicating an existing pattern.
 - FastAPI uses `Depends(...)` for user, SQLAlchemy, Redis, and rate-limit dependencies. Async chat streams emit SSE; synchronous ML initialization/work is offloaded to worker threads so it does not block the event loop. Background prewarm and external integrations log failures explicitly.
 - Preserve the shared response contract: `text`, `video_url`, `title`, `filename`, `start_timestamp`, `end_timestamp`, `confidence`, `type` (plus agent-specific data). Citation markers `[0]`, `[1]`, ... in `text` index **equal-length, aligned** metadata arrays consumed by `frontend/src/components/chat/MarkdownRenderer.tsx`.
 - Tag final streamed model calls `final_answer` or `final_answer_json`; `backend/app/services/chat.py` filters out untagged/intermediate tokens such as `internal_query`. Use the binary Redis client for vector semantic cache; the text client serves auth/rate-limit operations.

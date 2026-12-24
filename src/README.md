@@ -19,14 +19,14 @@ src/
 │   ├── agents/
 │   │   ├── __init__.py
 │   │   ├── tutor.py                 # RAG agent: answers from lecture knowledge + citations
-│   │   ├── coding.py                # Coding agent: generates/runs/self-corrects code in sandbox
+│   │   ├── coding.py                # Coding agent: generates or explains code
 │   │   ├── coding_retrieval.py      # Dedicated retrieval helper for coding agent
 │   │   ├── math.py                  # Math agent: step-by-step LaTeX
 │   │   ├── quiz.py                  # Quiz agent: generates multiple-choice questions
 │   │   └── direct.py                # Direct agent: greetings, general questions
 │   └── tools/
 │       ├── __init__.py
-│       └── sandbox.py               # Safe code execution sandbox for coding agent
+│       └── sandbox.py               # Gate denying Python code execution
 ├── retrieval/                       # Hybrid search, BM25, reranker, text splitters
 │   ├── __init__.py
 │   ├── hybrid_search.py             # Combines vector search + BM25 keyword search
@@ -103,11 +103,11 @@ Retrieval + LLM + tools
 | `rag_core/lang_graph_rag.py` | Defines the LangGraph supervisor workflow |
 | `rag_core/state.py` | State schema used in the graph |
 | `rag_core/agents/tutor.py` | Lecture knowledge RAG agent |
-| `rag_core/agents/coding.py` | Coding agent + self-correction |
+| `rag_core/agents/coding.py` | Coding agent: code or prose explanation |
 | `rag_core/agents/math.py` | Math agent + LaTeX |
 | `rag_core/agents/quiz.py` | Quiz generation agent |
 | `rag_core/agents/direct.py` | Direct response agent |
-| `rag_core/tools/sandbox.py` | Safe code execution sandbox |
+| `rag_core/tools/sandbox.py` | Gate denying Python code execution |
 | `rag_core/resource_manager.py` | Prewarms embedding/vector DB/reranker |
 | `retrieval/hybrid_search.py` | Combines vector search and keyword search |
 | `retrieval/reranking.py` | CrossEncoder reranking |
@@ -127,7 +127,7 @@ User message
 ↓
 Supervisor
 ├─ Tutor: lecture knowledge RAG
-├─ Coding: programming help, sandbox/self-correction
+├─ Coding: programming help, code or prose explanation
 ├─ Math: step-by-step LaTeX explanation
 ├─ Quiz: generates practice questions
 └─ Direct: greetings/general questions

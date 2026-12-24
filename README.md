@@ -266,7 +266,7 @@ Create a test account at `/register`. Never commit credentials to this repositor
 - **Video citations**: return source links/timestamps when relevant context is found.
 - **Multi-Agent Supervisor**: routes requests to tutor, coding, math, quiz, or direct agents.
 - **Math Agent**: solves problems step by step with LaTeX and marks solutions as unverified.
-- **Coding Agent**: generates, executes, and self-corrects code in a sandbox when appropriate.
+- **Coding Agent**: writes Python code or explains it in prose. Generated code is not executed and is marked as unverified.
 - **Lecture quizzes**: practice questions generated from learning content. If you miss any scored questions, select **Retry wrong answers** in the completed quiz results to retry just those questions. The quiz keeps your other responses and updates the score after you answer the reopened questions. Only choice questions whose answer key matches a selectable option count toward the score. Select **Retry** to restart the whole quiz.
 - **Study notes**. In Chatspace, select **Download notes** below a successful, completed chatbot reply with visible text to download that reply as `ghi-chu-puq.md`. Quiz exports contain the original Markdown, including its existing links. Other exports keep the original Markdown and add a references section when the reply cites a lecture with a valid URL that explicitly starts with `http://` or `https://`. The references include start timestamps when available. Math exports also include the goal, solution steps, and verification details when available.
 - **Summary Hub**: search and browse lecture videos, then select one to summarize. On narrow or short screens, scroll the page to reach the catalog’s pagination controls. After selecting a lecture, use **Jump to selected video** to jump to its summary controls. After updating a transcript, request the summary again to see the updated version.
@@ -451,7 +451,7 @@ python -m compileall backend/app src
 - See [how the backend uses Redis](backend/app/db/README.md#redis).
 - `artifacts/` stores large runtime data and is usually not fully committed.
 - [Backend startup and prewarm](backend/README.md#prewarm).
-- Prompts, responses, and UI prioritize Vietnamese.
+- Answers follow the language of the question unless the user asks for another language. The UI is in English.
 
 ---
 

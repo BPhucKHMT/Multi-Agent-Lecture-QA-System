@@ -87,4 +87,4 @@ Complete responses must contain displayable content and equal-length source arra
 - `state.py` affects the entire graph; edit with care.
 - Avoid large prompt rewrites in `agents/` when making small fixes.
 - When adding a new agent, update `lang_graph_rag.py`, routing, and docs.
-- Coding and Math explicitly mark results as unverified because Python execution is disabled.
+- Python execution is disabled, so Math solutions and Coding replies that contain code are marked as unverified.
