@@ -95,19 +95,20 @@ def _ensure_list_slot(data: dict, key: str, index: int, value: str) -> None:
     data[key] = current
 
 
+def _parse_context_docs(context: str) -> list:
+    try:
+        docs = json.loads(context) if isinstance(context, str) else []
+    except Exception:
+        return []
+    return docs if isinstance(docs, list) else []
+
+
 def _sync_citation_metadata_from_context(data: dict, context: str) -> dict:
     """Backfill metadata for citation [n] from context docs when omitted by the LLM."""
     if not isinstance(data, dict):
         return data
 
-    try:
-        docs = json.loads(context) if isinstance(context, str) else []
-    except Exception:
-        return data
-
-    if not isinstance(docs, list):
-        return data
-
+    docs = _parse_context_docs(context)
     for index in _extract_cited_indices(str(data.get("text", ""))):
         if index >= len(docs) or not isinstance(docs[index], dict):
             continue
@@ -127,36 +128,10 @@ def _sync_citation_metadata_from_context(data: dict, context: str) -> dict:
     return data
 
 
-async def node_tutor(state: State):
-    """Run the Tutor node: resolve query, retrieve context, generate answer, and normalize citations."""
-    messages = state.get("messages", [])
-    if not messages:
-        return {"response": {}}
-
-    last_message = messages[-1]
-    current_turn_index = len(messages) - 1
-    # Supervisor fallback may append a tool call after the latest human message.
-    for index in range(current_turn_index, -1, -1):
-        if messages[index].type == "human":
-            current_turn_index = index
-            break
-
-    history_str = format_chat_history(messages)
-
-    tool_args = _extract_tool_args_from_state(state, "AskTutor")
-    query = str(tool_args.get("query") or "").strip()
-    expand_query = tool_args.get("expand_query", True)
-    if not isinstance(expand_query, bool):
-        expand_query = True
-
-    if not query and hasattr(last_message, "tool_calls") and last_message.tool_calls:
-        for tool_call in last_message.tool_calls:
-            if tool_call["name"] in ["AskTutor", "Retrieve"]:
-                query = tool_call["args"].get("query", "")
-                break
-
-    if not query:
-        query = messages[current_turn_index].content or last_message.content
+async def answer_from_lectures(
+    query: str, history_str: str, expand_query: bool
+) -> tuple[dict, list[dict]]:
+    """Retrieve lecture passages and answer from them; return the response and the passages."""
     try:
         # STEP 1: RETRIEVAL (pass history_str for query rewriting)
         rag_core = await resource_manager.acquire_resource(resource_manager.get_rag_core)
@@ -204,22 +179,48 @@ async def node_tutor(state: State):
 
         if not repaired:
             if not raw_content.strip():
-                return {
-                    "response": _build_tutor_error_response(
-                        "The model returned an empty output."
-                    )
-                }
-            return {"response": _build_tutor_error_response("Failed to parse JSON response.")}
+                return _build_tutor_error_response("The model returned an empty output."), []
+            return _build_tutor_error_response("Failed to parse JSON response."), []
 
         data = repaired
         data = _sync_citation_metadata_from_context(data, context)
         data["type"] = "rag"
-        return {"response": data}
+        return data, _parse_context_docs(context)
 
     except Exception as error:
         logger.error("Tutor failed (%s)", type(error).__name__)
-        return {
-            "response": _build_tutor_error_response(
-                "Unable to process this question right now."
-            )
-        }
+        return _build_tutor_error_response("Unable to process this question right now."), []
+
+
+async def node_tutor(state: State):
+    """Run the Tutor node: resolve query, retrieve context, generate answer, and normalize citations."""
+    messages = state.get("messages", [])
+    if not messages:
+        return {"response": {}}
+
+    last_message = messages[-1]
+    current_turn_index = len(messages) - 1
+    # Supervisor fallback may append a tool call after the latest human message.
+    for index in range(current_turn_index, -1, -1):
+        if messages[index].type == "human":
+            current_turn_index = index
+            break
+
+    history_str = format_chat_history(messages)
+
+    tool_args = _extract_tool_args_from_state(state, "AskTutor")
+    query = str(tool_args.get("query") or "").strip()
+    expand_query = tool_args.get("expand_query", True)
+    if not isinstance(expand_query, bool):
+        expand_query = True
+
+    if not query and hasattr(last_message, "tool_calls") and last_message.tool_calls:
+        for tool_call in last_message.tool_calls:
+            if tool_call["name"] in ["AskTutor", "Retrieve"]:
+                query = tool_call["args"].get("query", "")
+                break
+
+    if not query:
+        query = messages[current_turn_index].content or last_message.content
+    response, _ = await answer_from_lectures(query, history_str, expand_query)
+    return {"response": response}

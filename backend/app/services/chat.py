@@ -28,6 +28,7 @@ from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
 from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS, normalize_quiz_question
 from src.rag_core.lang_graph_rag import workflow
+from src.rag_core.team.nodes import TEAM_CONTEXT_EVENT
 from src.rag_core.utils import has_visible_text, normalize_source_url
 from src.shared.metrics import (
     CHAT_ACTIVE,
@@ -426,6 +427,18 @@ async def _run_db(operation, *args):
         raise
 
 
+def _history_content(message: ChatHistory) -> str:
+    """Return the message text, plus the quiz a combined answer keeps outside its text."""
+    response = getattr(message, "metadata_json", None) or {}
+    if response.get("type") != "rag" or not response.get("quizzes"):
+        return message.content
+    quiz = [
+        {key: question[key] for key in ("question", "options", "correct_answer") if key in question}
+        for question in response["quizzes"]
+    ]
+    return f"{message.content}\n\nQuiz: {json_lib.dumps(quiz, ensure_ascii=False)}"
+
+
 def _load_stream_turn(
     db: Session, user_id: Any, session_id: str, turn_id: str | None, user_message: str,
 ) -> tuple[tuple[dict, uuid.UUID] | None, list[HumanMessage | AIMessage], uuid.UUID | None]:
@@ -438,7 +451,7 @@ def _load_stream_turn(
         history = get_chat_history(db, user_id, session_id, limit=max(1, MAX_HISTORY_MESSAGES))
         previous_message_id = history[-1].id if history else None
         messages = [
-            HumanMessage(content=msg.content) if msg.role == "user" else AIMessage(content=msg.content)
+            HumanMessage(content=msg.content) if msg.role == "user" else AIMessage(content=_history_content(msg))
             for msg in history[:MAX_HISTORY_MESSAGES]
         ]
         messages.append(HumanMessage(content=user_message))
@@ -567,7 +580,11 @@ def _has_answer(response: Any) -> bool:
         quizzes = response.get("quizzes")
         return isinstance(quizzes, list) and bool(quizzes) and all(map(normalize_quiz_question, quizzes))
     if kind == "rag":
-        return all(url == "" or normalize_source_url(url) for url in urls)
+        quizzes = response.get("quizzes", [])
+        return (
+            isinstance(quizzes, list) and all(map(normalize_quiz_question, quizzes))
+            and all(url == "" or normalize_source_url(url) for url in urls)
+        )
     return True
 
 
@@ -667,6 +684,9 @@ async def _generate_chat_stream(
         "coding": "💻 Processing coding logic...",
         "math": "🔢 Performing calculations...",
         "direct": "💬 Preparing response...",
+        "planner": "🧭 Planning the answer...",
+        "specialist": "👥 Specialists are working...",
+        "synthesizer": "✍️ Combining the results...",
     }
 
     final_response = None
@@ -684,7 +704,7 @@ async def _generate_chat_stream(
             if event_type == "on_chain_end" and event.get("name") == "jev_supervisor":
                 telemetry.record_unpriced_call(event)
             if event_type == "on_chain_start" and node_name in {
-                "tutor", "quiz", "coding", "math", "direct"
+                "tutor", "quiz", "coding", "math", "direct", "team"
             }:
                 telemetry.route = node_name
 
@@ -693,7 +713,12 @@ async def _generate_chat_stream(
                 yield f"data: {json_lib.dumps({'type': 'status', 'status': STATUS_MAPPING[node_name]})}\n\n"
 
             # Stream Context (Citations)
-            if event_type == "on_chain_end" and event.get("name") == "retrieve_context":
+            if event_type == "on_custom_event" and event.get("name") == TEAM_CONTEXT_EVENT:
+                yield f"data: {json_lib.dumps({'type': 'context', 'docs': event['data']})}\n\n"
+            if (
+                event_type == "on_chain_end" and event.get("name") == "retrieve_context"
+                and "internal_query" not in event.get("tags", [])
+            ):
                 context_docs = _extract_stream_context(event)
                 if context_docs:
                     yield f"data: {json_lib.dumps({'type': 'context', 'docs': context_docs})}\n\n"
@@ -716,7 +741,11 @@ async def _generate_chat_stream(
                 token_text = _extract_stream_token_content(
                     event.get("data", {}).get("chunk")
                 )
-                if token_text:
+                if token_text and node_name == "synthesizer":
+                    # Plain Markdown: every token counts, including lone brackets and line breaks.
+                    async for token_event in _yield_token_events(token_text, telemetry.mark_first_visible):
+                        yield token_event
+                elif token_text:
                     if "final_answer_json" not in tags and _looks_like_json_fragment(token_text):
                         continue
                     clean_token = cleaner.process_token(token_text)
@@ -733,6 +762,7 @@ async def _generate_chat_stream(
                 "quiz",
                 "coding",
                 "direct",
+                "team",
             ]:
                 output = event.get("data", {}).get("output")
                 if isinstance(output, dict) and "response" in output:

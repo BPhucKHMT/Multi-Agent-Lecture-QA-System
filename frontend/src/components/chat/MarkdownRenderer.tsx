@@ -11,6 +11,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, Terminal, AlertCircle, Code } from 'lucide-react';
 import { buildCitationItems, buildCitationItemsFromContext } from '../../lib/utils/citation';
+import { maskCodeAndMath } from '../../lib/utils/markdown';
 import type { RagResponse } from '../../types/rag';
 
 type MarkdownRendererProps = {
@@ -229,7 +230,7 @@ export default memo(function MarkdownRenderer({
     if (!content) return "";
 
     // Find all [n] citations
-    const matches = Array.from(content.matchAll(/\[(\d+)\]/g));
+    const matches = Array.from(maskCodeAndMath(content).matchAll(/\[(\d+)\]/g));
     if (matches.length === 0) return content;
 
     // Get citation items to resolve real URLs

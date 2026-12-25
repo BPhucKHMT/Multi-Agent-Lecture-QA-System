@@ -78,7 +78,7 @@ _TRACE_CONTENT_ATTRIBUTES = frozenset(
 _ROOT_MARKER = "langfuse.internal.is_app_root"
 
 _ALLOWED_ROUTES = frozenset(
-    {"cache", "tutor", "quiz", "coding", "math", "direct", "unknown"}
+    {"cache", "tutor", "quiz", "coding", "math", "direct", "team", "unknown"}
 )
 _ALLOWED_CACHE = frozenset({"hit", "miss", "disabled"})
 _ALLOWED_OUTCOMES = frozenset({"success", "error", "cancelled"})

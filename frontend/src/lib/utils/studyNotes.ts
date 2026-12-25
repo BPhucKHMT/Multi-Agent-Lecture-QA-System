@@ -11,6 +11,7 @@ export function buildStudyNotes(content: string, response: RagResponse): string 
   if (response.type === "quiz") return content;
 
   const sections = [content];
+  if (response.quiz_text) sections.push(response.quiz_text);
   if (response.type === "math" && response.math_data) {
     const { goal, steps, verification } = response.math_data;
     const fields = isolateMathReferences(content, [...steps.map(step => step.content), verification.details]);

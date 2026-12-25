@@ -106,6 +106,9 @@ export default function MessageList({
                     isStreaming={isStreaming}
                   />
                 )}
+                {message.response?.type === "rag" && message.response.quizzes && (
+                  <QuizComponent questions={message.response.quizzes} />
+                )}
                 {message.response && <CitationList response={message.response} />}
                 {notesResponse && (
                   <div className="flex flex-wrap items-center gap-2">

@@ -1,8 +1,9 @@
 """LangGraph Multi-Agent Supervisor workflow.
 
 Main orchestrator of the AI engine. The supervisor receives chat history,
-normalizes user input, selects exactly one specialized tool/agent, and routes
-state to the corresponding node.
+normalizes user input, selects one specialized tool/agent, and routes state to
+the corresponding node. When AGENT_TEAM_ENABLED is on and the question needs
+several skills, it routes to the agent team instead.
 
 Main branches:
 - Tutor: retrieve lecture context via RAG and return cited answers.
@@ -10,6 +11,7 @@ Main branches:
 - Math: write LaTeX derivations and report verification status.
 - Quiz: generate practice questions from lecture context.
 - Direct: reply to greetings and casual questions without retrieval.
+- Team: plan the question, run several of these agents in parallel, and combine one answer.
 
 The backend streams the final response to the frontend and persists it in PostgreSQL.
 """
@@ -20,6 +22,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables.config import merge_configs
 
 import httpx
 
@@ -28,6 +31,7 @@ from src.shared.metrics import AGENT_NODE_DURATION, SUPERVISOR_FALLBACKS
 from typing import Optional
 import logging
 import json
+import os
 import time
 import inspect
 
@@ -38,6 +42,8 @@ from src.rag_core.agents.tutor import node_tutor
 from src.rag_core.agents.quiz import node_quiz
 from src.rag_core.agents.coding import build_coding_subgraph
 from src.rag_core.agents.math import build_math_subgraph
+from src.rag_core.team.graph import team_graph
+from src.rag_core.team.limits import MAX_MODEL_CALLS, ModelCallLimiter
 
 from src.rag_core.utils import _extract_tool_args_from_state, format_chat_history
 from src.rag_core.agents.direct import node_direct_answer
@@ -286,7 +292,10 @@ async def node_supervisor(
                 type(error).__name__,
             )
         else:
-            return {"tool_calls": [decision]}
+            return {
+                "tool_calls": [{"name": decision["name"], "args": decision["args"]}],
+                "effort": decision.get("effort", "single"),
+            }
 
         formatted_prompt = supervisor_prompt.format_messages(
             input=input_text,
@@ -351,6 +360,13 @@ def router(state: State) -> str:
         elif name == "AskGeneral":
             decision = "direct"
 
+    if (
+        decision != "direct"
+        and state.get("effort") == "team"
+        and os.getenv("AGENT_TEAM_ENABLED", "").strip().lower() == "true"
+    ):
+        decision = "team"
+
     logger.info(
         "supervisor_router decision=%s tool_call_count=%d",
         decision,
@@ -394,6 +410,37 @@ async def node_math_wrapper(
     invoke_kwargs = {"config": config} if config is not None else {}
     res = await math_subgraph.ainvoke(payload, **invoke_kwargs)
     return {"response": res.get("response", {})}
+
+
+_TEAM_AGENTS = {
+    "AskTutor": "tutor",
+    "MathSolver": "math",
+    "CodeAssistant": "coding",
+    "GenerateQuiz": "quiz",
+}
+
+
+async def node_team(
+    state: State,
+    config: RunnableConfig | None = None,
+):
+    """Adapter between the shared graph State and the agent team graph."""
+    messages = state["messages"]
+    tool_call = state["tool_calls"][0]
+    res = await team_graph.ainvoke(
+        {
+            "question": next(m.content for m in reversed(messages) if m.type == "human"),
+            "history": format_chat_history(messages)[-6000:],
+            "fallback_agent": _TEAM_AGENTS[tool_call["name"]],
+            "fallback_args": tool_call["args"],
+        },
+        # The supervisor's routing request is already made, so it counts as used.
+        config=merge_configs(
+            config,
+            {"callbacks": [ModelCallLimiter(MAX_MODEL_CALLS, used=1)], "recursion_limit": 10},
+        ),
+    )
+    return {"response": res["response"]}
 
 
 graph = StateGraph(State)
@@ -451,6 +498,7 @@ graph.add_node("quiz", timed_node("quiz", node_quiz))
 graph.add_node("coding", timed_node("coding", node_coding_wrapper))
 graph.add_node("math", timed_node("math", node_math_wrapper))
 graph.add_node("direct", timed_node("direct", node_direct_answer))
+graph.add_node("team", timed_node("team", node_team))
 
 graph.add_edge(START, "supervisor")
 graph.add_conditional_edges("supervisor", router, {
@@ -458,13 +506,15 @@ graph.add_conditional_edges("supervisor", router, {
     "coding": "coding",
     "math": "math",
     "quiz": "quiz",
-    "direct": "direct"
+    "direct": "direct",
+    "team": "team",
 })
 graph.add_edge("tutor", END)
 graph.add_edge("coding", END)
 graph.add_edge("math", END)
 graph.add_edge("quiz", END)
 graph.add_edge("direct", END)
+graph.add_edge("team", END)
 
 workflow = graph.compile()
 

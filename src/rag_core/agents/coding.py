@@ -135,14 +135,18 @@ Student request: {query}
     return {"explanation": res.content}
 
 
+def unverified_notice(vietnamese: bool, code: str = "") -> str:
+    """The fixed warning that generated code was not executed."""
+    if vietnamese:
+        return "⚠️ **Chức năng xác minh thực thi mã Python đã bị tắt.**"
+    return f"⚠️ **{execute_python_code(code)['stderr']}**"
+
+
 def format_response(state: CodingState):
     """Format the explanation, or the code with verification status and training instructions."""
     code = state["code"]
     vietnamese = uses_vietnamese(state.get("query", ""))
-    if vietnamese:
-        unverified = "⚠️ **Chức năng xác minh thực thi mã Python đã bị tắt.**"
-    else:
-        unverified = f"⚠️ **{execute_python_code(code)['stderr']}**"
+    unverified = unverified_notice(vietnamese, code)
     if not code:
         text = state.get("explanation", "")
         if "```" in text:

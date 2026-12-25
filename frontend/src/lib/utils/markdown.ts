@@ -9,6 +9,31 @@ const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(r
   unsafe: [{ character: "&", after: "[#A-Za-z]", inConstruct: ["destinationLiteral", "destinationRaw"] }],
 });
 
+const LITERAL_NODES = ["code", "inlineCode", "math", "inlineMath"];
+
+// Blanks code and math without moving other text, so their bracketed indexes are not read as citations.
+export function maskCodeAndMath(text: string): string {
+  if (!/\[\d+\]/.test(text)) return text;
+  // The parser's offsets skip a leading BOM.
+  const shift = text.startsWith("\uFEFF") ? 1 : 0;
+  let masked = text;
+
+  function visit(node: Nodes) {
+    if (LITERAL_NODES.includes(node.type)) {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start !== undefined && end !== undefined) {
+        masked = masked.slice(0, start + shift) + " ".repeat(end - start) + masked.slice(end + shift);
+      }
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  }
+
+  visit(markdown.parse(text));
+  return masked;
+}
+
 export function findStudyNoteMarkers(text: string): string[] {
   const markers: string[] = [];
   if (!/\[\d+\]/.test(text)) return markers;

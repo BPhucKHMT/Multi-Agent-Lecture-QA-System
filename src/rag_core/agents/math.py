@@ -65,6 +65,15 @@ def _clean_step_content(content: str) -> str:
                 return f"$${content_str}$$"
     return content_str
 
+def unverified_details(vietnamese: bool) -> str:
+    """The fixed notice that a solution was not verified."""
+    return (
+        "Chưa kiểm chứng: chức năng tự động kiểm chứng bằng cách chạy mã Python đã bị tắt."
+        if vietnamese
+        else "Not verified: automated Python code execution verification is disabled."
+    )
+
+
 async def generate_derivation(state: MathState):
     """Generate a Markdown/LaTeX derivation with an honest unverified status."""
     query = state.get("query", "")
@@ -143,11 +152,7 @@ JSON FORMAT:
             "steps": [step.model_dump() for step in math_data.steps],
             "verification": {
                 "status": "warning",
-                "details": (
-                    "Chưa kiểm chứng: chức năng tự động kiểm chứng bằng cách chạy mã Python đã bị tắt."
-                    if vietnamese
-                    else "Not verified: automated Python code execution verification is disabled."
-                ),
+                "details": unverified_details(vietnamese),
             }
         }
     }

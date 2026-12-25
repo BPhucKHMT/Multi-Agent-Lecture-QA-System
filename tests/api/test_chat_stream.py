@@ -868,3 +868,178 @@ def test_metadata_only_trace_uses_stable_opaque_session_id(monkeypatch, jwt_secr
         assert "secretAccount123" not in repr([dict(span.attributes) for span in roots])
     finally:
         client.shutdown()
+
+
+_LECTURE_DOCS = [
+    {
+        "video_url": f"https://youtu.be/{name}", "title": name, "filename": f"{name}.txt",
+        "start_timestamp": "00:00:01", "end_timestamp": "00:01:00", "content": f"about {name}",
+    }
+    for name in ("intro", "attention")
+]
+
+
+def _streaming_model(text):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    return GenericFakeChatModel(messages=iter([AIMessage(content=text)] * 5))
+
+
+def _use_fake_agents(monkeypatch, effort, route="AskTutor"):
+    """Run the real workflow and team graphs with fake models and retrieval; count model calls."""
+    from langchain_core.runnables import RunnableLambda
+    from src.rag_core import lang_graph_rag, resource_manager
+    from src.rag_core.agents import math as math_agent
+    from src.rag_core.team import nodes
+
+    async def route_with_jev(query, _history, _criteria):
+        return {"name": route, "args": {"query": query, "expand_query": False}, "effort": effort}
+
+    tutor_model = _streaming_model('{"text": "TUTOR_DRAFT [1]"}')
+    math_model = _streaming_model(json.dumps({
+        "text": "MATH_DRAFT", "goal": "scale", "steps": [{"title": "One", "content": "$x$"}],
+    }))
+    planner = _streaming_model(json.dumps({"tasks": [
+        {"agent": "tutor", "query": "What is attention?", "label": "Theory"},
+        {"agent": "math", "query": "Derive the scaling factor", "label": "Derivation"},
+    ]}))
+    writer = _streaming_model("## Answer\n\nAttention [1], then $\\sqrt{d_k}$.")
+
+    class RagCore:
+        async def get_context(self, *_args, **_kwargs):
+            return json.dumps(_LECTURE_DOCS)
+
+        def get_answer_chain(self):
+            return RunnableLambda(lambda _: "prompt") | tutor_model.with_config(tags=["final_answer_json"])
+
+    async def acquire(_getter):
+        return RagCore()
+
+    monkeypatch.setenv("AGENT_TEAM_ENABLED", "true")
+    monkeypatch.setattr(lang_graph_rag, "route_with_jev", route_with_jev)
+    monkeypatch.setattr(resource_manager, "acquire_resource", acquire)
+    monkeypatch.setattr(math_agent, "get_llm", lambda: math_model)
+    monkeypatch.setattr(nodes, "get_internal_llm", lambda: planner)
+    monkeypatch.setattr(nodes, "get_llm", lambda: writer)
+    monkeypatch.setattr(chat_service, "SEMANTIC_CACHE_ENABLED", False)
+
+
+def _stream_events(db):
+    chunks = asyncio.run(_collect_stream(chat_service.generate_chat_stream(
+        db, "user-1", "conv-1", "Explain attention, then derive the scaling factor",
+    )))
+    assert chunks[-1] == "data: [DONE]\n\n"
+    return [json.loads(chunk[6:]) for chunk in chunks[:-1]]
+
+
+def test_team_streams_only_the_combined_answer(monkeypatch):
+    _use_fake_agents(monkeypatch, "team")
+    db = _MockDBSession()
+    labels = {"route": "team", "outcome": "success", "cache": "disabled"}
+    before = REGISTRY.get_sample_value("puq_chat_requests_total", labels) or 0
+
+    events = _stream_events(db)
+
+    answer = "## Answer\n\nAttention [1], then $\\sqrt{d_k}$."
+    assert "".join(event["content"] for event in events if event["type"] == "token") == answer
+    assert "DRAFT" not in json.dumps(events)
+    notice = "⚠️ Not verified: automated Python code execution verification is disabled."
+    assert [event["docs"] for event in events if event["type"] == "context"] == [_LECTURE_DOCS]
+    statuses = list(dict.fromkeys(event["status"] for event in events if event["type"] == "status"))
+    assert statuses == [
+        "🤔 Analyzing your request...", "🧭 Planning the answer...",
+        "👥 Specialists are working...", "✍️ Combining the results...",
+    ]
+    response = events[-1]["response"]
+    assert response["text"] == f"{answer}\n\n{notice}"
+    assert response["type"] == "rag"
+    assert response["title"] == ["intro", "attention"]
+    assert [item.agent_type for item in db.added_items if item.role == "assistant"] == ["team"]
+    assert REGISTRY.get_sample_value("puq_chat_requests_total", labels) == before + 1
+
+
+def test_easy_question_keeps_the_single_agent_stream(monkeypatch):
+    def run(enabled):
+        _use_fake_agents(monkeypatch, "single")
+        monkeypatch.setenv("AGENT_TEAM_ENABLED", enabled)
+        events = _stream_events(_MockDBSession())
+        events[-1].pop("message_id")
+        return events
+
+    events = run("true")
+
+    assert events == run("false")
+    assert "".join(event["content"] for event in events if event["type"] == "token") == "TUTOR_DRAFT [1]"
+    assert [event["docs"] for event in events if event["type"] == "context"] == [_LECTURE_DOCS]
+    assert "Planning" not in json.dumps(events)
+
+
+def test_team_stops_at_the_model_call_limit(monkeypatch):
+    _use_fake_agents(monkeypatch, "team")
+    # Router, planner and both specialists fit; the synthesizer does not.
+    from src.rag_core import lang_graph_rag
+
+    monkeypatch.setattr(lang_graph_rag, "MAX_MODEL_CALLS", 4)
+    db = _MockDBSession()
+
+    events = _stream_events(db)
+
+    assert events[-1] == {
+        "type": "error", "content": "Error processing your question. Please try again.",
+    }
+    assert db.added_items == []
+
+
+def test_closing_a_team_stream_cancels_the_specialists(monkeypatch):
+    from src.rag_core.team import nodes
+
+    _use_fake_agents(monkeypatch, "team")
+    started, cancelled = [], []
+
+    async def hang(payload):
+        started.append(payload["task"]["agent"])
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.append(payload["task"]["agent"])
+            raise
+
+    monkeypatch.setattr(nodes, "_call_agent", hang)
+
+    async def consume():
+        stream = chat_service.generate_chat_stream(_MockDBSession(), "user-1", "conv-1", "Explain and derive")
+        async for chunk in stream:
+            if "Specialists" in chunk:
+                while len(started) < 2:
+                    await asyncio.sleep(0.01)
+                break
+        await stream.aclose()
+
+    asyncio.run(asyncio.wait_for(consume(), timeout=5))
+
+    assert sorted(cancelled) == ["math", "tutor"]
+
+
+def test_partial_team_answer_is_not_cached():
+    response = {"type": "rag", "text": "Attention weighs every token against every other token. [0]"}
+
+    assert is_response_cacheable("Explain attention in transformers", response)
+    assert not is_response_cacheable("Explain attention in transformers", {**response, "incomplete": True})
+
+
+def test_follow_up_questions_can_refer_to_a_team_quiz():
+    quiz = {"question": "What scales the scores?", "options": ["d_k", "n"], "correct_answer": "d_k"}
+    row = ChatHistory(role="assistant", content="Attention.", metadata_json={"type": "rag", "quizzes": [quiz]})
+
+    content = chat_service._history_content(row)
+
+    assert content.startswith("Attention.") and "What scales the scores?" in content
+    row.metadata_json = {"type": "quiz", "quizzes": [quiz]}
+    assert chat_service._history_content(row) == "Attention."
+
+
+def test_team_answer_with_an_invalid_quiz_is_rejected():
+    response = {"type": "rag", "text": "Attention.", "quizzes": [{"question": "Q?", "options": ["A", "B"]}]}
+
+    assert chat_service._has_answer(response)
+    assert not chat_service._has_answer({**response, "quizzes": [{"question": "", "options": []}]})

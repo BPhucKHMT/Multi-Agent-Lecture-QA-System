@@ -228,3 +228,9 @@ describe("buildStudyNotes", () => {
     expect(html).toContain("<p>- 5 = x</p>");
   });
 });
+
+it("includes the quiz of a combined answer before the references", () => {
+  const notes = buildStudyNotes("See [0].", { ...response, quiz_text: "### Quiz\n**Question 1:** Why?" });
+
+  expect(notes).toContain("See [0].\n\n### Quiz\n**Question 1:** Why?\n\n## References");
+});

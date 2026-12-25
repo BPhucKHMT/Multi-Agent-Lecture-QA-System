@@ -161,3 +161,15 @@ it("keeps legacy shorthand citation URLs usable", () => {
     "https://example.test/lecture", "https://example.test/other",
   ]);
 });
+
+it("reads no citations from code or math", () => {
+  const text = "\uFEFFSee [0]. `a[1]` $x[1]$\n\n$$\ny[1]\n$$\n\n```python\nz[1]\n```";
+  const metadata = {
+    video_url: ["https://youtu.be/a", "https://youtu.be/b"],
+    title: ["", ""], filename: ["", ""], start_timestamp: ["", ""],
+    end_timestamp: ["", ""], confidence: ["high", "high"],
+  };
+
+  expect(buildCitationItems(text, metadata).map(({ index }) => index)).toEqual([0]);
+  expect(buildCitationItemsFromContext(text, [{}, {}]).map(({ index }) => index)).toEqual([0]);
+});
