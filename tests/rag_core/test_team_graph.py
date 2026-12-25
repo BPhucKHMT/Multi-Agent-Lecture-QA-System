@@ -141,7 +141,7 @@ def test_brackets_in_math_are_not_citations(team):
 
 
 @pytest.mark.parametrize(("question", "math_notice", "code_notice"), [
-    ("Derive and code it", "Not verified: automated", "Python code execution verification is disabled."),
+    ("Derive and code it", "Not verified: automated", "⚠️ **Python code execution verification is disabled.**"),
     ("Chứng minh và viết mã", "Chưa kiểm chứng:", "Chức năng xác minh thực thi mã Python đã bị tắt."),
 ])
 def test_math_and_code_answers_always_say_they_were_not_verified(team, question, math_notice, code_notice):
