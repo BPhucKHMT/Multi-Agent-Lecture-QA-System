@@ -95,10 +95,75 @@ def test_specialists_overlap_and_merge_in_task_order(team):
 
     prompt = writer.prompts[0]
     assert prompt.index("theory [0]") < prompt.index("derivation")
-    assert response["text"] == "Theory [0] then derivation"
+    assert response["text"].startswith("Theory [0] then derivation\n\n⚠️ Not verified")
     assert response["type"] == "rag"
     assert response["video_url"] == ["https://youtu.be/a"]
     assert "incomplete" not in response
+
+
+@pytest.mark.parametrize("starts", [
+    ["00:00:03", "00:00:05"],
+    # Omitted by the model, then backfilled from passages 0 and 1.
+    ["00:00:01", "00:00:02"],
+])
+def test_tutor_markers_follow_the_sources_the_tutor_named(team, starts):
+    docs = [_doc(name, f"00:00:0{index}") for index, name in enumerate("abcde", 1)]
+    sources = {"video_url": [docs[2]["video_url"], docs[4]["video_url"]], "start_timestamp": starts}
+    reply = {"type": "rag", "text": "first [0], second [1], third [3]", **sources}
+
+    response, _, writer = team(
+        [_task("tutor")], {"tutor": (reply, docs)}, draft="C [2] E [4]",
+    )
+
+    assert "first [2], second [4], third [3]" in writer.prompts[0]
+    assert response["title"] == ["a", "b", "c", "d", "e"]
+
+
+def test_tutor_source_that_was_not_retrieved_is_not_cited(team):
+    reply = {"type": "rag", "text": "claim [0].", "video_url": ["https://youtu.be/unknown"]}
+
+    _, _, writer = team([_task("tutor")], {"tutor": (reply, [_doc("a")])})
+
+    assert "claim ." in writer.prompts[0]
+
+
+def test_brackets_in_math_are_not_citations(team):
+    formulas = r"$\mathbb{E}[1]=1$, $x[0]$ and $$y[7] = x[0]$$"
+    reply = {"type": "rag", "text": f"{formulas} cost $5 [9] or $10 [0]"}
+
+    response, _, writer = team(
+        [_task("tutor")], {"tutor": (reply, [_doc("a")])}, draft=f"{formulas} [0] [9]",
+    )
+
+    prompt_results = writer.prompts[0].split("Specialist results:")[1]
+    assert f"{formulas} cost $5  or $10 [0]" in prompt_results
+    assert response["text"] == f"{formulas} [0] "
+
+
+@pytest.mark.parametrize(("question", "math_notice", "code_notice"), [
+    ("Derive and code it", "Not verified: automated", "Python code execution verification is disabled."),
+    ("Chứng minh và viết mã", "Chưa kiểm chứng:", "Chức năng xác minh thực thi mã Python đã bị tắt."),
+])
+def test_math_and_code_answers_always_say_they_were_not_verified(team, question, math_notice, code_notice):
+    response, _, _ = team(
+        [_task("math"), _task("coding")],
+        {
+            "math": ({"type": "math", "text": "proof"}, []),
+            "coding": ({"type": "coding", "text": "```python\nprint(1)\n```"}, []),
+        },
+        question=question,
+    )
+
+    assert math_notice in response["text"]
+    assert code_notice in response["text"]
+
+
+def test_prose_from_the_coding_agent_needs_no_notice(team):
+    response, _, _ = team(
+        [_task("coding")], {"coding": ({"type": "coding", "text": "It loops."}, [])},
+    )
+
+    assert response["text"] == "Combined"
 
 
 def test_duplicate_passages_share_a_number_and_code_indexes_stay(team):
@@ -124,7 +189,7 @@ def test_duplicate_passages_share_a_number_and_code_indexes_stay(team):
     assert "Again [1], new [2]; `x[0]`\n```python\ny[1]\n```" in prompt
     assert "print(x[0])" in prompt
     assert response["title"] == ["a", "b", "c"]
-    assert response["text"] == "A [0] B [1] C [2] bad  and \n```python\nprint(x[12])\n```"
+    assert response["text"].startswith("A [0] B [1] C [2] bad  and \n```python\nprint(x[12])\n```")
     assert {len(response[key]) for key in (
         "video_url", "title", "filename", "start_timestamp", "end_timestamp", "confidence",
     )} == {3}
@@ -197,7 +262,7 @@ def test_plan_is_trimmed_to_the_call_budget(team):
     assert [task["agent"] for task in trimmed] == ["coding", "quiz", "tutor"]
     worst = sum(sorted(limits.AGENT_MAX_CALLS.values())[-limits.MAX_TASKS:])
     # Router, fallback router, planner, specialists, synthesizer, and room for three checks.
-    assert 1 + 1 + worst + 1 + 3 <= 12
+    assert 1 + 1 + worst + 1 + 3 <= limits.MAX_MODEL_CALLS
 
 
 def test_quiz_is_returned_beside_the_text_without_leaking_answers(team):
@@ -214,6 +279,7 @@ def test_quiz_is_returned_beside_the_text_without_leaking_answers(team):
 
     assert response["type"] == "rag"
     assert response["quizzes"] == [question]
+    assert response["quiz_text"] == "Q? SECRET"
     assert "SECRET" not in writer.prompts[0]
     quiz_task = next(task for task in calls if task["agent"] == "quiz")
     assert quiz_task["args"] == {"question_type": "true_false", "num_questions": 1}

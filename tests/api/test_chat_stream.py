@@ -943,6 +943,7 @@ def test_team_streams_only_the_combined_answer(monkeypatch):
     answer = "## Answer\n\nAttention [1], then $\\sqrt{d_k}$."
     assert "".join(event["content"] for event in events if event["type"] == "token") == answer
     assert "DRAFT" not in json.dumps(events)
+    notice = "⚠️ Not verified: automated Python code execution verification is disabled."
     assert [event["docs"] for event in events if event["type"] == "context"] == [_LECTURE_DOCS]
     statuses = list(dict.fromkeys(event["status"] for event in events if event["type"] == "status"))
     assert statuses == [
@@ -950,7 +951,7 @@ def test_team_streams_only_the_combined_answer(monkeypatch):
         "👥 Specialists are working...", "✍️ Combining the results...",
     ]
     response = events[-1]["response"]
-    assert response["text"] == answer
+    assert response["text"] == f"{answer}\n\n{notice}"
     assert response["type"] == "rag"
     assert response["title"] == ["intro", "attention"]
     assert [item.agent_type for item in db.added_items if item.role == "assistant"] == ["team"]
@@ -976,7 +977,9 @@ def test_easy_question_keeps_the_single_agent_stream(monkeypatch):
 def test_team_stops_at_the_model_call_limit(monkeypatch):
     _use_fake_agents(monkeypatch, "team")
     # Router, planner and both specialists fit; the synthesizer does not.
-    monkeypatch.setattr(chat_service, "MAX_MODEL_CALLS", 4)
+    from src.rag_core import lang_graph_rag
+
+    monkeypatch.setattr(lang_graph_rag, "MAX_MODEL_CALLS", 4)
     db = _MockDBSession()
 
     events = _stream_events(db)

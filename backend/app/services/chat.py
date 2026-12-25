@@ -28,7 +28,6 @@ from langfuse import propagate_attributes
 from langfuse.langchain import CallbackHandler
 from src.rag_core.agents.quiz import QUIZ_INPUT_ERRORS, normalize_quiz_question
 from src.rag_core.lang_graph_rag import workflow
-from src.rag_core.team.limits import ModelCallLimiter
 from src.rag_core.team.nodes import TEAM_CONTEXT_EVENT
 from src.rag_core.utils import has_visible_text, normalize_source_url
 from src.shared.metrics import (
@@ -56,7 +55,6 @@ logger = logging.getLogger(__name__)
 
 # --- Configuration ---
 MAX_HISTORY_MESSAGES = int(os.getenv("PUQ_MAX_STREAM_HISTORY_MESSAGES", "8"))
-MAX_MODEL_CALLS = int(os.getenv("PUQ_MAX_MODEL_CALLS") or "12")
 
 # --- JSON stream cleaning helpers ---
 
@@ -696,11 +694,7 @@ async def _generate_chat_stream(
     async with aclosing(workflow.astream_events(
         initial_state,
         version="v2",
-        config={
-            # The supervisor's routing request bypasses these callbacks, so it counts as already used.
-            "callbacks": callbacks + [ModelCallLimiter(MAX_MODEL_CALLS, used=1)],
-            "run_name": "puq-chat-workflow",
-        },
+        config={"callbacks": callbacks, "run_name": "puq-chat-workflow"},
     )) as events:
         async for event in events:
             node_name = event.get("metadata", {}).get("langgraph_node", "")

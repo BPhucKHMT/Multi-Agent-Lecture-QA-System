@@ -1,7 +1,8 @@
+import { maskCodeAndMath } from "./markdown";
 import { timestampToSeconds } from "./timestamp";
 
 export function buildCitationItemsFromContext(text: string, docs: any[]): CitationItem[] {
-  const matches = [...text.matchAll(/\[(\d+)\]/g)];
+  const matches = [...maskCodeAndMath(text).matchAll(/\[(\d+)\]/g)];
 
   // Deduplicate by index
   const uniqueIndices = new Set<number>();
@@ -107,7 +108,7 @@ function sanitizeCitationUrl(videoUrl: string): string {
 }
 
 export function buildCitationItems(text: string, metadata: CitationMetadata): CitationItem[] {
-  const matches = [...text.matchAll(/\[(\d+)\]/g)];
+  const matches = [...maskCodeAndMath(text).matchAll(/\[(\d+)\]/g)];
 
   // Deduplicate by index
   const uniqueIndices = new Set<number>();

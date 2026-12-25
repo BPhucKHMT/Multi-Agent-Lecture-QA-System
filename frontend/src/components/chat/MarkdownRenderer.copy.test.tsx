@@ -62,3 +62,28 @@ it.each(["before change", "while changed", "after return"])("expires copy feedba
     vi.unstubAllGlobals();
   }
 });
+
+it("links citations but copies code with its indexes unchanged", async () => {
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const response = {
+    type: "rag" as const, text: "", video_url: ["https://youtu.be/a"], title: ["A"],
+    filename: ["a.txt"], start_timestamp: [""], end_timestamp: [""], confidence: ["medium" as const],
+  };
+
+  try {
+    act(() => root.render(
+      <MarkdownRenderer content={"See [0].\n\n```python\nprobs[0]\n```"} response={response} />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy code"]')!.click());
+
+    expect(writeText).toHaveBeenCalledWith("probs[0]");
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("https://youtu.be/a");
+  } finally {
+    act(() => root.unmount());
+    writeText.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

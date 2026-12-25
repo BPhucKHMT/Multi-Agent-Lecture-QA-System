@@ -75,6 +75,7 @@ export function normalizeRagResponse(value: unknown): RagResponse {
     urls.map((_, index) => normalizeString(Array.isArray(values) ? values[index] : undefined));
   const confidence: unknown[] = Array.isArray(response.confidence) ? response.confidence : [];
   const quizzes = Array.isArray(response.quizzes) ? response.quizzes.map(normalizeQuizQuestion) : [];
+  const hasQuizzes = quizzes.length > 0 && quizzes.every((question) => question !== undefined);
   return {
     text: normalizeString(response.text),
     video_url: urls.map(normalizeString),
@@ -84,7 +85,8 @@ export function normalizeRagResponse(value: unknown): RagResponse {
     end_timestamp: citationStrings(response.end_timestamp),
     confidence: urls.map((_, index) => isConfidence(confidence[index]) ? confidence[index] : "low"),
     type: normalizeType(response.type),
-    quizzes: quizzes.length > 0 && quizzes.every((question) => question !== undefined) ? quizzes : undefined,
+    quizzes: hasQuizzes ? quizzes : undefined,
+    quiz_text: hasQuizzes && isNonblank(response.quiz_text) ? response.quiz_text : undefined,
     math_data: isMathData(response.math_data) ? response.math_data : undefined,
     coding_data: response.coding_data || undefined,
   };

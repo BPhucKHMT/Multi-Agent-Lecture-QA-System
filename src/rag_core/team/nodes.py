@@ -12,8 +12,8 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
 from src.generation.llm_model import get_internal_llm, get_llm
-from src.rag_core.agents.coding import build_coding_subgraph
-from src.rag_core.agents.math import build_math_subgraph
+from src.rag_core.agents.coding import build_coding_subgraph, unverified_notice
+from src.rag_core.agents.math import build_math_subgraph, unverified_details
 from src.rag_core.agents.quiz import node_quiz
 from src.rag_core.agents.tutor import _extract_tutor_json_payload, answer_from_lectures
 from src.rag_core.team.limits import (
@@ -46,7 +46,12 @@ _QUIZ_ARGS = (
     "include_explanations",
 )
 _CITATION = re.compile(r"\[([0-9]+)\]")
-_CODE = re.compile(r"(```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]+`)", re.DOTALL)
+# Code and math, where [0] is an index and not a citation; "$5 and $10" is not math.
+_CODE_OR_MATH = re.compile(
+    r"(```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]+`"
+    r"|\$\$.*?\$\$|(?<![\\$])\$(?=[^\s$])[^$\n]*?(?<=[^\s\\])\$(?![0-9$]))",
+    re.DOTALL,
+)
 
 _math_subgraph = build_math_subgraph()
 _coding_subgraph = build_coding_subgraph()
@@ -84,7 +89,7 @@ RULES:
 - Answer the whole request in a logical order, connect the parts, and remove repetition. Do not mention the specialists or this process.
 - Use only the specialist results and the lecture passages. Do not add new facts.
 - Cite lecture passages with markers like [0] or [1], and only the passages listed below. Keep the citations that support each statement. If no passages are listed, do not cite.
-- Keep code complete and unchanged in fenced blocks, and keep any note that code or a solution was not verified.
+- Keep code complete and unchanged in fenced blocks. Leave out notes that code or a solution was not verified; they are added below your answer.
 - Write formulas in LaTeX inside $ or $$.
 - If a quiz is ready, it is shown below your answer. Mention it in one short sentence; do not write questions or answers yourself.
 - Do not write about parts that are missing; the student is told separately.
@@ -189,6 +194,8 @@ async def run_specialist(payload: dict) -> dict:
             ).ainvoke(payload)
         text = response.get("text")
         if response.get("type") != "error" and isinstance(text, str) and has_visible_text(text):
+            if task["agent"] == "tutor":
+                text = _cite_passages(text, response, docs)
             finding.update(
                 status="done", text=text, docs=docs, quizzes=response.get("quizzes") or [],
             )
@@ -198,10 +205,35 @@ async def run_specialist(payload: dict) -> dict:
 
 
 def _replace_citations(text: str, replace: Callable[[re.Match], str]) -> str:
-    """Rewrite [n] markers outside code, where [0] is an index and not a citation."""
-    parts = _CODE.split(text)
+    """Rewrite [n] markers outside code and math."""
+    parts = _CODE_OR_MATH.split(text)
     parts[::2] = [_CITATION.sub(replace, part) for part in parts[::2]]
     return "".join(parts)
+
+
+def _cite_passages(text: str, response: dict, docs: list[dict]) -> str:
+    """Point each tutor [n] at the passage that source slot n of its response names."""
+    def slot(key: str, index: int) -> str:
+        values = response.get(key)
+        return str(values[index] or "") if isinstance(values, list) and index < len(values) else ""
+
+    def point(match: re.Match) -> str:
+        if len(match[1]) > 4:
+            return ""
+        url = slot("video_url", int(match[1]))
+        if not url:
+            return match[0]
+        start = slot("start_timestamp", int(match[1]))
+        same_video = [
+            index for index, doc in enumerate(docs)
+            if isinstance(doc, dict) and doc.get("video_url") == url
+        ]
+        # A timestamp the model omitted is backfilled from another passage, so the video decides.
+        exact = [index for index in same_video if str(docs[index].get("start_timestamp") or "") == start]
+        found = exact or same_video
+        return f"[{found[0]}]" if found else ""
+
+    return _replace_citations(text, point)
 
 
 def _merge_passages(findings: list[dict]) -> tuple[list[dict], dict[int, str]]:
@@ -282,11 +314,18 @@ def finish(state: TeamState) -> dict:
     )
 
     findings = sorted(state["findings"], key=lambda finding: finding["id"])
+    # Added here so the notices never depend on the synthesizer keeping them.
+    vietnamese = uses_vietnamese(state["question"])
+    done = [finding for finding in findings if finding["status"] == "done"]
+    if any(finding["agent"] == "math" for finding in done):
+        text += f"\n\n⚠️ {unverified_details(vietnamese)}"
+    if any(finding["agent"] == "coding" and "```" in finding["text"] for finding in done):
+        text += f"\n\n{unverified_notice(vietnamese)}"
     failed = [finding["label"] for finding in findings if finding["status"] == "failed"]
     if failed:
         notice = (
             "Chưa hoàn thành được phần"
-            if uses_vietnamese(state["question"]) else "This part could not be completed"
+            if vietnamese else "This part could not be completed"
         )
         text += f"\n\n⚠️ {notice}: {'; '.join(failed)}"
 
@@ -306,6 +345,8 @@ def finish(state: TeamState) -> dict:
     quizzes = [quiz for finding in findings for quiz in finding["quizzes"]]
     if quizzes:
         response["quizzes"] = quizzes
+        # The quiz agent's own Markdown, for the downloaded notes.
+        response["quiz_text"] = "\n\n".join(finding["text"] for finding in findings if finding["quizzes"])
     if failed:
         # Keeps a partial answer out of the answer caches, so asking again can complete it.
         response["incomplete"] = True

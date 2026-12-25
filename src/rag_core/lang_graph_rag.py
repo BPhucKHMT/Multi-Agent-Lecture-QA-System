@@ -22,6 +22,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables.config import merge_configs
 
 import httpx
 
@@ -42,6 +43,7 @@ from src.rag_core.agents.quiz import node_quiz
 from src.rag_core.agents.coding import build_coding_subgraph
 from src.rag_core.agents.math import build_math_subgraph
 from src.rag_core.team.graph import team_graph
+from src.rag_core.team.limits import MAX_MODEL_CALLS, ModelCallLimiter
 
 from src.rag_core.utils import _extract_tool_args_from_state, format_chat_history
 from src.rag_core.agents.direct import node_direct_answer
@@ -432,7 +434,11 @@ async def node_team(
             "fallback_agent": _TEAM_AGENTS[tool_call["name"]],
             "fallback_args": tool_call["args"],
         },
-        config={**(config or {}), "recursion_limit": 10},
+        # The supervisor's routing request is already made, so it counts as used.
+        config=merge_configs(
+            config,
+            {"callbacks": [ModelCallLimiter(MAX_MODEL_CALLS, used=1)], "recursion_limit": 10},
+        ),
     )
     return {"response": res["response"]}
 

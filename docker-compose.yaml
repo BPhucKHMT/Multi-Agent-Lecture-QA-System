@@ -22,7 +22,6 @@ services:
       TRANSNET_V2_PATH: /app/artifacts/data_extraction/TransNetV2
       SHARED_ANSWER_CACHE_ENABLED: ${SHARED_ANSWER_CACHE_ENABLED:-true}
       AGENT_TEAM_ENABLED: ${AGENT_TEAM_ENABLED:-true}
-      PUQ_MAX_MODEL_CALLS: ${PUQ_MAX_MODEL_CALLS:-12}
       SEMANTIC_CACHE_ENABLED: ${SEMANTIC_CACHE_ENABLED:-true}
       HF_HOME: /app/.cache/huggingface
       TRANSFORMERS_CACHE: /app/.cache/huggingface
@@ -121,7 +120,6 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis-stack:6379/0}
       TRANSNET_V2_PATH: /app/artifacts/data_extraction/TransNetV2
       AGENT_TEAM_ENABLED: ${AGENT_TEAM_ENABLED:-true}
-      PUQ_MAX_MODEL_CALLS: ${PUQ_MAX_MODEL_CALLS:-12}
       SEMANTIC_CACHE_ENABLED: ${SEMANTIC_CACHE_ENABLED:-true}
       HF_HOME: /app/.cache/huggingface
       TRANSFORMERS_CACHE: /app/.cache/huggingface

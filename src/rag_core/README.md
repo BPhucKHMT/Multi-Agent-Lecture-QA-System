@@ -71,11 +71,11 @@ In the same request, Jev also answers `effort`: `single` or `team`. When `AGENT_
 
 1. **Planner**: one model call splits the question into 1–3 standalone tasks. An unusable plan becomes one task for the agent the Supervisor chose.
 2. **Specialists**: the existing Tutor, Math, Coding, and Quiz agents run in parallel, each with a 60-second limit. At most one Coding and one Quiz task run per question.
-3. **Synthesizer**: one model call combines the results. Only its tokens are streamed. Lecture passages from all Tutor tasks are merged and renumbered; citation metadata comes from those passages, not from model output.
+3. **Synthesizer**: one model call combines the results. Only its tokens are streamed. Lecture passages from all Tutor tasks are merged and renumbered; citation metadata comes from those passages, not from model output. The not-verified notices for Math and Coding results are appended by code, and a quiz's Markdown is returned as `quiz_text` for the downloaded notes.
 
 If some specialists fail, the answer names the missing parts, sets `incomplete`, and is not cached. If all fail, the chat turn fails. A Luna fallback in the Supervisor always uses the single-agent path.
 
-`PUQ_MAX_MODEL_CALLS` (default 12, counting the Jev request) stops any question before it makes more model calls. HTTP retries inside the SDK are not counted.
+A team question stops before it makes more than 12 model calls, counting the Jev request (`MAX_MODEL_CALLS` in `team/limits.py`). HTTP retries inside the SDK are not counted. Single-agent turns have no such limit.
 
 ---
 

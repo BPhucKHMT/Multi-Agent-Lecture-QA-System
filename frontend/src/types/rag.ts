@@ -39,6 +39,7 @@ export type RagResponse = {
   confidence: RagConfidence[];
   type: RagResponseType;
   quizzes?: QuizQuestion[];
+  quiz_text?: string;
   math_data?: MathData;
   coding_data?: unknown;
 };

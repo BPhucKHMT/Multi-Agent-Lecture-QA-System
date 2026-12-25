@@ -7,6 +7,8 @@ from langchain_core.callbacks import AsyncCallbackHandler
 logger = logging.getLogger(__name__)
 
 MAX_TASKS = 3
+# Most model calls one team question may make, counting the routing request.
+MAX_MODEL_CALLS = 12
 SPECIALIST_TIMEOUT_SECONDS = 60
 # Most model calls each agent can make, including its own retry or explanation step.
 AGENT_MAX_CALLS = {"tutor": 1, "math": 1, "coding": 2, "quiz": 2}
