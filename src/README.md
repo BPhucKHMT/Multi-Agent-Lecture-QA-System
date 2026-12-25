@@ -133,6 +133,8 @@ Supervisor
 └─ Direct: greetings/general questions
 ```
 
+Questions that need several skills can go to the [agent team](rag_core/README.md#agent-team) instead.
+
 ---
 
 ## Quick Run / Check

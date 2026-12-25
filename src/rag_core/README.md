@@ -13,7 +13,7 @@ workflow.astream_events(initial_state)
   ↓
 Supervisor
   ↓
-Specialized agent
+Specialized agent or agent team
   ↓
 Final response JSON
 ```
